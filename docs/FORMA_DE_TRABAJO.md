@@ -55,6 +55,28 @@ Claude Code no hace push ni pasa nada a `main` sin que se lo pidan.
 - Cambiar el contrato del núcleo con los módulos (lo que lista `CLAUDE.md`) afecta a todos: solo
   ampliarlo, y con acuerdo del equipo.
 
+### Una sola base para todos
+
+Los equipos de desarrollo (`flask run` en :5000) y el servidor de pruebas (128.1.200.70:8443) usan
+**la misma base**. Lo que escribe uno (ejecuciones, usuarios, permisos, datos de los módulos) lo
+ven todos al instante. Por eso las tareas programadas que corren en el .70, como la del corte de
+caja, alimentan las dos vistas.
+
+No chocan: el candado de «una ejecución a la vez por módulo» vive en la base (índice único de
+`HUB_EJECUCIONES`). Si una tarea corre en el .70 y alguien la lanza desde su equipo, el hub la
+rechaza con «ya tiene una ejecución en curso». Lo que sí hay que saber:
+
+1. **Los logs no se comparten.** Cada equipo escribe los suyos en su carpeta `logs\`. El detalle
+   de una ejecución hecha en el .70 muestra, en un equipo local, el estado y el error, pero no sus
+   eventos: esos están en `C:\ORBIT\logs` del servidor (y en su pantalla de Logs).
+2. **Las tareas con efectos externos corren solo en el .70.** Una tarea lanzada desde un equipo
+   local usa el `.env` y los permisos de ese equipo: lee el buzón y escribe en las carpetas
+   con otra configuración. En local se mira; no se ejecutan tareas de módulos que muevan correos
+   o archivos reales.
+3. **Código y base deben ir a la par.** Si una migración se aplica antes de que el otro tenga el
+   código (o al revés), el que va atrás puede fallar con «Invalid column». Por eso el paso 1
+   avisa de migraciones nuevas, y se aplican cuando todos ya bajaron el código.
+
 ## 4. Skills de Claude Code del proyecto
 
 Viven en `.claude/skills/` y se versionan, así que todos tienen los mismos. Se usan pidiéndolo
