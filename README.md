@@ -331,6 +331,7 @@ submódulos; no lo son (la regla real la verifica `test_sin_ciclos_de_importacio
 
 | Guía | Para qué |
 |---|---|
+| [Estilo de comentarios](docs/ESTILO_COMENTARIOS.md) | Qué se comenta (el porqué) y qué no (el cómo, código desactivado, TODO, autoría); lo vigila `tests/test_comentarios.py` |
 | [Forma de trabajo del equipo](docs/FORMA_DE_TRABAJO.md) | Cómo trabajamos varios a la vez: bajar cambios primero, ramas, cuándo publicar, skills de Claude Code |
 | [Mapa del código](docs/MAPA.md) | Arranque, recorrido de una petición, archivos de un módulo y dónde vive cada dato |
 | [Fortalezas del hub](docs/FORTALEZAS.md) | Resumen de lo que el hub resuelve (arquitectura, interfaz, errores, logs, pruebas, sesión y autorización), dónde está y cómo se verifica |

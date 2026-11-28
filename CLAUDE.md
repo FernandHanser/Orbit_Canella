@@ -56,6 +56,8 @@ flask --app wsgi db upgrade
   simulado, sin el `.env`, puerto 5057). Nunca el de :5000. Pruebas de navegador:
   `python -m pytest --e2e tests/e2e`. Revisión de QA completa: skill `qa-orbit`.
 - Un módulo nuevo lleva `tests/test_<id>.py` con el juego mínimo de AGREGAR_MODULO.md §9.
+- **Comentarios:** solo el porqué, nunca el cómo; sin código desactivado, `TODO` ni autoría
+  ([docs/ESTILO_COMENTARIOS.md](docs/ESTILO_COMENTARIOS.md), lo vigila `tests/test_comentarios.py`).
 - Toda funcionalidad nueva lleva prueba, y todo cambio de comportamiento se documenta en la guía
   que corresponda (`docs/`).
 
