@@ -148,8 +148,24 @@ def puede_cambiar_rol(objetivo: Usuario) -> bool:
 @bp.route("/usuarios")
 def usuarios():
     _recordar_lista("usuarios")
-    pagina = Usuario.query.order_by(Usuario.usuario_stod).paginate(page=pagina_actual(), per_page=POR_PAGINA, error_out=False)
-    return render_template("admin/usuarios.html", usuarios=pagina.items, paginacion=pagina)
+    modulo = request.args.get("modulo") or None
+    nivel = request.args.get("nivel") if request.args.get("nivel") in NIVELES_POR_CLAVE else None
+    consulta = Usuario.query
+    if modulo or nivel:
+        # Nivel efectivo (Usuario.nivel_en): un Administrador del hub administra sus módulos, sea cual
+        # sea el nivel guardado, así que cuenta como «administra» y no como lo que diga la fila.
+        es_admin_hub = Usuario.rol.in_([Usuario.ROL_ADMIN, Usuario.ROL_SUPERADMIN])
+        condiciones = []
+        if modulo:
+            condiciones.append(PermisoModulo.modulo_id == modulo)
+        if nivel == "administra":
+            condiciones.append(db.or_(PermisoModulo.nivel == "administra", es_admin_hub))
+        elif nivel:
+            condiciones.append(db.and_(PermisoModulo.nivel == nivel, db.not_(es_admin_hub)))
+        consulta = consulta.filter(Usuario.permisos.any(db.and_(*condiciones)))
+    pagina = consulta.order_by(Usuario.usuario_stod).paginate(page=pagina_actual(), per_page=POR_PAGINA, error_out=False)
+    return render_template("admin/usuarios.html", usuarios=pagina.items, paginacion=pagina,
+                           modulos=Modulo.query.order_by(Modulo.nombre).all(), filtro={"modulo": modulo, "nivel": nivel})
 
 
 @bp.route("/usuarios/nuevo", methods=["GET", "POST"])

@@ -378,8 +378,10 @@ formulario, donde se elige el rol.
 Niveles por módulo (28/11/2026): en el formulario de usuario, cada módulo tiene una fila de
 opciones *Sin acceso / Supervisa / Opera / Administra* (Supervisa solo en los módulos con
 `admite_supervision`), con lo que permite cada nivel escrito encima y la opción elegida rellena.
-La lista muestra «Módulo · Nivel» (a un Administrador del hub, solo el módulo: administra todos
-los suyos) y su leyenda suma una línea con los tres niveles. Cada cambio de nivel queda en el log
+La lista muestra «Módulo · Nivel» con el nivel **efectivo** (un Administrador del hub sale como
+«Administra» en todos los suyos) y su leyenda suma una línea con los tres niveles. Arriba de la
+tabla, un filtro por **Módulo** y **Nivel** responde «¿quién tiene este módulo y con qué nivel?»
+sin otra pantalla; el número de usuarios de cada módulo en el Catálogo abre esa lista filtrada. Cada cambio de nivel queda en el log
 (`admin.permiso_asignado`, `admin.permiso_nivel`, `admin.permiso_retirado`, con antes y después).
 
 Inicio, en la misma auditoría:

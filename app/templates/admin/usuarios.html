@@ -29,6 +29,31 @@
     <span>Quien entra por primera vez queda como <strong>{{ ROLES[0].nombre }}</strong> y <strong>sin módulos</strong>: asígnaselos al editarlo.</span>
   </div>
 </section>
+{# «¿Quién tiene este módulo, y con qué nivel?» se responde aquí mismo, sin otra pantalla. #}
+<form class="card mb-3" method="get" aria-label="Filtrar usuarios">
+  <div class="card-body py-3">
+    <div class="row g-2 align-items-end">
+      <div class="col-sm-5">
+        <label class="form-label" for="f-modulo">Módulo</label>
+        <select class="form-select" name="modulo" id="f-modulo">
+          <option value="">Todos</option>
+          {% for m in modulos %}<option value="{{ m.id }}"{% if filtro.modulo == m.id %} selected{% endif %}>{{ m.nombre }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-sm-3">
+        <label class="form-label" for="f-nivel">Nivel</label>
+        <select class="form-select" name="nivel" id="f-nivel">
+          <option value="">Cualquiera</option>
+          {% for n in NIVELES_MODULO %}<option value="{{ n.clave }}"{% if filtro.nivel == n.clave %} selected{% endif %}>{{ n.nombre }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-auto">
+        <button type="submit" class="btn btn-primary"><i class="ti ti-filter me-1"></i>Filtrar</button>
+        {% if filtro.modulo or filtro.nivel %}<a href="{{ url_for('admin.usuarios') }}" class="btn btn-link">Limpiar</a>{% endif %}
+      </div>
+    </div>
+  </div>
+</form>
 <div class="card">
   <div class="table-responsive">
     <table class="table table-vcenter card-table">
@@ -68,7 +93,7 @@
             </td>
             <td>
               {% for p in u.permisos|sort(attribute="modulo_id") %}
-                <span class="badge bg-blue-lt me-1 mb-1">{{ p.modulo.nombre if p.modulo else p.modulo_id }}{% if not u.es_admin %} · {{ NIVELES_POR_CLAVE[p.nivel].nombre }}{% endif %}</span>
+                <span class="badge bg-blue-lt me-1 mb-1">{{ p.modulo.nombre if p.modulo else p.modulo_id }} · {{ NIVELES_POR_CLAVE[u.nivel_en(p.modulo_id) or p.nivel].nombre }}</span>
               {% else %}
                 <span class="text-secondary">—</span>
               {% endfor %}
@@ -81,7 +106,7 @@
             </td>
           </tr>
         {% else %}
-          <tr><td colspan="6" class="text-center text-secondary py-4">No hay usuarios registrados.</td></tr>
+          <tr><td colspan="6" class="text-center text-secondary py-4">{{ "Nadie tiene ese módulo con ese nivel." if filtro.modulo or filtro.nivel else "No hay usuarios registrados." }}</td></tr>
         {% endfor %}
       </tbody>
     </table>
