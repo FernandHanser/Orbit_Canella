@@ -284,7 +284,7 @@ app/
     ├── js/               #   interaccion (spinners, confirmaciones), sesion (aviso de
     │                     #   vencimiento), menu (ocultar menú), emblema del login
     ├── img/              #   logo, fondo del login y del sistema
-    └── vendor/           #   Tabler, Tabler Icons, Oxanium, three.js, thinking-orbs (locales,
+    └── vendor/           #   Tabler, Tabler Icons, Oxanium, thinking-orbs (locales,
                           #   versión fijada: ver vendor/README.md)
 migrations/               # Alembic (Flask-Migrate)
 scripts/

@@ -342,16 +342,10 @@
     "semantic_hash": "b6e63d46396d49853a1280b12eaa9ef3"
   },
   "app/static/js/emblema-canella.js": {
-    "mtime": 1795618084.1749008,
-    "seen": 1795715797.0766697,
-    "ast_hash": "b88caeb844005c2f4c1b237b1970aebf",
-    "semantic_hash": "b88caeb844005c2f4c1b237b1970aebf"
-  },
-  "app/static/js/emblema-esfera-3d.js": {
-    "mtime": 1792688784.6894522,
-    "seen": 1795715797.0766702,
-    "ast_hash": "ef5c575e9827df62ba97eb106112e4ae",
-    "semantic_hash": "ef5c575e9827df62ba97eb106112e4ae"
+    "mtime": 1795877496.5123575,
+    "seen": 1795877567.6508012,
+    "ast_hash": "c1bdd07950af6ec3d47da2e7d0d94d78",
+    "semantic_hash": ""
   },
   "app/static/js/interaccion.js": {
     "mtime": 1795618100.9825323,
@@ -570,9 +564,9 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1795877299.1050029,
-    "seen": 1795877391.6479554,
-    "ast_hash": "c5102cddc9196648ee427b0c93f39787",
+    "mtime": 1795877496.5143588,
+    "seen": 1795877567.6508868,
+    "ast_hash": "d793e2cc9a5fe806af6696740a7c72f8",
     "semantic_hash": ""
   },
   "app/modulos/corte_caja/templates/corte_caja/correo_rechazo.html": {
@@ -810,9 +804,9 @@
     "semantic_hash": ""
   },
   "docs/INTERFAZ.md": {
-    "mtime": 1795876624.090835,
-    "seen": 1795877391.6480262,
-    "ast_hash": "066e684a94ac33cc207b85cc73697bfc",
+    "mtime": 1795877496.5133576,
+    "seen": 1795877567.6509764,
+    "ast_hash": "33d51036ab208901738da563e92b214a",
     "semantic_hash": ""
   },
   "docs/LOGS.md": {

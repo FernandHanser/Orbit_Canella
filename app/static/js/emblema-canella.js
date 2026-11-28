@@ -3,7 +3,6 @@
 // "composing": una faja de varias bandas de puntos que ondula alrededor de la esfera. Se dibuja en
 // canvas 2D (sin WebGL), con los puntos en el celeste del fondo del login y sombreado de
 // profundidad. El logotipo CANELLA (la imagen plana del HTML) queda encima del orb.
-// La esfera 3D anterior (three.js) quedó como respaldo en emblema-esfera-3d.js.
 //
 // El disco está quieto (sin flotar, respirar ni sombra): lo único vivo son las partículas, que
 // anima la propia librería a partir del tiempo. Si esto no corre, queda el disco con el logotipo.
