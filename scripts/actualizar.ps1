@@ -3,8 +3,9 @@
     Actualiza el proyecto en un servidor a lo último de su rama en GitHub.
 
 .DESCRIPTION
-    Trae la rama en la que está la carpeta, detiene el servicio, instala dependencias, aplica
-    migraciones, vuelve a arrancar el servicio y espera a que responda la salud. Se detiene en el
+    Trae la rama en la que está la carpeta, detiene el servicio, aplica al .env los valores de Env
+    de despliegue.psd1, instala dependencias, aplica migraciones, vuelve a arrancar el servicio y
+    espera a que responda la salud. Se detiene en el
     primer paso que falle; el servicio se vuelve a arrancar aunque falle un paso intermedio.
     Lo propio del proyecto (servicio, requirements, migraciones, puerto) está en despliegue.psd1;
     este archivo es igual en todos los proyectos (plantilla del skill caddy-deploy).
@@ -37,6 +38,33 @@ if (-not $Salud) {
 Set-Location (Split-Path -Parent $PSScriptRoot)
 
 function Write-Paso([string]$texto) { Write-Host "`n== $texto" -ForegroundColor Cyan }
+
+# Reemplaza la línea CLAVE=... (sin comentar) o la agrega al final. Igual que en instalar_pruebas.ps1.
+function Set-ValorEnv([System.Collections.Generic.List[string]]$lineas, [string]$clave, [string]$valor) {
+    $patron = "^\s*$([regex]::Escape($clave))\s*="
+    for ($i = 0; $i -lt $lineas.Count; $i++) {
+        if ($lineas[$i] -match $patron) { $lineas[$i] = "$clave=$valor"; return }
+    }
+    $lineas.Add("$clave=$valor")
+}
+
+# Los valores de Env (despliegue.psd1, versionado) viajan con cada despliegue: una configuración
+# nueva sin secretos llega al servidor sin editar su .env a mano. Los secretos siguen solo en el
+# .env de cada equipo (Env puede referenciarlos con ${VARIABLE}, nunca escribirlos).
+function Update-Env($config) {
+    if (-not $config.Env) { return }
+    $ruta = Join-Path (Get-Location) ".env"
+    if (-not (Test-Path $ruta)) { throw "No existe $ruta (correr antes instalar_pruebas.ps1)." }
+    $lineas = [System.Collections.Generic.List[string]](Get-Content $ruta -Encoding UTF8)
+    $antes = $lineas -join "`n"
+    foreach ($clave in ($config.Env.Keys | Sort-Object)) { Set-ValorEnv $lineas $clave $config.Env[$clave] }
+    if (($lineas -join "`n") -ne $antes) {
+        [IO.File]::WriteAllLines($ruta, $lineas, (New-Object Text.UTF8Encoding($false)))
+        Write-Host ".env actualizado con los valores de despliegue.psd1."
+    } else {
+        Write-Host ".env sin cambios."
+    }
+}
 
 # Corre un programa externo mostrando su salida y falla solo por su código de salida. git, pip y
 # alembic escriben avisos normales en stderr; sin consola (runner de Actions), PowerShell 5.1 los
@@ -73,6 +101,9 @@ $P = Import-PowerShellDataFile (Join-Path $PSScriptRoot "despliegue.psd1")
 Write-Paso "Detener $Servicio"
 Stop-Service $Servicio
 try {
+    Write-Paso "Configuración (.env)"
+    Update-Env $P
+
     if ($P.Requisitos) {
         Write-Paso "Dependencias"
         $argsPip = @("-m", "pip", "install", "--disable-pip-version-check", "-q")

@@ -71,3 +71,20 @@ def test_powershell_sin_errores_de_sintaxis(archivo):
 def test_con_bom_para_powershell_5(archivo):
     """Sin BOM, PowerShell 5.1 lee el archivo como ANSI y rompe los acentos de los mensajes."""
     assert archivo.read_bytes().startswith(b"\xef\xbb\xbf")
+
+
+def test_env_del_despliegue_no_lleva_secretos():
+    """despliegue.psd1 se versiona: un secreto en Env solo puede ser una referencia ${VARIABLE}."""
+    bloque = CONFIG[CONFIG.index("Env = @{"):]
+    bloque = bloque[:bloque.index("}") + 1]
+    for clave, valor in re.findall(r"^\s*(\w+)\s*=\s*'([^']*)'", bloque, re.MULTILINE):
+        if re.search(r"CONTRASENA|PASSWORD|SECRET|CLAVE|TOKEN", clave):
+            assert re.fullmatch(r"\$\{\w+\}", valor), f"{clave} en despliegue.psd1 debe ser una referencia ${{...}}, no un valor"
+
+
+def test_actualizar_aplica_env_en_cada_despliegue():
+    script = (RAIZ / "scripts" / "actualizar.ps1").read_text(encoding="utf-8-sig")
+    assert "function Update-Env" in script and "Update-Env $P" in script
+    # La lógica de reemplazo es la misma que la del instalador.
+    patron = r'$patron = "^\s*$([regex]::Escape($clave))\s*="'
+    assert patron in script and patron in (RAIZ / "scripts" / "instalar_pruebas.ps1").read_text(encoding="utf-8-sig")

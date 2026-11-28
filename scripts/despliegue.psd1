@@ -29,5 +29,15 @@
         PROXY_CONFIABLE       = '127.0.0.1'   # IP real del usuario detrás de Caddy
         SESSION_COOKIE_SECURE = '1'
         LOG_DIR               = ''            # la ruta del equipo no existe aquí: logs\ del hub
+        # Avisos por correo (docs/NOTIFICACIONES.md). La cuenta del buzón se referencia: es la misma de
+        # Expedientes, que ya está en el .env del servidor. Nunca escribir aquí una contraseña.
+        NOTIFICACIONES_MODO   = 'real'
+        CORREO_SMTP_SERVIDOR  = '${EXPEDIENTES_SMTP_SERVIDOR}'
+        CORREO_SMTP_PUERTO    = '${EXPEDIENTES_SMTP_PUERTO}'
+        CORREO_SMTP_TLS       = '${EXPEDIENTES_SMTP_TLS}'
+        CORREO_SMTP_USUARIO   = '${EXPEDIENTES_SMTP_USUARIO}'
+        CORREO_SMTP_CONTRASENA = '${EXPEDIENTES_SMTP_CONTRASENA}'
+        CORREO_REMITENTE      = '"ORBIT Canella <automatizacionescaja@canella.com.gt>"'
+        HUB_URL_PUBLICA       = 'https://128.1.200.70:8443'
     }
 }
