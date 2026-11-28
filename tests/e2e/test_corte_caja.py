@@ -25,7 +25,7 @@ def _existe(servidor, caja_id: int) -> bool:
 
 def test_eliminar_una_tienda_pide_confirmacion_y_cancelar_no_borra(page: Page, servidor, errores_js):
     caja_id = _caja(servidor, "TIENDA QA CONFIRMAR")
-    entrar(page, servidor.url, "qa_operador")
+    entrar(page, servidor.url, "qa_super")   # el directorio es configuración: pide «administra»
     page.goto(f"{servidor.url}/m/corte_caja/cajas?texto=TIENDA QA CONFIRMAR")
     fila = page.locator("tr", has_text="TIENDA QA CONFIRMAR")
 

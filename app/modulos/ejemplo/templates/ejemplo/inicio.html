@@ -18,6 +18,9 @@
 
 <div class="row row-cards">
   <div class="col-lg-5">
+    {# Quien supervisa no ejecuta: en vez de un botón que le respondería «acceso denegado», se le
+       dice por qué no está (contrato de niveles, docs/AGREGAR_MODULO.md §9b). #}
+    {% if puede_operar() %}
     <form class="card" method="post" action="{{ url_for('ejemplo.ejecutar') }}" data-cargando="Ejecutando…">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="card-header"><h3 class="card-title">Ejecutar tarea de demostración</h3></div>
@@ -36,6 +39,15 @@
         <button type="submit" class="btn btn-primary"><i class="ti ti-player-play me-2"></i>Ejecutar</button>
       </div>
     </form>
+    {% else %}
+    <div class="card">
+      <div class="card-body d-flex gap-3">
+        <i class="ti ti-eye fs-1 text-secondary" aria-hidden="true"></i>
+        <div><div class="fw-bold">Solo lectura</div>
+          <div class="text-secondary small">Supervisas este módulo: ves sus ejecuciones, pero no puedes ejecutarlo.</div></div>
+      </div>
+    </div>
+    {% endif %}
 
     <div class="card mt-3">
       <div class="card-header"><h3 class="card-title">API del módulo</h3></div>

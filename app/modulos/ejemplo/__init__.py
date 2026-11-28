@@ -24,4 +24,5 @@ MODULO = DefinicionModulo(
     tareas={"demo": tarea_demo},
     version="1.0.0",
     es_ejemplo=True,
+    admite_supervision=True,     # su pantalla oculta «Ejecutar» a quien solo supervisa
 )

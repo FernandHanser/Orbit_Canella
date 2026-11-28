@@ -58,8 +58,8 @@ guardado. Sin asignación no entra, como cualquiera.
 | Actor | Quién es | Entra al hub | Puede |
 |---|---|---|---|
 | **Remitente de agencia** | Cajero o encargado de caja que envía el corte por correo desde `@canella.com.gt` | No | Enviar correos al buzón; recibe los rechazos |
-| **Revisor de Contabilidad** | Persona de Contabilidad con el módulo asignado | Sí (Operador) | Ver los correos de **todas** las empresas (procesados, rechazados, ignorados, con error), su detalle y la lista de empresas; presionar **Revisar buzón ahora**. **No** puede modificar la configuración del módulo |
-| **Administrador del hub** | Informática | Sí (Administrador o Superadministrador) | Todo lo del revisor, más **crear, editar y eliminar empresas** y abrir la ejecución y sus logs desde el detalle |
+| **Revisor de Contabilidad** | Persona de Contabilidad con el módulo asignado | Sí (nivel *Opera* o *Supervisa*: en este módulo ven lo mismo, porque el robot es el que procesa) | Ver los correos de **todas** las empresas (procesados, rechazados, ignorados, con error), su detalle y el cuadre mensual. **No** ve ni cambia el directorio de tiendas |
+| **Quien administra el módulo** | Nivel *Administra*, o un Administrador del hub con el módulo asignado | Sí | Todo lo del revisor, más el **directorio de tiendas** (ver, crear, editar y eliminar). Abrir la ejecución y sus logs desde el detalle sigue siendo solo del Administrador del hub |
 | **Robot** | La tarea `procesar` ejecutada por el Programador de tareas | No (`proceso:corte-caja-5min`) | Leer el buzón `automatizacionescaja@`, guardar en `\\128.1.200.171\Cortes-de-caja$`, responder rechazos y mover correos |
 
 Decisión del 28/09/2026: **el revisor ve todas las empresas.** No hay alcance por empresa ni
@@ -91,7 +91,7 @@ persona en el núcleo, no dentro del módulo.
 | **Taller (Karen del Cid)** | Conforma y revisa el expediente y lo adjunta en PDF a la llamada en SAP | Opcional (Operador) | Consultar el expediente y armar paquetes |
 | **Cajero (Caja Taller)** | Factura y envía el paquete a Créditos y Cobros | Sí (Operador) | Buscar la llamada, marcar páginas, subir la factura, generar el paquete y abrir el correo en Outlook |
 | **Créditos y Cobros** | Recibe el correo (Gustavo Estrada, `cobroscanella@`…) y presenta a la aseguradora | No | Recibir el correo |
-| **Administrador del hub** | Informática | Sí | Además: aseguradoras, códigos SAP y correo por defecto |
+| **Quien administra el módulo** | Nivel *Administra*, o un Administrador del hub con el módulo asignado | Sí | Además: aseguradoras, códigos SAP, checklist, modo de envío y correo por defecto. Un operador no ve esas pantallas. Este módulo aún no admite *Supervisa* (el visor es un flujo de trabajo y falta decidir qué ve quien solo consulta) |
 
 ### Términos
 

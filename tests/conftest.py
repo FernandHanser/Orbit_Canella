@@ -73,7 +73,7 @@ def stod():
     return proveedor_identidad()
 
 
-def crear_usuario(usuario, rol=Usuario.ROL_USUARIO, modulos=(), activo=True, activo_stod=True, en_hub=True):
+def crear_usuario(usuario, rol=Usuario.ROL_USUARIO, modulos=(), activo=True, activo_stod=True, en_hub=True, nivel="opera"):
     """Registra el usuario en el STOD simulado y, si ``en_hub``, también en el hub."""
     identidad = stod().registrar(usuario, CONTRASENA, email=f"{usuario}@canella.test", activo=activo_stod)
     if not en_hub:
@@ -81,7 +81,7 @@ def crear_usuario(usuario, rol=Usuario.ROL_USUARIO, modulos=(), activo=True, act
     u = Usuario(usuario_stod=usuario.lower(), stod_user_id=identidad.user_id, nombre=identidad.nombre_visible,
                 email=identidad.email, rol=rol, activo=activo)
     for m in modulos:
-        u.permisos.append(PermisoModulo(modulo_id=m))
+        u.permisos.append(PermisoModulo(modulo_id=m, nivel=nivel))
     db.session.add(u)
     db.session.commit()
     return u

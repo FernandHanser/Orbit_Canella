@@ -4,7 +4,7 @@
 {% block encabezado %}
   {% call encabezado("Expedientes de Seguros (Taller)", "Automatizaciones") %}
     <a class="btn" href="{{ url_for('expedientes_seguros.paquetes') }}"><i class="ti ti-files me-2"></i>Historial</a>
-    <a class="btn" href="{{ url_for('expedientes_seguros.aseguradoras') }}"><i class="ti ti-settings-cog me-2"></i>Aseguradoras y correo</a>
+    {% if puede_administrar() %}<a class="btn" href="{{ url_for('expedientes_seguros.aseguradoras') }}"><i class="ti ti-settings-cog me-2"></i>Aseguradoras y correo</a>{% endif %}
   {% endcall %}
 {% endblock %}
 {% block contenido %}
