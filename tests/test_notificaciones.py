@@ -301,3 +301,14 @@ def test_reintentar_desde_la_pantalla(app, entrar_como, admin, autorizado, buzon
 
 def test_avisos_solo_para_administradores(app, entrar_como, autorizado):
     assert entrar_como(autorizado).get("/admin/avisos").status_code == 403
+
+
+def test_una_direccion_invalida_de_stod_queda_registrada_y_no_rompe_nada(app, autorizado, buzon):
+    from app.core import notificaciones
+
+    autorizado.email = "ana@canella.test\r\nBcc: espia@otro.test"
+    aviso = notificaciones.preparar("accesos", autorizado, [notificaciones.Cambio("agregado", "x")])
+    db.session.commit()
+    assert notificaciones.enviar(aviso) is False
+    assert aviso.estado == "pendiente" and aviso.error.startswith("Dirección de correo no válida")
+    assert buzon.enviados == []

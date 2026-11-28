@@ -44,7 +44,7 @@ def _avisar_resultado(usuario: Usuario, aviso) -> None:
     if not usuario.email:
         flash(f"{usuario.nombre_completo} no tiene correo en STOD: el aviso solo les llegó a los administradores.", "warning")
     elif current_app.config["NOTIFICACIONES_MODO"] != "apagado":
-        flash(f"Se avisó por correo a {usuario.email}, con copia a los administradores.", "info")
+        flash(f"Aviso por correo en camino a {usuario.email}, con copia a los administradores. Si no sale, queda en «Avisos por correo».", "info")
 
 
 def niveles_permitidos(modulo_id: str) -> tuple[str, ...]:

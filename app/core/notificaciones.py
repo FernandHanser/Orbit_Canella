@@ -175,8 +175,10 @@ def enviar(fila: Notificacion | None) -> bool:
     fila.intentos += 1
     try:
         enviador().enviar(_mensaje(fila))
-    except CorreoNoEnviado as exc:
-        fila.error = str(exc)[:500]
+    except (CorreoNoEnviado, ValueError) as exc:
+        # ValueError: una dirección de STOD que no es válida en un encabezado (p. ej. con saltos de
+        # línea). Queda registrado en el aviso como cualquier otra falla, en vez de romper el envío.
+        fila.error = str(exc)[:500] if isinstance(exc, CorreoNoEnviado) else f"Dirección de correo no válida: {exc}"[:500]
         fila.estado = "fallida" if fila.intentos >= Notificacion.MAX_INTENTOS else "pendiente"
         db.session.commit()
         log.warning("Aviso por correo no enviado", extra={"evento": "notificacion.fallida",
@@ -208,6 +210,9 @@ def despachar(*filas: Notificacion | None) -> None:
         with app.app_context():
             try:
                 _enviar_ids(ids)
+            except Exception:
+                # En un hilo nadie ve la excepción: sin este registro, un aviso se perdería en silencio.
+                log.exception("Falla inesperada al enviar avisos", extra={"evento": "notificacion.error", "datos": {"ids": ids}})
             finally:
                 db.session.remove()
 
