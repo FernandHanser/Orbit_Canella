@@ -227,6 +227,18 @@ tr[data-fila-enlace]:hover > .col-acciones { background-color: var(--tblr-bg-sur
    alineadas en la misma columna. */
 @media (max-width: 767.98px) { .leyenda-roles .badge { min-width: 8.5rem; } }
 
+/* Nivel por módulo en el formulario de usuario: opciones en una fila y la elegida, rellena (que
+   se vea de un vistazo qué tiene cada módulo, no solo por un borde fino). */
+.selector-nivel { flex-wrap: wrap; gap: .5rem; }
+.selector-nivel .form-selectgroup-item { margin: 0; }
+.selector-nivel .form-selectgroup-label { padding: .4rem .85rem; }
+.selector-nivel .form-selectgroup-input:checked + .form-selectgroup-label {
+  background: var(--tblr-primary); border-color: var(--tblr-primary); color: #fff; font-weight: 600;
+}
+.selector-nivel .form-selectgroup-input[value=""]:checked + .form-selectgroup-label {
+  background: var(--tblr-bg-surface-secondary); border-color: var(--tblr-border-color); color: var(--tblr-secondary);
+}
+
 /* Logs */
 .log-mensaje { word-break: break-word; }
 .log-texto { white-space: pre-wrap; }

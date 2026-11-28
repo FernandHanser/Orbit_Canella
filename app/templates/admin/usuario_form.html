@@ -38,10 +38,10 @@
 {% block contenido %}
 <div class="row row-cards">
   <div class="col-lg-7">
-    {# Dar el rol de Administrador es escalar privilegios: se confirma. Nada más lo requiere. #}
+    {# Hacer a alguien Administrador del hub es escalar privilegios: se confirma. Nada más lo requiere. #}
     <form class="card" method="post" novalidate data-cargando="Guardando…"
           {% if puede_cambiar_rol and rol_actual != "admin" %}data-confirmar-si="input[name=rol][value=admin]:checked"
-          data-confirmar-titulo="¿Dar el rol de Administrador?"
+          data-confirmar-titulo="¿Hacerlo Administrador del hub?"
           data-confirmar="Podrá asignar módulos a cualquier persona (también a sí misma), habilitar o deshabilitar personas, configurar todos los módulos y ver ejecuciones y logs."
           data-confirmar-boton="Sí, dar el rol"{% endif %}>
       {{ form.hidden_tag() }}
@@ -79,25 +79,43 @@
           {{ selector_rol() }}
         {% endif %}
 
-        <div class="hr-text">Módulos asignados</div>
+        <div class="hr-text">Módulos y nivel</div>
+        {# Qué permite cada nivel, a la vista (no en un title): se lee antes de elegir. #}
+        <ul class="list-unstyled small text-secondary leyenda-niveles mb-3">
+          {% for n in NIVELES_MODULO %}<li><strong class="text-body">{{ n.nombre }}:</strong> {{ n.descripcion }}</li>{% endfor %}
+        </ul>
+        {% if usuario is not none and usuario.es_admin %}
+          <div class="alert alert-info py-2 small">
+            Es <strong>{{ usuario.nombre_rol }}</strong>: administra todos los módulos que tenga asignados,
+            sea cual sea el nivel. El nivel cuenta si deja de serlo.
+          </div>
+        {% endif %}
         {% if modulos %}
-          <div class="form-selectgroup form-selectgroup-boxes d-flex flex-column lista-modulos">
+          <div class="list-group lista-modulos">
             {% for m in modulos %}
-              <label class="form-selectgroup-item flex-fill">
-                <input type="checkbox" name="modulos" value="{{ m.id }}" class="form-selectgroup-input"{% if m.id in seleccionados %} checked{% endif %}>
-                <div class="form-selectgroup-label d-flex align-items-center p-3">
-                  <div class="me-3"><span class="form-selectgroup-check"></span></div>
-                  <span class="avatar avatar-sm bg-primary-lt me-3"><i class="ti ti-{{ m.icono }}"></i></span>
-                  <div>
-                    <div class="fw-bold">
-                      {{ m.nombre }}
-                      {% if not m.activo %}<span class="badge bg-secondary-lt ms-1">Deshabilitado</span>{% endif %}
-                      {% if m.id not in registro %}<span class="badge bg-red-lt ms-1">Sin código</span>{% endif %}
-                    </div>
-                    <div class="text-secondary small">{{ m.descripcion }}</div>
-                  </div>
+              {% set actual = seleccionados.get(m.id, "") %}
+              {% set permitidos = niveles_permitidos(m.id) %}
+              <div class="list-group-item py-3" role="radiogroup" aria-labelledby="nivel-titulo-{{ m.id }}">
+                <div class="d-flex align-items-center gap-3 mb-2" id="nivel-titulo-{{ m.id }}">
+                  <span class="avatar avatar-sm bg-primary-lt" aria-hidden="true"><i class="ti ti-{{ m.icono }}"></i></span>
+                  <span>
+                    <span class="fw-bold">{{ m.nombre }}</span>
+                    {% if not m.activo %}<span class="badge bg-secondary-lt ms-1">Deshabilitado</span>{% endif %}
+                    {% if m.id not in registro %}<span class="badge bg-red-lt ms-1">Sin código</span>{% endif %}
+                    <span class="d-block text-secondary small fw-normal">{{ m.descripcion }}</span>
+                  </span>
                 </div>
-              </label>
+                <div class="form-selectgroup selector-nivel">
+                  {% for clave, texto in OPCIONES_NIVEL %}
+                    {% if clave == "" or clave in permitidos or clave == actual %}
+                      <label class="form-selectgroup-item">
+                        <input type="radio" name="nivel_{{ m.id }}" value="{{ clave }}" class="form-selectgroup-input"{% if actual == clave %} checked{% endif %}>
+                        <span class="form-selectgroup-label">{{ texto }}</span>
+                      </label>
+                    {% endif %}
+                  {% endfor %}
+                </div>
+              </div>
             {% endfor %}
           </div>
         {% else %}

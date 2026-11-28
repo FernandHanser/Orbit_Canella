@@ -375,6 +375,13 @@ cada rol con su etiqueta y una línea de lo que puede (`Rol.resumen` en `app/cor
 misma fuente única) y la regla del primer ingreso. La descripción completa sigue en el
 formulario, donde se elige el rol.
 
+Niveles por módulo (28/11/2026): en el formulario de usuario, cada módulo tiene una fila de
+opciones *Sin acceso / Supervisa / Opera / Administra* (Supervisa solo en los módulos con
+`admite_supervision`), con lo que permite cada nivel escrito encima y la opción elegida rellena.
+La lista muestra «Módulo · Nivel» (a un Administrador del hub, solo el módulo: administra todos
+los suyos) y su leyenda suma una línea con los tres niveles. Cada cambio de nivel queda en el log
+(`admin.permiso_asignado`, `admin.permiso_nivel`, `admin.permiso_retirado`, con antes y después).
+
 Inicio, en la misma auditoría:
 
 - Encabezado solo con el saludo («Hola, Ana»): el nombre del hub ya está en la marca del menú.

@@ -14,7 +14,8 @@ from app.core.catalogo import sincronizar_catalogo
 from app.core.formularios import FormPrerregistro, FormUsuario
 from app.core.identidad import IdentidadNoDisponible, normalizar_usuario, proveedor_identidad
 from app.core.logs import NIVELES, buscar_logs, get_logger
-from app.core.roles import ROLES_ASIGNABLES_WEB
+from app.core.roles import NIVELES as NIVELES_MODULO
+from app.core.roles import NIVELES_POR_CLAVE, ROLES_ASIGNABLES_WEB
 from app.core.models import Ejecucion, Modulo, PermisoModulo, Usuario
 from app.core.paginacion import POR_PAGINA, PaginaLista, pagina_actual
 from app.core.peticiones import es_url_segura
@@ -32,26 +33,58 @@ NIVEL_LOGS_POR_DEFECTO = "INFO"
 
 # --------------------------------------------------------------------------- utilidades
 
-def _aplicar_permisos(usuario: Usuario, solicitados: set[str]) -> tuple[list[str], list[str]]:
-    """Sincroniza los permisos del usuario con los módulos solicitados del catálogo."""
-    validos = {m.id for m in Modulo.query.all()}
-    solicitados &= validos
-    actuales = usuario.modulos_ids()
-    asignados = sorted(solicitados - actuales)
-    retirados = sorted(actuales - solicitados)
-    for modulo_id in asignados:
-        usuario.permisos.append(PermisoModulo(modulo_id=modulo_id, asignado_por_id=current_user.id))
-    for permiso in list(usuario.permisos):
-        if permiso.modulo_id in retirados:
+OPCIONES_NIVEL = (("", "Sin acceso"), *((n.clave, n.nombre) for n in NIVELES_MODULO))
+
+
+def niveles_permitidos(modulo_id: str) -> tuple[str, ...]:
+    """Niveles que se pueden asignar en el módulo: «Supervisa» solo si sus pantallas lo admiten."""
+    definicion = registro().obtener(modulo_id)
+    admite = definicion is not None and definicion.admite_supervision
+    return tuple(n.clave for n in NIVELES_MODULO if admite or n.clave != "supervisa")
+
+
+def _niveles_solicitados() -> dict[str, str]:
+    """Módulo → nivel elegido en el formulario (campo ``nivel_<módulo>``; vacío = sin acceso)."""
+    return {
+        m.id: valor for m in Modulo.query.all()
+        if (valor := request.form.get(f"nivel_{m.id}", "")) in NIVELES_POR_CLAVE
+    }
+
+
+def _aplicar_permisos(usuario: Usuario, solicitados: dict[str, str]) -> list[dict]:
+    """Deja los permisos del usuario como en ``solicitados`` y devuelve los cambios hechos.
+
+    Un nivel que el módulo no admite (Supervisa sin ``admite_supervision``) solo se respeta si ya
+    lo tenía: así el formulario no lo ofrece, pero tampoco se pierde al guardar otra cosa.
+    """
+    actuales = {p.modulo_id: p for p in usuario.permisos}
+    cambios = []
+    for modulo_id, nivel in solicitados.items():
+        permiso = actuales.get(modulo_id)
+        if nivel not in niveles_permitidos(modulo_id) and not (permiso and permiso.nivel == nivel):
+            continue
+        if permiso is None:
+            usuario.permisos.append(PermisoModulo(modulo_id=modulo_id, nivel=nivel, asignado_por_id=current_user.id))
+            cambios.append({"modulo": modulo_id, "antes": None, "despues": nivel})
+        elif permiso.nivel != nivel:
+            cambios.append({"modulo": modulo_id, "antes": permiso.nivel, "despues": nivel})
+            permiso.nivel = nivel
+    for modulo_id, permiso in actuales.items():
+        if modulo_id not in solicitados:
             usuario.permisos.remove(permiso)
-    return asignados, retirados
+            cambios.append({"modulo": modulo_id, "antes": permiso.nivel, "despues": None})
+    return cambios
 
 
-def _registrar_cambios_permisos(usuario: Usuario, asignados: list[str], retirados: list[str]) -> None:
-    for modulo_id in asignados:
-        log.info("Acceso a módulo asignado", extra={"evento": "admin.permiso_asignado", "datos": {"usuario_objetivo": usuario.usuario_stod, "modulo": modulo_id}})
-    for modulo_id in retirados:
-        log.info("Acceso a módulo retirado", extra={"evento": "admin.permiso_retirado", "datos": {"usuario_objetivo": usuario.usuario_stod, "modulo": modulo_id}})
+def _registrar_cambios_permisos(usuario: Usuario, cambios: list[dict]) -> None:
+    for c in cambios:
+        if c["antes"] is None:
+            mensaje, evento = "Acceso a módulo asignado", "admin.permiso_asignado"
+        elif c["despues"] is None:
+            mensaje, evento = "Acceso a módulo retirado", "admin.permiso_retirado"
+        else:
+            mensaje, evento = "Nivel en módulo cambiado", "admin.permiso_nivel"
+        log.info(mensaje, extra={"evento": evento, "datos": {"usuario_objetivo": usuario.usuario_stod, **c}})
 
 
 def _nombres_modulos() -> dict[str, str]:
@@ -82,7 +115,8 @@ def url_volver(clave: str) -> str:
 
 @bp.context_processor
 def _contexto_admin():
-    return {"url_volver": url_volver}
+    return {"url_volver": url_volver, "niveles_permitidos": niveles_permitidos, "NIVELES_MODULO": NIVELES_MODULO,
+            "OPCIONES_NIVEL": OPCIONES_NIVEL, "NIVELES_POR_CLAVE": NIVELES_POR_CLAVE}
 
 
 # Reglas de la jerarquía (el superadministrador solo se asigna por consola):
@@ -123,7 +157,7 @@ def usuario_nuevo():
     """Prerregistro: permite asignar módulos a alguien antes de su primer ingreso."""
     form = FormPrerregistro()
     modulos = Modulo.query.order_by(Modulo.nombre).all()
-    seleccionados = set(request.form.getlist("modulos"))
+    seleccionados = _niveles_solicitados()
     if form.validate_on_submit():
         clave = normalizar_usuario(form.usuario_stod.data)
         identidad = None
@@ -147,11 +181,11 @@ def usuario_nuevo():
                 nombres=form.nombres.data, apellidos=form.apellidos.data,
             )
             db.session.add(usuario)
-            asignados, _ = _aplicar_permisos(usuario, seleccionados)
+            cambios_permisos = _aplicar_permisos(usuario, seleccionados)
             db.session.commit()
             log.info("Usuario prerregistrado", extra={"evento": "admin.usuario_prerregistrado", "datos": {
                 "usuario_objetivo": clave, "rol": rol, "nombre": usuario.nombre_completo}})
-            _registrar_cambios_permisos(usuario, asignados, [])
+            _registrar_cambios_permisos(usuario, cambios_permisos)
             if identidad.activo:
                 flash(f"{usuario.nombre_completo} ({clave}) registrado.", "success")
             else:
@@ -170,7 +204,7 @@ def usuario_editar(usuario_id: int):
         abort(403)
     form = FormUsuario(obj=usuario)
     modulos = Modulo.query.order_by(Modulo.nombre).all()
-    seleccionados = set(request.form.getlist("modulos")) if request.method == "POST" else usuario.modulos_ids()
+    seleccionados = _niveles_solicitados() if request.method == "POST" else {p.modulo_id: p.nivel for p in usuario.permisos}
 
     if form.validate_on_submit():
         cambios = {}
@@ -186,11 +220,11 @@ def usuario_editar(usuario_id: int):
             cambios["rol"] = rol
         if cambios.get("activo") is False or "rol" in cambios:
             usuario.invalidar_sesiones()
-        asignados, retirados = _aplicar_permisos(usuario, seleccionados)
+        cambios_permisos = _aplicar_permisos(usuario, seleccionados)
         db.session.commit()
         if cambios:
             log.info("Usuario actualizado", extra={"evento": "admin.usuario_actualizado", "datos": {"usuario_objetivo": usuario.usuario_stod, "cambios": cambios}})
-        _registrar_cambios_permisos(usuario, asignados, retirados)
+        _registrar_cambios_permisos(usuario, cambios_permisos)
         flash("Cambios guardados.", "success")
         return redirect(url_for("admin.usuario_editar", usuario_id=usuario.id))
 

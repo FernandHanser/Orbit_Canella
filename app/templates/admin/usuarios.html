@@ -20,6 +20,10 @@
       {% endfor %}
     </div>
   </div>
+  <div class="card-body py-2 border-top small text-secondary">
+    <strong class="text-body">En cada módulo:</strong>
+    {% for n in NIVELES_MODULO %}<span class="text-nowrap"><strong class="text-body">{{ n.nombre }}</strong> {{ n.resumen }}</span>{% if not loop.last %} · {% endif %}{% endfor %}
+  </div>
   <div class="card-footer py-2 small d-flex align-items-center gap-2">
     <i class="ti ti-user-plus text-primary" aria-hidden="true"></i>
     <span>Quien entra por primera vez queda como <strong>{{ ROLES[0].nombre }}</strong> y <strong>sin módulos</strong>: asígnaselos al editarlo.</span>
@@ -64,7 +68,7 @@
             </td>
             <td>
               {% for p in u.permisos|sort(attribute="modulo_id") %}
-                <span class="badge bg-blue-lt me-1 mb-1">{{ p.modulo.nombre if p.modulo else p.modulo_id }}</span>
+                <span class="badge bg-blue-lt me-1 mb-1">{{ p.modulo.nombre if p.modulo else p.modulo_id }}{% if not u.es_admin %} · {{ NIVELES_POR_CLAVE[p.nivel].nombre }}{% endif %}</span>
               {% else %}
                 <span class="text-secondary">—</span>
               {% endfor %}

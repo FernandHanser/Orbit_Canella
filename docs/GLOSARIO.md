@@ -18,7 +18,7 @@ para no confundirlo con el *usuario STOD*, que es la identidad.
 | **Nombre** | Nombres y apellidos reales de la persona. STOD no los guarda: son **obligatorios** al registrarla o editarla en el hub y STOD nunca los sobrescribe. Es lo que se muestra en todo el sistema (menú, saludo, listas, ejecuciones). Quien entró sin prerregistro aparece con un nombre derivado de su correo y la etiqueta «Sin nombre registrado» hasta que se complete | `nombres`, `apellidos`, `nombre_completo` |
 | **Persona del hub** | Alguien que inicia sesión con su usuario y contraseña de STOD | Modelo `Usuario` (`HUB_USUARIOS`) |
 | **Operador** | Opera los módulos que tenga asignados. No configura nada. En cada módulo recibe el nombre de su actor real (ver abajo) | Rol `usuario` + `HUB_PERMISOS_MODULO` |
-| **Administrador** | Asigna módulos, habilita o deshabilita personas, configura los módulos y revisa ejecuciones y logs. | Rol `admin`; contrato `app/core/permisos.py` |
+| **Administrador del hub** | Asigna módulos, habilita o deshabilita personas, configura los módulos y revisa ejecuciones y logs. | Rol `admin`; contrato `app/core/permisos.py` |
 | **Superadministrador** | Todo lo del administrador, más nombrar administradores y habilitar o deshabilitar módulos. Se asigna solo por consola. | Rol `superadmin` |
 | **Módulo** | Una automatización contable dentro del hub | `app/modulos/<id>/`, `DefinicionModulo` |
 | **Ejecución** | Una corrida de una tarea de un módulo, con su estado y sus logs | `HUB_EJECUCIONES`, `ResumenEjecucion` |
@@ -28,7 +28,7 @@ para no confundirlo con el *usuario STOD*, que es la identidad.
 Reglas de acceso de la plataforma:
 
 - Todo se niega por defecto: sin sesión no se ve nada, y una persona nueva entra como Operador y sin módulos.
-- Dar el rol de Administrador pide confirmación: es escalar privilegios.
+- Hacer a alguien Administrador del hub pide confirmación: es escalar privilegios.
 - Ningún rol da acceso implícito a los módulos, tampoco el de superadministrador.
 - Dentro de cada módulo asignado, la persona tiene un **nivel** (tabla de abajo). Lo verifica el
   servidor (403), no solo la interfaz.
