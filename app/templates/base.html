@@ -46,7 +46,7 @@
 
           <li class="nav-item menu-seccion"><span class="nav-link disabled text-uppercase small">Mis automatizaciones</span></li>
           {% for m in modulos_menu %}
-            <li class="nav-item{% if bp_actual == m.definicion.id %} active{% endif %}">
+            <li class="nav-item{% if bp_actual == m.definicion.id %} active{% endif %}" data-menu-modulo="{{ m.definicion.id }}">
               <a class="nav-link" href="{{ url_for(m.definicion.endpoint_inicio) }}" title="{{ m.definicion.nombre }}">
                 <span class="nav-link-icon"><i class="ti ti-{{ m.definicion.icono }}"></i></span>
                 <span class="nav-link-title">{{ m.definicion.nombre }}</span>

@@ -552,7 +552,7 @@ def test_se_muestra_el_nombre_y_stod_no_lo_sobrescribe(client, admin):
     db.session.refresh(u)
     assert (u.nombres, u.apellidos) == ("Juan", "Pérez")
     html = client.get("/").get_data(as_text=True)
-    assert "Hola, Juan" in html and "Juan Pérez" in html
+    assert '<span class="portada-nombre">Juan</span>' in html and "Juan Pérez" in html
 
 
 def test_lista_marca_a_quien_no_tiene_nombre(entrar_como, admin, autorizado):

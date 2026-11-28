@@ -172,6 +172,9 @@ class PermisoModulo(db.Model):
     # tabla (usuario_id ya es CASCADE). El hub no borra usuarios, solo los deshabilita.
     asignado_por_id = db.Column(db.Integer, db.ForeignKey("HUB_USUARIOS.id"), nullable=True)
     asignado_en = db.Column(db.DateTime, nullable=False, default=ahora_utc)
+    # Posición que el usuario le dio en su inicio (arrastrando la tarjeta). Nulo = al final, en el
+    # orden del registro: así un módulo recién asignado aparece sin que nadie lo ordene.
+    orden = db.Column(db.Integer, nullable=True)
 
     usuario = db.relationship("Usuario", back_populates="permisos", foreign_keys=[usuario_id])
     modulo = db.relationship("Modulo", back_populates="permisos")

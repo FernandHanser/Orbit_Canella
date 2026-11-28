@@ -1,9 +1,39 @@
 {% extends "base.html" %}
-{% from "_macros.html" import encabezado %}
 {% block titulo %}Inicio{% endblock %}
-{# Sin pretítulo: el nombre del hub ya está en la marca del menú. #}
-{% block encabezado %}{{ encabezado("Hola, " ~ current_user.primer_nombre) }}{% endblock %}
+{% block head %}<script type="module" src="{{ estatico('js/inicio.js') }}"></script>{% endblock %}
+{# Sin encabezado de página: la portada hace de título (el nombre del hub ya está en el menú). #}
 {% block contenido %}
+<section class="portada mb-4" aria-labelledby="portada-titulo">
+  {# Mancha líquida («gooey»): círculos que se funden por el filtro SVG. Solo decoración. #}
+  <svg class="portada-mancha" viewBox="0 0 400 300" aria-hidden="true" focusable="false">
+    <defs>
+      <filter id="filtro-mancha" x="-40%" y="-40%" width="180%" height="180%">
+        <feGaussianBlur in="SourceGraphic" stdDeviation="18" result="difuso"/>
+        <feColorMatrix in="difuso" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 28 -12"/>
+      </filter>
+    </defs>
+    <g filter="url(#filtro-mancha)">
+      <circle class="mancha mancha-1" cx="240" cy="150" r="70"/>
+      <circle class="mancha mancha-2" cx="320" cy="100" r="48"/>
+      <circle class="mancha mancha-3" cx="300" cy="215" r="42"/>
+    </g>
+  </svg>
+  <div class="portada-contenido">
+    <div class="portada-fecha">{{ fecha_hoy }}</div>
+    <h1 class="portada-titulo" id="portada-titulo">{{ saludo }}, <span class="portada-nombre">{{ current_user.primer_nombre }}</span></h1>
+    {% if tarjetas %}
+      <dl class="portada-cifras">
+        <div><dt>Automatizaciones</dt><dd>{{ cifras.automatizaciones }}</dd></div>
+        <div><dt>Ejecuciones hoy</dt><dd>{{ cifras.ejecuciones_hoy }}</dd></div>
+        {% if cifras.con_falla %}
+          <div class="cifra-falla"><dt>Con falla</dt><dd>{{ cifras.con_falla }}</dd></div>
+        {% else %}
+          <div class="cifra-bien"><dt>Estado</dt><dd><i class="ti ti-circle-check" aria-hidden="true"></i> Todo en orden</dd></div>
+        {% endif %}
+      </dl>
+    {% endif %}
+  </div>
+</section>
 {# Solo administradores y solo si hay algo: un panel vacío sería ruido. #}
 {% if atencion %}
   <section class="card border-danger mb-4" aria-labelledby="titulo-atencion">
@@ -36,11 +66,16 @@
        "advertencia": ("yellow", "Con advertencias"), "error": ("red", "Falló"),
        "en_curso": ("blue", "En curso desde"), "interrumpida": ("orange", "Interrumpida"),
      } %}
-  <h2 class="h3 mb-3">Mis automatizaciones</h2>
-  <div class="row row-cards">
+  <div class="d-flex align-items-baseline mb-3">
+    <h2 class="h3 mb-0">Mis automatizaciones</h2>
+    {% if tarjetas|length > 1 %}
+      <span class="ms-auto small text-secondary" id="ayuda-ordenar"><i class="ti ti-grip-vertical" aria-hidden="true"></i> Arrastra para ordenar</span>
+    {% endif %}
+  </div>
+  <div class="row row-cards" data-tarjetas-orden="{{ url_for('hub.orden') }}">
     {% for t in tarjetas %}
       {% set d = t.modulo.definicion %}
-      <div class="col-sm-6 col-lg-4">
+      <div class="col-sm-6 col-lg-4 tarjeta-celda" data-modulo="{{ d.id }}">
         <a class="card card-link card-link-pop tarjeta-modulo text-reset text-decoration-none h-100" href="{{ url_for(d.endpoint_inicio) }}">
           <div class="card-body">
             <div class="d-flex align-items-center gap-3">
@@ -65,9 +100,17 @@
             <span class="ms-auto text-primary">Abrir <i class="ti ti-chevron-right"></i></span>
           </div>
         </a>
+        {# Hermano de la tarjeta y no dentro: un botón no puede ir dentro de un enlace. #}
+        {% if tarjetas|length > 1 %}
+          <button type="button" class="tarjeta-asa" data-tarjeta-asa aria-describedby="ayuda-ordenar"
+                  aria-label="Mover {{ d.nombre }}" title="Arrastra para ordenar (o usa las flechas del teclado)">
+            <i class="ti ti-grip-vertical" aria-hidden="true"></i>
+          </button>
+        {% endif %}
       </div>
     {% endfor %}
   </div>
+  <div class="visually-hidden" aria-live="polite" data-tarjetas-aviso></div>
 {% else %}
   <div class="empty">
     <div class="empty-icon"><i class="ti ti-lock-access fs-1"></i></div>

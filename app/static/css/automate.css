@@ -146,6 +146,83 @@ tr[data-fila-enlace]:hover > .col-acciones { background-color: var(--tblr-bg-sur
 /* Tarjetas de módulos en el inicio */
 .tarjeta-modulo .icono-modulo { width: 3rem; height: 3rem; font-size: 1.6rem; }
 
+/* Colores de marca como variables: los mismos del login (.fuente-marca), para reutilizarlos. */
+:root {
+  --orbit-azul: #0b5e8a; --orbit-aqua: #0e8f96; --orbit-celeste: #a4d1e4; --orbit-noche: #1a2831;
+}
+
+/* Inicio: portada con saludo, fecha y cifras sobre una mancha líquida (hub/inicio.html). */
+.portada {
+  position: relative; overflow: hidden; isolation: isolate;
+  padding: 2rem 2rem 1.75rem; border-radius: var(--tblr-border-radius-lg, 8px);
+  background: rgba(255, 255, 255, .78); border: 1px solid var(--tblr-border-color-translucent);
+}
+.portada-mancha {
+  position: absolute; z-index: -1; right: -4%; top: 50%; width: min(34rem, 70%);
+  transform: translateY(-50%); opacity: .55; pointer-events: none; overflow: visible;
+}
+.mancha-1 { fill: var(--orbit-celeste); animation: mancha-a 16s ease-in-out infinite alternate; }
+.mancha-2 { fill: var(--orbit-aqua); opacity: .55; animation: mancha-b 13s ease-in-out infinite alternate; }
+.mancha-3 { fill: var(--orbit-azul); opacity: .35; animation: mancha-c 19s ease-in-out infinite alternate; }
+.mancha { transform-box: fill-box; transform-origin: center; }
+/* Las gotas se separan y vuelven a fundirse: eso es lo que se lee como «líquido». */
+@keyframes mancha-a { to { transform: translate(-30px, 15px) scale(1.1); } }
+@keyframes mancha-b { 50% { transform: translate(45px, -25px) scale(.9); } to { transform: translate(-60px, 45px) scale(1.05); } }
+@keyframes mancha-c { 50% { transform: translate(55px, 30px) scale(1.1); } to { transform: translate(-35px, -70px) scale(.95); } }
+.portada-fecha { color: var(--tblr-secondary); font-size: .875rem; margin-bottom: .25rem; }
+.portada-titulo { font-size: clamp(1.6rem, 1.2rem + 1.6vw, 2.4rem); font-weight: 700; line-height: 1.15; margin: 0; }
+.portada-nombre {
+  color: var(--orbit-azul); /* respaldo si el navegador no recorta el degradado al texto */
+  background: linear-gradient(100deg, var(--orbit-azul), var(--orbit-aqua));
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+}
+.portada-cifras { display: flex; flex-wrap: wrap; gap: .75rem 2.5rem; margin: 1.5rem 0 0; }
+.portada-cifras dt { font-weight: 400; font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; color: var(--tblr-secondary); }
+.portada-cifras dd { margin: 0; font-size: 1.75rem; font-weight: 700; line-height: 1.2; color: var(--orbit-noche); }
+.portada-cifras .cifra-falla dd { color: var(--tblr-danger); }
+.portada-cifras .cifra-bien dd { font-size: 1.1rem; line-height: 1.95; color: var(--tblr-success); }
+@media (max-width: 575.98px) {
+  .portada { padding: 1.5rem 1.25rem; }
+  .portada-cifras { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 1.25rem; }
+  .portada-cifras dt { font-size: .65rem; }
+  .portada-cifras dd { font-size: 1.4rem; }
+  .portada-mancha { width: 90%; right: -30%; opacity: .35; }
+}
+
+/* Tarjetas del inicio: la tinta llena la tarjeta desde donde entra el puntero (inicio.js fija
+   --tinta-x/y) y el asa permite ordenarlas. */
+.tarjeta-celda { position: relative; }
+.tarjeta-modulo { overflow: hidden; isolation: isolate; }
+.tarjeta-modulo::before {
+  content: ""; position: absolute; z-index: -1; left: var(--tinta-x, 50%); top: var(--tinta-y, 100%);
+  width: 250%; aspect-ratio: 1; border-radius: 50%; translate: -50% -50%; scale: 0;
+  background: color-mix(in srgb, var(--orbit-aqua) 9%, transparent);
+  transition: scale .45s ease-out;
+}
+.tarjeta-modulo:hover::before, .tarjeta-modulo:focus-visible::before { scale: 1; }
+.tarjeta-modulo .card-footer { background: transparent; }
+.tarjeta-modulo .icono-modulo { transition: background-color .25s, color .25s; }
+.tarjeta-modulo .card-body { padding-right: 2.75rem; }   /* espacio para el asa */
+/* !important: .bg-primary-lt de Tabler también lo usa y si no, gana. */
+.tarjeta-modulo:hover .icono-modulo, .tarjeta-modulo:focus-visible .icono-modulo {
+  background-color: var(--orbit-aqua) !important; color: #fff !important;
+}
+.tarjeta-asa {
+  position: absolute; top: .5rem; right: calc(var(--tblr-gutter-x, 1.5rem) * .5 + .5rem); z-index: 2;
+  display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem;
+  border: 0; border-radius: var(--tblr-border-radius); background: transparent;
+  color: var(--tblr-secondary); opacity: .5; cursor: grab; touch-action: none;
+}
+.tarjeta-celda:hover .tarjeta-asa, .tarjeta-asa:focus-visible { opacity: 1; background: var(--tblr-bg-surface-secondary); }
+.tarjeta-asa:focus-visible { outline: 2px solid var(--orbit-aqua); outline-offset: 2px; }
+.ordenando, .ordenando * { cursor: grabbing !important; user-select: none; }
+.tarjeta-celda.arrastrando .tarjeta-modulo { box-shadow: 0 .75rem 2rem rgba(26, 40, 49, .22); outline: 2px dashed var(--orbit-aqua); }
+@media (hover: none) { .tarjeta-asa { opacity: .8; } }
+@media (prefers-reduced-motion: reduce) {
+  .mancha { animation: none; }
+  .tarjeta-modulo::before, .tarjeta-modulo .icono-modulo { transition: none; }
+}
+
 /* Logs */
 .log-mensaje { word-break: break-word; }
 .log-texto { white-space: pre-wrap; }

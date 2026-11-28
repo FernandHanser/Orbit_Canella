@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
-from flask import Blueprint, jsonify, render_template
+from flask import Blueprint, jsonify, render_template, request
 from flask_login import current_user
 from sqlalchemy import func
 
-from app.core.catalogo import ModuloDisponible, modulos_de_usuario
+from app.core.catalogo import ModuloDisponible, guardar_orden, modulos_de_usuario
 from app.core.ejecuciones import ResumenEjecucion, ultimas_ejecuciones
 from app.core.models import Ejecucion, Modulo
 from app.core.permisos import es_administrador
@@ -25,6 +26,45 @@ class Tarjeta:
 
     modulo: ModuloDisponible
     ultima: ResumenEjecucion | None       # incluye "sin_cambios": muestra que el robot sigue vivo
+
+
+@dataclass(frozen=True)
+class Cifras:
+    """Las tres cifras de la portada del inicio, sobre los módulos del usuario."""
+
+    automatizaciones: int
+    ejecuciones_hoy: int      # sin las «sin cambios»: como la lista de Ejecuciones por defecto
+    con_falla: int            # módulos cuya última ejecución falló o quedó interrumpida
+
+
+def _inicio_del_dia_utc() -> datetime:
+    """Medianoche de hoy en la hora del servidor, en UTC sin zona (como se guardan las fechas)."""
+    local = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    return local.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
+         "octubre", "noviembre", "diciembre")
+
+
+def saludo_y_fecha(ahora: datetime) -> tuple[str, str]:
+    """«Buenos días» y «Sábado 28 de noviembre», sin depender del idioma del sistema operativo."""
+    saludo = "Buenos días" if ahora.hour < 12 else "Buenas tardes" if ahora.hour < 19 else "Buenas noches"
+    fecha = f"{DIAS[ahora.weekday()].capitalize()} {ahora.day} de {MESES[ahora.month - 1]}"
+    return saludo, fecha
+
+
+def cifras(tarjetas: list[Tarjeta]) -> Cifras:
+    ids = [t.modulo.definicion.id for t in tarjetas]
+    hoy = 0
+    if ids:
+        hoy = (Ejecucion.query
+               .filter(Ejecucion.modulo_id.in_(ids), Ejecucion.inicio >= _inicio_del_dia_utc(),
+                       Ejecucion.estado != "sin_cambios")
+               .count())
+    falla = sum(1 for t in tarjetas if t.ultima and t.ultima.estado in ESTADOS_QUE_REQUIEREN_ATENCION)
+    return Cifras(len(tarjetas), hoy, falla)
 
 
 @dataclass(frozen=True)
@@ -72,7 +112,23 @@ def inicio():
         ultimas = ultimas_ejecuciones(m.definicion.id, limite=1, incluir_sin_cambios=True)
         tarjetas.append(Tarjeta(m, ultimas[0] if ultimas else None))
     atencion = requiere_atencion() if es_administrador() else []
-    return render_template("hub/inicio.html", tarjetas=tarjetas, atencion=atencion)
+    saludo, fecha_hoy = saludo_y_fecha(datetime.now())
+    return render_template("hub/inicio.html", tarjetas=tarjetas, atencion=atencion, cifras=cifras(tarjetas),
+                           saludo=saludo, fecha_hoy=fecha_hoy)
+
+
+@bp.route("/inicio/orden", methods=["POST"])
+def orden():
+    """Guarda el orden de las tarjetas del inicio (lo llama static/js/inicio.js al soltar una)."""
+    datos = request.get_json(silent=True) or {}
+    modulos = datos.get("modulos")
+    if not isinstance(modulos, list) or not all(isinstance(m, str) for m in modulos):
+        return jsonify(error="orden_invalido"), 400
+    try:
+        guardar_orden(current_user, modulos)
+    except ValueError:
+        return jsonify(error="orden_invalido"), 400
+    return "", 204
 
 
 @bp.route("/salud")
