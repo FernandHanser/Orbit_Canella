@@ -7,14 +7,24 @@
   {% endcall %}
 {% endblock %}
 {% block contenido %}
-{# Una línea: lo que hace falta para usar la tabla. Qué permite cada rol, al pasar el mouse por su
-   etiqueta (aquí y en cada fila); completo, en el formulario, donde se elige. #}
-<div class="d-flex flex-wrap align-items-center gap-2 mb-3 text-secondary">
-  <span>Quien entra por primera vez queda como {{ ROLES[0].nombre }}, sin módulos.</span>
-  <span class="d-inline-flex gap-1">
-    {% for rol in ROLES %}<span class="badge bg-{{ rol.color }}-lt cursor-help" title="{{ rol.descripcion }}">{{ rol.nombre }}</span>{% endfor %}
-  </span>
-</div>
+{# Leyenda a la vista (no al pasar el mouse: en pantallas táctiles no hay, y nadie lo busca).
+   Una línea por rol; la descripción completa está en el formulario, donde se elige. #}
+<section class="card mb-3 leyenda-roles" aria-label="Qué puede cada rol">
+  <div class="card-body py-3">
+    <div class="row g-3">
+      {% for rol in ROLES %}
+        <div class="col-md-4 d-flex align-items-start gap-2">
+          <span class="badge bg-{{ rol.color }}-lt flex-shrink-0">{{ rol.nombre }}</span>
+          <span class="small text-secondary lh-sm">{{ rol.resumen }}</span>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="card-footer py-2 small d-flex align-items-center gap-2">
+    <i class="ti ti-user-plus text-primary" aria-hidden="true"></i>
+    <span>Quien entra por primera vez queda como <strong>{{ ROLES[0].nombre }}</strong> y <strong>sin módulos</strong>: asígnaselos al editarlo.</span>
+  </div>
+</section>
 <div class="card">
   <div class="table-responsive">
     <table class="table table-vcenter card-table">

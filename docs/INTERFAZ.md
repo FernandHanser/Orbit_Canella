@@ -369,6 +369,12 @@ auditoría Krug del 25/11/2026 de Inicio y Administración, vista a media pantal
 | **Lo que falló se ve sin entrar** | En listas de ejecuciones, la línea del error bajo su estado (`.ejecucion-error`, texto completo al pasar el mouse) | Había que abrir cada ejecución para saber por qué falló |
 | **Logs abre en lo útil** | Nivel mínimo **INFO** por defecto (`NIVEL_LOGS_POR_DEFECTO` en `app/core/admin.py`); el DEBUG sigue con «Todos» | Lo primero que se veía era el arranque del servidor y el registro de módulos |
 
+Usuarios y permisos (28/11/2026): **lo que explica algo va a la vista, no en un `title`**. Al
+pasar el mouse no lo descubre casi nadie, y en celular no existe. La lista abre con una leyenda:
+cada rol con su etiqueta y una línea de lo que puede (`Rol.resumen` en `app/core/roles.py`, la
+misma fuente única) y la regla del primer ingreso. La descripción completa sigue en el
+formulario, donde se elige el rol.
+
 Inicio, en la misma auditoría:
 
 - Encabezado solo con el saludo («Hola, Ana»): el nombre del hub ya está en la marca del menú.

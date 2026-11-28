@@ -42,8 +42,8 @@
     "semantic_hash": "1c0956228ff0c020d2ef340fb18c9d84"
   },
   "app/core/autorizacion.py": {
-    "mtime": 1795880001.6676114,
-    "seen": 1795880294.6177807,
+    "mtime": 1795880296.8557389,
+    "seen": 1795880839.8283386,
     "ast_hash": "de024f37b0e080bfee8d1afe5fe9be27",
     "semantic_hash": ""
   },
@@ -96,9 +96,9 @@
     "semantic_hash": "3aea7f3898f9a69d3a2997cf3be8c569"
   },
   "app/core/models.py": {
-    "mtime": 1795879984.9512815,
-    "seen": 1795880294.6178155,
-    "ast_hash": "845a2e45f421b1c9255fa46bceef2c6e",
+    "mtime": 1795880630.1977327,
+    "seen": 1795880839.828379,
+    "ast_hash": "130ee2ccbfbd8cebb1b87a997db636c2",
     "semantic_hash": ""
   },
   "app/core/paginacion.py": {
@@ -108,8 +108,8 @@
     "semantic_hash": "fad6a1439b30c0fe5c3b9417956b350e"
   },
   "app/core/permisos.py": {
-    "mtime": 1795880016.1158006,
-    "seen": 1795880294.6178231,
+    "mtime": 1795880296.8567367,
+    "seen": 1795880839.8283882,
     "ast_hash": "56e310fce07f3bfb30d7ab45dd6aa60f",
     "semantic_hash": ""
   },
@@ -120,15 +120,15 @@
     "semantic_hash": "c299992336cef75a2f27a6c60e78bf67"
   },
   "app/core/registro.py": {
-    "mtime": 1795879985.021269,
-    "seen": 1795880294.617831,
+    "mtime": 1795880296.8567367,
+    "seen": 1795880839.8283958,
     "ast_hash": "6e260c456883e29d434abbf9cda7db88",
     "semantic_hash": ""
   },
   "app/core/roles.py": {
-    "mtime": 1795879976.2852423,
-    "seen": 1795880294.6178343,
-    "ast_hash": "7241d0cbb1b30af855f495287e775079",
+    "mtime": 1795880593.0492523,
+    "seen": 1795880839.8284,
+    "ast_hash": "f474d45d91ac0419f60abe9ba98ee126",
     "semantic_hash": ""
   },
   "app/core/seguridad.py": {
@@ -468,9 +468,9 @@
     "semantic_hash": "e33deaffd903478ad3d3a483bef2b24d"
   },
   "tests/test_acceso.py": {
-    "mtime": 1795880161.5758626,
-    "seen": 1795880294.6180656,
-    "ast_hash": "2e1a114e733dc669563cc464d2464b8d",
+    "mtime": 1795880593.0502532,
+    "seen": 1795880839.8286395,
+    "ast_hash": "aa448a834f34488e4f3c40c6c32258bf",
     "semantic_hash": ""
   },
   "tests/test_arquitectura.py": {
@@ -558,8 +558,8 @@
     "semantic_hash": ""
   },
   "CLAUDE.md": {
-    "mtime": 1795880161.5733385,
-    "seen": 1795880294.6181269,
+    "mtime": 1795880296.8547342,
+    "seen": 1795880839.8286743,
     "ast_hash": "17d55bcebbd5039b7090de3283da75a1",
     "semantic_hash": ""
   },
@@ -702,9 +702,9 @@
     "semantic_hash": ""
   },
   "app/templates/admin/usuarios.html": {
-    "mtime": 1795618084.3681314,
-    "seen": 1795876552.336039,
-    "ast_hash": "9853786f3b3df4b27e663bbd3ef5210b",
+    "mtime": 1795880593.0492523,
+    "seen": 1795880839.828725,
+    "ast_hash": "6368acca83b7e09695530c60d40ee853",
     "semantic_hash": ""
   },
   "app/templates/auth/acceso.html": {
@@ -768,14 +768,14 @@
     "semantic_hash": ""
   },
   "docs/AGREGAR_MODULO.md": {
-    "mtime": 1795880161.5723364,
-    "seen": 1795880294.618283,
+    "mtime": 1795880296.859316,
+    "seen": 1795880839.8287444,
     "ast_hash": "f19a35949789ee4be4bad7409b718262",
     "semantic_hash": ""
   },
   "docs/ARQUITECTURA.md": {
-    "mtime": 1795880161.5733385,
-    "seen": 1795880294.6182861,
+    "mtime": 1795880296.859826,
+    "seen": 1795880839.8287466,
     "ast_hash": "190040c044f994d44c6f060f80738495",
     "semantic_hash": ""
   },
@@ -798,15 +798,15 @@
     "semantic_hash": ""
   },
   "docs/GLOSARIO.md": {
-    "mtime": 1795880161.5723364,
-    "seen": 1795880294.6183074,
+    "mtime": 1795880296.859826,
+    "seen": 1795880839.828758,
     "ast_hash": "3c528e07ed0b52990dfec62642056125",
     "semantic_hash": ""
   },
   "docs/INTERFAZ.md": {
-    "mtime": 1795878742.282677,
-    "seen": 1795879187.3365593,
-    "ast_hash": "133c6430bccf994e9bfa4cc00fb1bcb4",
+    "mtime": 1795880742.5633407,
+    "seen": 1795880839.82876,
+    "ast_hash": "e29b2eda2c3b72dad5f72950aa5762e4",
     "semantic_hash": ""
   },
   "docs/LOGS.md": {
