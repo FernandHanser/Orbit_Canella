@@ -61,9 +61,49 @@ UTC (como se guardan) a la hora local.
 
 ---
 
-## Tarjetas de módulos (inicio)
+## Inicio: portada y tarjetas de módulos
 
-Bajo el título **Mis automatizaciones**, una tarjeta por módulo asignado y habilitado:
+El inicio funciona como una página de bienvenida de los módulos de cada persona (diseño del
+28/11/2026, con efectos tomados de una lista de referencia: *gooey blob*, *ink fill* y *draggable
+cards*). De arriba abajo:
+
+1. **Portada** (`.portada`): fecha («Sábado 28 de noviembre»), saludo según la hora («Buenos
+   días, Ana», con el nombre en el degradado de marca) y tres cifras sobre **sus** módulos:
+   automatizaciones, ejecuciones de hoy (sin las «sin cambios») y **Con falla** (módulos cuya
+   última ejecución falló o quedó interrumpida). Con cero fallas, en su lugar dice «Todo en orden».
+   Detrás, una **mancha líquida** (SVG con filtro *gooey*: tres gotas en los colores de marca que se
+   separan y se funden despacio). Es solo decoración: `aria-hidden` y sin eventos.
+2. **Requiere atención**: solo administradores (ver abajo).
+3. **Mis automatizaciones**: las tarjetas, **en el orden que cada persona eligió**.
+
+Colores de marca como variables CSS en `automate.css` (`--orbit-azul`, `--orbit-aqua`,
+`--orbit-celeste`, `--orbit-noche`): son los mismos del login; lo nuevo los usa en vez de repetir
+los valores.
+
+### Tinta y orden de las tarjetas
+
+- **Tinta** (*ink fill*): al entrar el puntero, un círculo aqua muy claro llena la tarjeta desde
+  ese punto y el ícono se pinta de aqua sólido. Refuerza «esto se abre» sin cambiar el texto.
+- **Arrastrar para ordenar** (*draggable cards*): cada tarjeta tiene un **asa** (⋮⋮) arriba a la
+  derecha, visible siempre (más tenue hasta pasar el mouse) y anunciada con «Arrastra para
+  ordenar» sobre la lista. Se arrastra el asa, no la tarjeta: así un clic en la tarjeta siempre
+  abre el módulo. Las demás tarjetas se deslizan a su lugar. Con teclado: foco en el asa y
+  flechas (una posición) o Inicio/Fin; un aviso para lectores de pantalla dice la nueva posición.
+  Con una sola tarjeta no hay asa.
+- El orden se guarda al soltar (`POST /inicio/orden`, columna `orden` de `HUB_PERMISOS_MODULO`,
+  migración `f3a9d2c47b15`) y el **menú lateral** lo sigue, sin recargar. Un módulo asignado
+  después aparece al final. Si no se puede guardar, las tarjetas vuelven a como estaban y se avisa.
+- Con «reducir movimiento» del sistema: la mancha queda quieta y la tinta y el deslizamiento son
+  instantáneos.
+
+Código: `app/core/hub.py` (`cifras`, `saludo_y_fecha`, `orden`), `app/core/catalogo.py`
+(`modulos_de_usuario` ordena, `guardar_orden`), `templates/hub/inicio.html`, `static/js/inicio.js`.
+Pruebas: `tests/test_interfaz.py` («inicio tipo portada») y `tests/e2e/test_inicio.py` (arrastre y
+teclado en un navegador real).
+
+### Cada tarjeta
+
+Una tarjeta por módulo asignado y habilitado:
 
 | Parte | Contenido | Por qué |
 |---|---|---|

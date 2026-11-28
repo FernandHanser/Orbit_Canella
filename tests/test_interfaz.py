@@ -149,7 +149,7 @@ def test_administracion_no_remite_a_archivos_del_codigo(entrar_como, superadmin)
 def test_inicio_sin_pretitulo_repetido(entrar_como, autorizado):
     html = entrar_como(autorizado).get("/").data.decode()
     # El nombre del hub ya está en la marca del menú: el encabezado del inicio no lo repite.
-    assert '<div class="page-pretitle">' not in html and "Hola," in html
+    assert '<div class="page-pretitle">' not in html and 'class="portada-titulo"' in html
 
 
 def test_usuarios_el_nombre_abre_la_edicion_y_la_accion_queda_fija(entrar_como, admin, autorizado):
@@ -183,3 +183,74 @@ def test_aviso_de_sesion_sin_anuncio_cada_segundo_y_con_cuenta_pequena(entrar_co
     cuenta = re.search(r"<div[^>]*data-sesion-cuenta[^>]*>", html).group(0)
     assert "aria-live" not in cuenta
     assert "data-sesion-mini" in html and "data-sesion-cuenta-mini" in html
+
+
+# ---------------------------------------------------------------- inicio tipo portada (28/11/2026)
+
+def _ids_en_pantalla(html: str) -> list[str]:
+    import re
+    return re.findall(r'class="col-sm-6 col-lg-4 tarjeta-celda" data-modulo="([^"]+)"', html)
+
+
+def _ids_en_menu(html: str) -> list[str]:
+    import re
+    return re.findall(r'data-menu-modulo="([^"]+)"', html)
+
+
+def test_portada_saluda_con_fecha_y_cifras(app, entrar_como):
+    from .conftest import crear_usuario
+
+    u = crear_usuario("varios", modulos=["ejemplo", "corte_caja"])
+    html = entrar_como(u).get("/").get_data(as_text=True)
+    assert 'class="portada-titulo"' in html and "Automatizaciones</dt><dd>2</dd>" in html
+    assert "Ejecuciones hoy</dt><dd>0</dd>" in html and "Todo en orden" in html
+
+
+def test_saludo_y_fecha_en_espanol():
+    from datetime import datetime
+
+    from app.core.hub import saludo_y_fecha
+
+    assert saludo_y_fecha(datetime(2026, 11, 28, 9, 0)) == ("Buenos días", "Sábado 28 de noviembre")
+    assert saludo_y_fecha(datetime(2026, 11, 30, 15, 0))[0] == "Buenas tardes"
+    assert saludo_y_fecha(datetime(2026, 12, 1, 20, 0)) == ("Buenas noches", "Martes 1 de diciembre")
+
+
+def test_el_orden_de_las_tarjetas_se_guarda_y_lo_sigue_el_menu(app, entrar_como):
+    from .conftest import crear_usuario
+
+    u = crear_usuario("ordena", modulos=["ejemplo", "corte_caja", "expedientes_seguros"])
+    c = entrar_como(u)
+    inicial = _ids_en_pantalla(c.get("/").get_data(as_text=True))
+    nuevo = list(reversed(inicial))
+    r = c.post("/inicio/orden", json={"modulos": nuevo})
+    assert r.status_code == 204
+    html = c.get("/").get_data(as_text=True)
+    assert _ids_en_pantalla(html) == nuevo and _ids_en_menu(html) == nuevo
+
+
+def test_un_modulo_asignado_despues_aparece_al_final(app, entrar_como):
+    from app.core.models import PermisoModulo
+    from app.extensions import db
+
+    from .conftest import crear_usuario
+
+    u = crear_usuario("nuevo_modulo", modulos=["ejemplo", "corte_caja"])
+    c = entrar_como(u)
+    c.post("/inicio/orden", json={"modulos": ["corte_caja", "ejemplo"]})
+    db.session.add(PermisoModulo(usuario_id=u.id, modulo_id="expedientes_seguros"))
+    db.session.commit()
+    assert _ids_en_pantalla(c.get("/").get_data(as_text=True)) == ["corte_caja", "ejemplo", "expedientes_seguros"]
+
+
+def test_el_orden_rechaza_listas_que_no_son_las_suyas(app, entrar_como, autorizado):
+    c = entrar_como(autorizado)  # solo tiene «ejemplo»
+    for cuerpo in ({"modulos": ["corte_caja"]}, {"modulos": ["ejemplo", "ejemplo"]}, {"modulos": "ejemplo"},
+                   {"modulos": [1]}, {}):
+        r = c.post("/inicio/orden", json=cuerpo)
+        assert r.status_code == 400 and r.get_json()["error"] == "orden_invalido", cuerpo
+
+
+def test_el_orden_exige_sesion(client):
+    r = client.post("/inicio/orden", json={"modulos": []}, headers={"Accept": "application/json"})
+    assert r.status_code in (302, 401)

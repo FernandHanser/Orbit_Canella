@@ -71,14 +71,31 @@ def sincronizar_si_hay_esquema(app) -> None:
 
 
 def modulos_de_usuario(usuario: Usuario) -> list[ModuloDisponible]:
-    """Módulos registrados, habilitados y asignados al usuario."""
+    """Módulos registrados, habilitados y asignados al usuario, en el orden que él eligió.
+
+    Los que nunca ordenó van al final, en el orden del registro.
+    """
     if not usuario.is_authenticated or not usuario.activo:
         return []
-    asignados = usuario.modulos_ids()
-    if not asignados:
+    orden = {p.modulo_id: p.orden for p in usuario.permisos}
+    if not orden:
         return []
     # "== True" y no ".is_(True)": en SQL Server "IS 1" no es válido.
-    filas = {m.id: m for m in Modulo.query.filter(Modulo.id.in_(asignados), Modulo.activo == True)}  # noqa: E712
-    return [
-        ModuloDisponible(definicion=d, catalogo=filas[d.id]) for d in registro().todos() if d.id in filas
-    ]
+    filas = {m.id: m for m in Modulo.query.filter(Modulo.id.in_(orden), Modulo.activo == True)}  # noqa: E712
+    disponibles = [d for d in registro().todos() if d.id in filas]
+    sin_orden = len(disponibles)
+    disponibles.sort(key=lambda d: sin_orden if orden[d.id] is None else orden[d.id])  # sort estable
+    return [ModuloDisponible(definicion=d, catalogo=filas[d.id]) for d in disponibles]
+
+
+def guardar_orden(usuario: Usuario, modulo_ids: list[str]) -> None:
+    """Guarda el orden de los módulos en el inicio del usuario (lista completa de sus módulos).
+
+    Lanza ``ValueError`` si la lista repite un módulo o trae uno que no tiene asignado.
+    """
+    permisos = {p.modulo_id: p for p in usuario.permisos}
+    if len(set(modulo_ids)) != len(modulo_ids) or not set(modulo_ids) <= permisos.keys():
+        raise ValueError("La lista de módulos no corresponde a los asignados.")
+    for posicion, modulo_id in enumerate(modulo_ids):
+        permisos[modulo_id].orden = posicion
+    db.session.commit()
