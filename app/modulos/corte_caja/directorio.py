@@ -14,6 +14,7 @@ from wtforms.validators import DataRequired, Length, Optional, ValidationError
 
 from app.core.logs import get_logger
 from app.core.paginacion import POR_PAGINA, pagina_actual
+from app.core.permisos import solo_quien_administra
 from app.extensions import db
 
 from . import cuadre
@@ -47,6 +48,7 @@ def _llenar(caja: Caja, form: FormCaja) -> None:
 
 
 @bp.route("/cajas")
+@solo_quien_administra
 def cajas():
     texto = (request.args.get("texto") or "").strip()
     consulta = Caja.query
@@ -60,6 +62,7 @@ def cajas():
 
 
 @bp.route("/cajas/nueva", methods=["GET", "POST"])
+@solo_quien_administra
 def caja_nueva():
     form = FormCaja()
     if form.validate_on_submit():
@@ -74,6 +77,7 @@ def caja_nueva():
 
 
 @bp.route("/cajas/<int:caja_id>", methods=["GET", "POST"])
+@solo_quien_administra
 def caja_editar(caja_id: int):
     caja = db.session.get(Caja, caja_id) or abort(404)
     form = FormCaja(obj=caja)
@@ -89,6 +93,7 @@ def caja_editar(caja_id: int):
 
 
 @bp.route("/cajas/<int:caja_id>/eliminar", methods=["POST"])
+@solo_quien_administra
 def caja_eliminar(caja_id: int):
     caja = db.session.get(Caja, caja_id) or abort(404)
     datos = _datos(caja)

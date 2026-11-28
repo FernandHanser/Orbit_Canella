@@ -101,6 +101,11 @@ def _instalar_plantillas(app: Flask, modulos_de_usuario) -> None:
     from app.core.sesion import restante as tiempo_sesion
 
     app.add_template_global(tiempo_sesion, "tiempo_sesion")
+
+    from app.core.permisos import puede_administrar, puede_operar
+
+    app.add_template_global(puede_operar)          # en la plantilla de un módulo: qué botones mostrar
+    app.add_template_global(puede_administrar)
     app.add_template_global(ROLES, "ROLES")
     app.add_template_global(ROLES_ASIGNABLES_WEB, "ROLES_ASIGNABLES_WEB")
 

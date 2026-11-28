@@ -668,7 +668,8 @@ def test_el_formulario_ofrece_los_niveles_que_el_modulo_admite(entrar_como, admi
     html = entrar_como(admin).get(f"/admin/usuarios/{autorizado.id}").get_data(as_text=True)
     assert 'name="nivel_ejemplo" value="opera" class="form-selectgroup-input" checked' in html
     assert 'name="nivel_ejemplo" value="administra"' in html and 'name="nivel_ejemplo" value=""' in html
-    assert 'name="nivel_ejemplo" value="supervisa"' not in html          # ejemplo no admite supervisión
+    assert 'name="nivel_ejemplo" value="supervisa"' in html              # ejemplo admite supervisión
+    assert 'name="nivel_expedientes_seguros" value="supervisa"' not in html   # expedientes, todavía no
     assert "Ve todo el módulo, sin ejecutar ni cambiar nada." in html    # qué permite cada nivel, a la vista
 
 
@@ -685,20 +686,29 @@ def test_cambiar_el_nivel_se_guarda_y_queda_en_el_log(app, entrar_como, admin, a
     assert cambio["datos"]["antes"] == "opera" and cambio["datos"]["despues"] == "administra"
 
 
-def test_supervisa_forzado_en_un_modulo_que_no_lo_admite_se_ignora(entrar_como, admin, autorizado):
-    entrar_como(admin).post(f"/admin/usuarios/{autorizado.id}", data={**NOMBRE, "activo": "y", "nivel_ejemplo": "supervisa"})
-    assert db.session.get(Usuario, autorizado.id).nivel_en("ejemplo") == "opera"
+def test_supervisa_forzado_en_un_modulo_que_no_lo_admite_se_ignora(entrar_como, admin):
+    cajero = crear_usuario("cajero_exp", modulos=["expedientes_seguros"])
+    entrar_como(admin).post(f"/admin/usuarios/{cajero.id}",
+                            data={**NOMBRE, "activo": "y", "nivel_expedientes_seguros": "supervisa"})
+    assert db.session.get(Usuario, cajero.id).nivel_en("expedientes_seguros") == "opera"
 
 
-def test_un_supervisa_que_ya_tenia_no_se_pierde_al_guardar(entrar_como, admin, autorizado):
-    _con_nivel(autorizado, "ejemplo", "supervisa")
+def test_un_supervisa_que_ya_tenia_no_se_pierde_al_guardar(entrar_como, admin):
+    # Un módulo que deja de admitir supervisión no le quita el nivel a quien ya lo tenía.
+    cajero = crear_usuario("supervisor_exp", modulos=["expedientes_seguros"], nivel="supervisa")
     c = entrar_como(admin)
-    assert 'name="nivel_ejemplo" value="supervisa"' in c.get(f"/admin/usuarios/{autorizado.id}").get_data(as_text=True)
-    c.post(f"/admin/usuarios/{autorizado.id}", data={**NOMBRE, "activo": "y", "nivel_ejemplo": "supervisa"})
-    assert db.session.get(Usuario, autorizado.id).nivel_en("ejemplo") == "supervisa"
+    assert 'name="nivel_expedientes_seguros" value="supervisa"' in c.get(f"/admin/usuarios/{cajero.id}").get_data(as_text=True)
+    c.post(f"/admin/usuarios/{cajero.id}", data={**NOMBRE, "activo": "y", "nivel_expedientes_seguros": "supervisa"})
+    assert db.session.get(Usuario, cajero.id).nivel_en("expedientes_seguros") == "supervisa"
 
 
 def test_la_lista_muestra_el_nivel_de_cada_modulo(entrar_como, admin, autorizado):
     html = entrar_como(admin).get("/admin/usuarios").get_data(as_text=True)
     assert "Módulo de ejemplo · Opera</span>" in html
     assert "<strong class=\"text-body\">Supervisa</strong> solo ve" in html      # leyenda de niveles
+
+
+def test_el_ejemplo_muestra_solo_lectura_a_quien_supervisa(entrar_como, autorizado):
+    _con_nivel(autorizado, "ejemplo", "supervisa")
+    html = entrar_como(autorizado).get("/m/ejemplo/").get_data(as_text=True)
+    assert "Solo lectura" in html and 'action="/m/ejemplo/ejecutar"' not in html

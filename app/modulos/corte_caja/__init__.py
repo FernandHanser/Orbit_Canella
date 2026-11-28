@@ -32,5 +32,8 @@ MODULO = DefinicionModulo(
     blueprint=bp,
     vista_inicio="inicio",
     tareas={"procesar": procesar},
+    # Su pantalla solo consulta (el robot es el que procesa) y el directorio pide «administra»:
+    # quien supervisa ve lo mismo que quien opera.
+    admite_supervision=True,
     version="1.2.0",
 )

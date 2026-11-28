@@ -3,7 +3,7 @@
 {% block titulo %}Corte de caja diario{% endblock %}
 {% block encabezado %}
   {% call encabezado("Corte de caja diario", "Automatizaciones", "Departamento de Contabilidad · estado de los correos entrantes") %}
-    <a class="btn" href="{{ url_for('corte_caja.cajas') }}"><i class="ti ti-settings me-2"></i>Directorio de tiendas</a>
+    {% if puede_administrar() %}<a class="btn" href="{{ url_for('corte_caja.cajas') }}"><i class="ti ti-settings me-2"></i>Directorio de tiendas</a>{% endif %}
   {% endcall %}
 {% endblock %}
 {% block contenido %}
@@ -168,7 +168,7 @@
                   </tr>
                 {% else %}
                   <tr><td colspan="3" class="text-center text-secondary py-4">
-                    No hay tiendas registradas en el directorio. <a href="{{ url_for('corte_caja.caja_nueva') }}">Agregar una</a>.
+                    No hay tiendas registradas en el directorio.{% if puede_administrar() %} <a href="{{ url_for('corte_caja.caja_nueva') }}">Agregar una</a>.{% endif %}
                   </td></tr>
                 {% endfor %}
               </tbody>

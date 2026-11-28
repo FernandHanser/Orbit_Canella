@@ -380,7 +380,9 @@ def test_archivos_vencidos_se_borran_y_el_registro_queda(entorno, cajero, monkey
 # ================================================================== configuración
 
 def test_aseguradoras_solo_administradores(entorno, cajero, entrar_como):
-    assert cajero.get("/m/expedientes_seguros/aseguradoras").status_code == 200
+    # La configuración (también la lista de aseguradoras) es para quien administra el módulo.
+    assert cajero.get("/m/expedientes_seguros/aseguradoras").status_code == 403
+    assert "Aseguradoras y correo" not in cajero.get("/m/expedientes_seguros/").get_data(as_text=True)
     assert cajero.get("/m/expedientes_seguros/aseguradoras/nueva").status_code == 403
     assert cajero.post("/m/expedientes_seguros/correo-por-defecto", data={}).status_code == 403
 

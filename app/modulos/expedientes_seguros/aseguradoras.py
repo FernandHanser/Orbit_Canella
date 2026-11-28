@@ -15,7 +15,7 @@ from wtforms import BooleanField, StringField, TextAreaField
 from wtforms.validators import DataRequired, Length, Optional, ValidationError
 
 from app.core.logs import get_logger
-from app.core.permisos import es_administrador, solo_administradores
+from app.core.permisos import puede_administrar, solo_quien_administra
 from app.extensions import db
 
 from . import reglas, servicios
@@ -92,6 +92,7 @@ def _guardar(aseguradora: Aseguradora, form: FormAseguradora) -> None:
 
 
 @bp.route("/aseguradoras")
+@solo_quien_administra
 def aseguradoras():
     # selectinload: la plantilla lee "codigos" y "documentos" de cada fila (lista_codigos, cuántos
     # documentos y cuántos inactivos). Sin esto, cada fila dispara sus propias consultas (N+1).
@@ -100,12 +101,12 @@ def aseguradoras():
     ).order_by(Aseguradora.nombre).all()
     return render_template(
         "expedientes_seguros/aseguradoras.html",
-        aseguradoras=lista, parametros=servicios.parametros(), puede_editar=es_administrador(),
+        aseguradoras=lista, parametros=servicios.parametros(), puede_editar=puede_administrar(),
     )
 
 
 @bp.route("/aseguradoras/nueva", methods=["GET", "POST"])
-@solo_administradores
+@solo_quien_administra
 def aseguradora_nueva():
     form = FormAseguradora()
     if form.validate_on_submit():
@@ -122,7 +123,7 @@ def aseguradora_nueva():
 
 
 @bp.route("/aseguradoras/<int:aseguradora_id>", methods=["GET", "POST"])
-@solo_administradores
+@solo_quien_administra
 def aseguradora_editar(aseguradora_id: int):
     aseguradora = db.session.get(Aseguradora, aseguradora_id) or abort(404)
     form = FormAseguradora(obj=aseguradora, aseguradora_id=aseguradora.id)
@@ -141,7 +142,7 @@ def aseguradora_editar(aseguradora_id: int):
 
 
 @bp.route("/aseguradoras/<int:aseguradora_id>/eliminar", methods=["POST"])
-@solo_administradores
+@solo_quien_administra
 def aseguradora_eliminar(aseguradora_id: int):
     aseguradora = db.session.get(Aseguradora, aseguradora_id) or abort(404)
     codigos = [c.codigo for c in aseguradora.codigos]
@@ -191,7 +192,7 @@ def _errores_checklist(filas: list[dict]) -> list[str]:
 
 
 @bp.route("/aseguradoras/<int:aseguradora_id>/checklist", methods=["GET", "POST"])
-@solo_administradores
+@solo_quien_administra
 def checklist(aseguradora_id: int):
     aseguradora = db.session.get(Aseguradora, aseguradora_id) or abort(404)
     if request.method == "POST":
@@ -225,7 +226,7 @@ def checklist(aseguradora_id: int):
 
 
 @bp.route("/modo-envio", methods=["POST"])
-@solo_administradores
+@solo_quien_administra
 def modo_envio():
     modo = request.form.get("modo")
     destino = " ".join((request.form.get("destino_prueba") or "").split())
@@ -246,7 +247,7 @@ def modo_envio():
 
 
 @bp.route("/correo-por-defecto", methods=["GET", "POST"])
-@solo_administradores
+@solo_quien_administra
 def parametros():
     form = FormParametros(data=servicios.parametros())
     if form.validate_on_submit():

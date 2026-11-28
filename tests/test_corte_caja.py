@@ -437,7 +437,8 @@ def test_tablero_con_y_sin_permiso(entorno, entrar_como):
 def test_sin_boton_revisar_buzon_ni_pantalla_de_empresas_ni_simulacion(entorno, entrar_como):
     c = entrar_como(crear_usuario("cajas", modulos=["corte_caja"]))
     inicio = c.get("/m/corte_caja/").data.decode()
-    assert "Revisar buzón" not in inicio and "Modo simulación" not in inicio and "Directorio de tiendas" in inicio
+    # El directorio es configuración: quien opera no ve el botón (y la ruta le responde 403).
+    assert "Revisar buzón" not in inicio and "Modo simulación" not in inicio and "Directorio de tiendas" not in inicio
     assert c.post("/m/corte_caja/procesar").status_code in (404, 405)
     assert c.get("/m/corte_caja/empresas").status_code == 404
 
@@ -499,8 +500,21 @@ def test_reglas_del_cuadre():
     assert cuadre.semanas(2026, 9)[0][:2] == [None, date(2026, 9, 1)]                          # 1/9/2026 es martes
 
 
+def test_el_directorio_es_para_quien_administra(entorno, entrar_como):
+    from .conftest import entrar
+    for nivel in ("supervisa", "opera"):
+        c = entrar_como(crear_usuario(f"cajas_{nivel}", modulos=["corte_caja"], nivel=nivel))
+        assert c.get("/m/corte_caja/").status_code == 200
+        assert c.get("/m/corte_caja/cajas").status_code == 403
+        assert c.post("/m/corte_caja/cajas/nueva", data={"categoria": "X", "nombre_caja": "Y"}).status_code == 403
+        c.post("/salir")
+    assert FilaCaja.query.count() == 0
+    c = entrar_como(crear_usuario("cajas_admin", modulos=["corte_caja"], nivel="administra"))
+    assert "Directorio de tiendas" in c.get("/m/corte_caja/").data.decode()
+
+
 def test_directorio_de_tiendas(entorno, entrar_como):
-    c = entrar_como(crear_usuario("cajas", modulos=["corte_caja"]))
+    c = entrar_como(crear_usuario("cajas", modulos=["corte_caja"], nivel="administra"))
     assert "No hay tiendas registradas" in c.get("/m/corte_caja/cajas").data.decode()
     r = c.post("/m/corte_caja/cajas/nueva", data={"categoria": " yamaha  centrales ", "nombre_caja": "TALLER  YAMAHA",
                                                    "responsable": "Persona B", "correo": "caja.yamaha@canella.test"})
@@ -524,7 +538,7 @@ def test_directorio_pagina_de_15_en_15_y_conserva_la_busqueda(entorno, entrar_co
         db.session.add(FilaCaja(categoria="YAMAHA DEPARTAMENTOS", nombre_caja=f"CAJA {n:02d}", correo=f"caja{n}@canella.com.gt"))
     db.session.add(FilaCaja(categoria="GENERAL", nombre_caja="CORPORATIVO", correo="corp@canella.com.gt"))
     db.session.commit()
-    c = entrar_como(crear_usuario("cajas", modulos=["corte_caja"]))
+    c = entrar_como(crear_usuario("cajas", modulos=["corte_caja"], nivel="administra"))
     p1 = c.get("/m/corte_caja/cajas").get_data(as_text=True)
     assert p1.count(">Editar</a>") == 15 and "de <span>21</span> tiendas" in p1
     assert c.get("/m/corte_caja/cajas?pagina=2").get_data(as_text=True).count(">Editar</a>") == 6

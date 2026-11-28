@@ -15,7 +15,7 @@ from flask_login import current_user
 
 from app.core.logs import get_logger
 from app.core.paginacion import POR_PAGINA, PaginaLista, pagina_actual
-from app.core.permisos import es_administrador
+from app.core.permisos import puede_administrar
 from app.extensions import db
 
 from . import configuracion, documentos, reglas, servicios
@@ -60,7 +60,7 @@ def inicio():
     return render_template(
         "expedientes_seguros/inicio.html", bandeja=bandeja, total_pendientes=len(filas), aseguradoras=aseguradoras,
         aseguradora=aseguradora, aviso_bandeja=aviso_bandeja, paquetes_hoy=hoy, ceco=ceco,
-        llamada=request.args.get("llamada", ""), falta_config=falta_config, puede_configurar=es_administrador(),
+        llamada=request.args.get("llamada", ""), falta_config=falta_config, puede_configurar=puede_administrar(),
         # El buscador revisa primero aquí (en el navegador) antes de ir a SAP.
         pendientes=[{"llamada": f.pendiente.call_id, "cliente": f.pendiente.aseguradora_nombre, "dias": f.dias,
                      "url": url_for("expedientes_seguros.visor", call_id=f.pendiente.call_id, ceco=ceco)} for f in filas],
