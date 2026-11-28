@@ -136,7 +136,7 @@ app/modulos/corte_caja/
 ├── models.py          CORTE_CAJA_EMPRESAS, _CORREOS, _ARCHIVOS, _CAJAS
 ├── views.py           tablero: pestañas Procesadas, Rechazadas y Cuadre mensual; detalle
 ├── cuadre.py          reglas puras del cuadre mensual: a qué caja pertenece un correo, colores del calendario
-├── directorio.py      configuración: directorio de cajas y tiendas (usuarios del módulo)
+├── directorio.py      configuración: directorio de cajas y tiendas (nivel Administra)
 ├── cli.py             flask corte_caja empresas | empresa-agregar | empresa-modificar | cajas-importar
 └── templates/corte_caja/   inicio, detalle, cajas, caja_form y correo_rechazo.html
 ```
@@ -234,8 +234,11 @@ que ejecuta la tarea; el hub carga el módulo sin ella y las pruebas no la usan.
 | Reintentar un correo con error | Corregir la causa y moverlo en Outlook de `Error` a la bandeja de entrada |
 | Reprocesar con otra fecha de referencia | `--param hoy=AAAA-MM-DD` |
 
-Quién ve el tablero y edita el directorio: quien tenga el módulo asignado en **Usuarios y
-permisos**. Las empresas solo cambian por consola (quien tiene acceso al servidor). Todo cambio
+Quién ve el tablero: quien tenga el módulo asignado en **Usuarios y permisos**, con cualquier
+nivel (*Supervisa* y *Opera* ven lo mismo: el robot es el que procesa). Quién ve y edita el
+**directorio de tiendas**: solo nivel *Administra* (o un Administrador del hub con el módulo);
+hasta el 28/11/2026 lo editaba cualquiera con el módulo. Las empresas solo cambian por consola
+(quien tiene acceso al servidor). Todo cambio
 queda en el log (`corte_caja.caja_*` y `corte_caja.empresa_*`, con los valores antes y después).
 
 ---

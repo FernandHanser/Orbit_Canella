@@ -254,7 +254,7 @@ app/
 ├── core/                 # núcleo compartido (no lo modifican los módulos)
 │   ├── auth.py           #   inicio de sesión con STOD, bloqueo por intentos, revalidación
 │   ├── autorizacion.py   #   verificación central: sesión, rol admin y permiso por módulo
-│   ├── permisos.py       #   contrato para módulos: acciones solo para administradores
+│   ├── permisos.py       #   contrato para módulos: niveles (supervisa, opera, administra)
 │   ├── identidad.py      #   contrato del proveedor de identidad (lo implementa STOD)
 │   ├── peticiones.py     #   utilidades de la petición HTTP (¿es API?, URL segura)
 │   ├── admin.py          #   usuarios, permisos, catálogo, ejecuciones y logs

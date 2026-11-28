@@ -268,8 +268,10 @@ repositorio. Se revisó el código traído de la copia de trabajo del escritorio
   llegar el tercer módulo que **envíe** correo, `Enviador` sube a `core` y `EnviadorSmtp` a
   `integraciones/` (principio 2), en lugar de copiar `envio.py`.
 - **Un solo `.env`** con las credenciales de todos los módulos (ya en PLAN_DE_TRABAJO).
-- **Permisos dentro de un módulo:** quien entra a Expedientes ve todos los paquetes. Por confirmar
-  si es la regla de negocio.
+- **Permisos dentro de un módulo:** resuelto el 28/11/2026 con niveles por módulo (Supervisa, Opera,
+  Administra; [GLOSARIO.md](GLOSARIO.md#niveles-dentro-de-un-módulo)). Sigue abierto si quien entra a
+  Expedientes debe ver todos los paquetes o solo los suyos (alcance por persona), y qué ve ahí quien
+  solo supervisa.
 - `DESTINO_PRUEBA` (`servicios.py`) queda en el código a propósito: es la red de seguridad del modo
   prueba (si no hay destino guardado, el correo nunca sale hacia Cobros); un administrador lo
   cambia desde la pantalla, sin tocar código.

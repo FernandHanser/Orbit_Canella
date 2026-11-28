@@ -76,7 +76,7 @@ app/modulos/expedientes_seguros/
 ├── reglas.py          nombres de archivo, rangos de páginas, plantilla y .eml (puras)
 ├── servicios.py       casos de uso, cachés (original en memoria, miniaturas en disco) y registro
 ├── views.py           buscar, visor, imagen de página, generar, paquete, descargas
-├── aseguradoras.py    configuración del correo (solo administradores del hub)
+├── aseguradoras.py    configuración: aseguradoras, checklist, correo (nivel Administra)
 ├── configuracion.py   variables EXPEDIENTES_*
 ├── models.py          EXPEDIENTES_SEGUROS_ASEGURADORAS, _CODIGOS, _DOCUMENTOS, _PARAMETROS, _PAQUETES
 ├── static/            visor.js/.css, checklist.js/.css (editor), inicio.js
@@ -175,7 +175,7 @@ CREDITOS», 15 hojas, 198 documentos; «si aplica» = no obligatorio). En el vis
    guardan nombres, no ids: editar el checklist después no altera paquetes anteriores.
 
 El checklist se edita en **Aseguradoras y correo → «N documentos»** (o **Editar → Editar checklist**),
-solo administradores. Es una tabla con una fila por documento:
+solo quien administra el módulo (nivel *Administra*). Es una tabla con una fila por documento:
 
 | Acción | Cómo |
 |---|---|

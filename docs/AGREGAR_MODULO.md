@@ -327,7 +327,8 @@ columna «Ejemplo» es una prueba real que puedes copiar.
 |---|---|---|
 | Pantallas | Con el módulo asignado, la pantalla de inicio responde 200 y muestra su contenido | `test_tablero_con_y_sin_permiso` (corte_caja) |
 | Reglas de negocio (`reglas.py`) | Cada regla con casos válidos, inválidos y límite, sin base ni red (unitarias) | `test_rangos_y_paginas_elegidas` (expedientes) |
-| Acciones solo para administradores | Un operador con el módulo recibe 403 en **cada** una (GET y POST) | `test_aseguradoras_solo_administradores` (expedientes) |
+| Configuración (`@solo_quien_administra`) | Con nivel *Opera* (y *Supervisa*) recibe 403 en **cada** ruta (GET y POST) y no ve el botón; con *Administra* entra | `test_el_directorio_es_para_quien_administra` (corte_caja) |
+| Admite *Supervisa* | Con nivel *Supervisa* la pantalla no muestra botones de ejecutar y un POST da 403 | `test_el_ejemplo_muestra_solo_lectura_a_quien_supervisa` |
 | Sistemas externos (SAP, buzón, SMTP, carpetas) | Siempre con un doble del contrato (`Protocol`), nunca contra el real. Que el sistema caído dé un mensaje claro o un 503, no un error 500 | `test_miniatura_con_sap_caido_da_503` (expedientes) |
 | Variables `<ID>_*` en `.env` | Si falta una, el error nombra exactamente cuál falta, y la pantalla avisa sin intentar conectarse | `test_modulo_sin_configurar_avisa_en_bandeja_y_en_visor` (expedientes) |
 | Tareas | Corrida exitosa (estado y `ctx.resultado`) y, si la tarea falla a mitad, **sus filas se revierten** | `test_fallo_de_la_corrida_revierte_filas` (corte_caja) |

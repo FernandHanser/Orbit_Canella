@@ -91,7 +91,7 @@ sequenceDiagram
 | Login contra STOD, bloqueo por intentos | `app/core/auth.py` |
 | Vencimiento de sesión y aviso de 2 min | `app/core/sesion.py`, `app/static/js/sesion.js` |
 | Quién entra a qué (admin, superadmin, módulo) | `app/core/autorizacion.py` |
-| Acciones de un módulo solo para administradores | `app/core/permisos.py` (`@solo_administradores`) |
+| Niveles dentro de un módulo (supervisa, opera, administra) | Definición en `app/core/roles.py`; ver/hacer en `app/core/autorizacion.py`; configuración con `@solo_quien_administra` en `app/core/permisos.py` |
 | Error no controlado → rollback, log y página 500 | `_instalar_errores` en `app/__init__.py` |
 
 Ocultar un enlace del menú no autoriza nada: la verificación es siempre en el servidor.
