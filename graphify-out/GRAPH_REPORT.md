@@ -1,7 +1,7 @@
 # Graph Report - AUTOMATE_CANELLA  (2026-11-28)
 
 ## Corpus Check
-- 105 files · ~131,380 words
+- 105 files · ~131,548 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 13 file(s) not represented in the graph (top: (none) 4, .css 4, .ini 2)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `0294a9e8`
+- Built from commit: `d807a567`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -121,16 +121,16 @@
   tests/test_acceso.py → app/core/models.py
 
 ## Import Cycles
-- 2-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/aseguradoras.py -> app/modulos/expedientes_seguros/__init__.py`
-- 2-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/cli.py -> app/modulos/expedientes_seguros/__init__.py`
 - 2-file cycle: `app/modulos/corte_caja/__init__.py -> app/modulos/corte_caja/cli.py -> app/modulos/corte_caja/__init__.py`
 - 2-file cycle: `app/modulos/corte_caja/__init__.py -> app/modulos/corte_caja/directorio.py -> app/modulos/corte_caja/__init__.py`
-- 3-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/aseguradoras.py -> app/modulos/expedientes_seguros/servicios.py -> app/modulos/expedientes_seguros/__init__.py`
-- 3-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/aseguradoras.py -> app/modulos/expedientes_seguros/views.py -> app/modulos/expedientes_seguros/__init__.py`
-- 3-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/cli.py -> app/modulos/expedientes_seguros/views.py -> app/modulos/expedientes_seguros/__init__.py`
+- 2-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/aseguradoras.py -> app/modulos/expedientes_seguros/__init__.py`
+- 2-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/cli.py -> app/modulos/expedientes_seguros/__init__.py`
 - 3-file cycle: `app/modulos/corte_caja/__init__.py -> app/modulos/corte_caja/cli.py -> app/modulos/corte_caja/historial.py -> app/modulos/corte_caja/__init__.py`
 - 3-file cycle: `app/modulos/corte_caja/__init__.py -> app/modulos/corte_caja/cli.py -> app/modulos/corte_caja/views.py -> app/modulos/corte_caja/__init__.py`
 - 3-file cycle: `app/modulos/corte_caja/__init__.py -> app/modulos/corte_caja/directorio.py -> app/modulos/corte_caja/views.py -> app/modulos/corte_caja/__init__.py`
+- 3-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/aseguradoras.py -> app/modulos/expedientes_seguros/servicios.py -> app/modulos/expedientes_seguros/__init__.py`
+- 3-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/aseguradoras.py -> app/modulos/expedientes_seguros/views.py -> app/modulos/expedientes_seguros/__init__.py`
+- 3-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/cli.py -> app/modulos/expedientes_seguros/views.py -> app/modulos/expedientes_seguros/__init__.py`
 - 4-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/aseguradoras.py -> app/modulos/expedientes_seguros/views.py -> app/modulos/expedientes_seguros/servicios.py -> app/modulos/expedientes_seguros/__init__.py`
 - 4-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/cli.py -> app/modulos/expedientes_seguros/views.py -> app/modulos/expedientes_seguros/servicios.py -> app/modulos/expedientes_seguros/__init__.py`
 
@@ -403,16 +403,16 @@ Nodes (7): es_peticion_api(), _instalar_errores(), _csrf(), _demasiado_grande(),
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Usuario` connect `Usuario` to `hub.py`, `tests/conftest.py`, `test_acceso.py`, `test_expedientes_seguros.py`, `aseguradoras.py`, `test_logs_ejecuciones.py`, `admin.py`, `ejecuciones.py`, `test_admin_usuarios.py`, `crear_usuario`, `core/cli.py`, `test_interfaz.py`, `expedientes_seguros/servicios.py`, `expedientes_seguros/models.py`, `stod.py`, `Modulo`, `servidor.py`?**
-  _High betweenness centrality (0.048) - this node is a cross-community bridge._
+  _High betweenness centrality (0.061) - this node is a cross-community bridge._
 - **Are the 44 inferred relationships involving `Usuario` (e.g. with `_aplicar_permisos()` and `puede_cambiar_estado()`) actually correct?**
   _`Usuario` has 44 INFERRED edges - model-reasoned connections that need verification._
 - **Should `test_expedientes_seguros.py` be split into smaller, more focused modules?**
   _Cohesion score 0.05311871227364185 - nodes in this community are weakly interconnected._
 - **Why does `get_logger()` connect `get_logger` to `aseguradoras.py`, `test_logs_ejecuciones.py`, `admin.py`, `ejecuciones.py`, `core/cli.py`, `corte_caja/views.py`, `EjecucionEnCurso`, `expedientes_seguros/servicios.py`, `autorizacion.py`, `logs.py`, `expedientes_seguros/views.py`, `Ejecucion`, `stod.py`, `Modulo`, `hub.py`, `registro`, `ModuloDeshabilitado`, `permisos.py`, `sesion.py`, `es_peticion_api`?**
-  _High betweenness centrality (0.033) - this node is a cross-community bridge._
+  _High betweenness centrality (0.028) - this node is a cross-community bridge._
 - **Are the 31 inferred relationships involving `Paquete` (e.g. with `aseguradora_eliminar()` and `adjuntos_de()`) actually correct?**
   _`Paquete` has 31 INFERRED edges - model-reasoned connections that need verification._
 - **Should `test_acceso.py` be split into smaller, more focused modules?**
   _Cohesion score 0.041025641025641026 - nodes in this community are weakly interconnected._
-- **Why does `create_app()` connect `Modulo` to `tests/conftest.py`, `registro`, `seguridad.py`, `generar_esquema.py`, `es_peticion_api`, `test_acceso.py`, `test_sesion.py`, `crear_usuario`, `core/cli.py`, `test_migraciones.py`, `expedientes_seguros/servicios.py`, `autorizacion.py`, `logs.py`, `serve.py`, `get_logger`, `stod.py`, `servidor.py`?**
-  _High betweenness centrality (0.026) - this node is a cross-community bridge._
+- **Why does `crear_usuario()` connect `crear_usuario` to `test_expedientes_seguros.py`, `tests/conftest.py`, `test_acceso.py`, `aseguradoras.py`, `sap.py`, `test_interfaz.py`, `expedientes_seguros/servicios.py`, `expedientes_seguros/models.py`, `test_corte_caja.py`, `registro`, `Usuario`, `servidor.py`?**
+  _High betweenness centrality (0.027) - this node is a cross-community bridge._

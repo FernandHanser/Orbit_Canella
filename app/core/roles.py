@@ -20,18 +20,19 @@ class Rol:
     descripcion: str
     color: str            # color de Tabler para su etiqueta
     asignable_web: bool   # False: solo por consola
+    resumen: str          # una línea, a la vista en la leyenda de la lista de usuarios
 
 
 ROLES = (
     Rol("usuario", "Operador",
         "Opera los módulos que tenga asignados. No configura nada.",
-        "secondary", True),
+        "secondary", True, "Usa los módulos que le asignes."),
     Rol("admin", "Administrador",
         "Asigna módulos, habilita o deshabilita personas, configura los módulos y revisa ejecuciones y logs.",
-        "primary", True),
+        "primary", True, "Gestiona personas y módulos; ve ejecuciones y logs."),
     Rol("superadmin", "Superadministrador",
         "Todo lo del administrador, más nombrar administradores y habilitar o deshabilitar módulos. Se asigna solo por consola.",
-        "red", False),
+        "red", False, "Además nombra administradores. Solo por consola."),
 )
 ROLES_POR_CLAVE = {r.clave: r for r in ROLES}
 ROLES_ASIGNABLES_WEB = tuple(r for r in ROLES if r.asignable_web)

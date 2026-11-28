@@ -506,7 +506,11 @@ def test_admin_solo_registra_usuarios_aunque_fuerce_el_rol(entrar_como, admin):
 
 def test_lista_de_usuarios_explica_los_roles(entrar_como, admin):
     html = entrar_como(admin).get("/admin/usuarios").data.decode()
-    assert "Opera los módulos que tenga asignados" in html and "Se asigna solo por consola" in html and "Operador" in html
+    # A la vista, no en un title (al pasar el mouse): una línea por rol y la regla del primer ingreso.
+    from app.core.roles import ROLES
+    for rol in ROLES:
+        assert f'<span class="small text-secondary lh-sm">{rol.resumen}</span>' in html, rol.clave
+    assert "queda como <strong>Operador</strong> y <strong>sin módulos</strong>" in html
 
 
 def test_glosario_coincide_con_la_fuente_de_roles():

@@ -106,7 +106,7 @@ class Usuario(UserMixin, db.Model):
 
     @property
     def info_rol(self) -> Rol:
-        return ROLES_POR_CLAVE.get(self.rol, Rol(self.rol, self.rol, "", "secondary", False))
+        return ROLES_POR_CLAVE.get(self.rol, Rol(self.rol, self.rol, "", "secondary", False, ""))
 
     @property
     def pendiente_primer_ingreso(self) -> bool:
