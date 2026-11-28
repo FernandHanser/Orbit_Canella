@@ -22,7 +22,7 @@ from app.core.identidad import Identidad, IdentidadNoDisponible, normalizar_usua
 from app.core.logs import get_logger
 from app.core.models import IntentoAcceso, Usuario, ahora_utc
 from app.core.peticiones import es_url_segura
-from app.core import sesion
+from app.core import notificaciones, sesion
 from app.extensions import db, login_manager
 
 bp = Blueprint("auth", __name__)
@@ -119,7 +119,12 @@ def acceso():
             _registrar_fallo(clave, "inactivo_en_stod")
             flash(MENSAJE_INACTIVO_STOD, "danger")
         else:
+            es_nuevo = Usuario.query.filter_by(usuario_stod=clave).first() is None
             usuario = sincronizar_usuario(identidad)
+            aviso = None
+            if es_nuevo:
+                db.session.flush()   # el aviso guarda el id de la persona
+                aviso = notificaciones.preparar("primer_ingreso", usuario)
             if not usuario.activo:
                 db.session.commit()
                 log.warning("Inicio de sesión rechazado: deshabilitado en el hub", extra={"evento": "auth.deshabilitado", "datos": {"usuario_stod": clave}})
@@ -128,6 +133,7 @@ def acceso():
                 usuario.ultimo_acceso = ahora_utc()
                 IntentoAcceso.query.filter_by(usuario=clave).delete()
                 db.session.commit()
+                notificaciones.despachar(aviso)
                 session.clear()
                 login_user(usuario)
                 session.permanent = True

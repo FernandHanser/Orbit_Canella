@@ -1,0 +1,21 @@
+{{ asunto }}
+
+Hola, {{ persona.primer_nombre }}.
+{% if evento == "registrado" %}Un administrador te dio acceso a ORBIT Canella, el hub de automatizaciones contables.
+{% elif evento == "primer_ingreso" %}Entraste por primera vez a ORBIT Canella. Todavía no tienes módulos: un administrador te los asignará y te llegará otro aviso.
+{% elif evento == "deshabilitado" %}Tu acceso a ORBIT Canella fue deshabilitado: ya no puedes entrar. Si crees que es un error, contacta a la mesa de ayuda Canella.
+{% else %}Hubo cambios en lo que puedes usar en ORBIT Canella.
+{% endif %}
+{% if cambios %}QUÉ CAMBIÓ
+{% for c in cambios %}- {{ c.texto }}
+{% endfor %}
+{% endif %}{% if modulos and evento != "deshabilitado" %}TUS MÓDULOS
+{% for m in modulos %}- {{ m.nombre }}: {{ m.nivel.nombre }}
+{% endfor %}(Supervisa solo ve · Opera además ejecuta · Administra además configura)
+
+{% endif %}{% if evento != "deshabilitado" %}Entrar a ORBIT: {{ url }} (con tu usuario y contraseña de STOD)
+
+{% endif %}{% if sin_correo %}Para administradores: {{ persona.nombre_completo }} no tiene correo en STOD, así que este aviso solo les llegó a ustedes.
+{% endif %}{% if autor %}Cambio hecho por {{ autor.nombre_completo }}.
+{% endif %}--
+Mensaje automático de ORBIT Canella. No respondas a este correo: dudas, a la mesa de ayuda Canella.

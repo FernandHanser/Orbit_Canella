@@ -89,6 +89,23 @@ class Config:
     # Cada cuánto se vuelve a comprobar en STOD que un usuario con sesión abierta siga activo.
     STOD_REVALIDAR_MINUTOS = int(_env("STOD_REVALIDAR_MINUTOS", "15"))
 
+    # Correo del hub (avisos de usuarios y permisos): SMTP del Exchange de Canella desde el buzón de
+    # automatizaciones, como Expedientes y CODA Reports. Ver docs/NOTIFICACIONES.md.
+    CORREO_PROVEEDOR = "smtp"
+    CORREO_SMTP_SERVIDOR = _env("CORREO_SMTP_SERVIDOR")
+    CORREO_SMTP_PUERTO = int(_env("CORREO_SMTP_PUERTO", "587"))
+    CORREO_SMTP_TLS = _bool("CORREO_SMTP_TLS", True)
+    CORREO_SMTP_USUARIO = _env("CORREO_SMTP_USUARIO", "")
+    CORREO_SMTP_CONTRASENA = _env("CORREO_SMTP_CONTRASENA", "")
+    CORREO_REMITENTE = _env("CORREO_REMITENTE", "ORBIT Canella <automatizacionescaja@canella.com.gt>")
+    CORREO_INTENTOS = int(_env("CORREO_INTENTOS", "3"))
+    # apagado (por defecto: no sale nada) | real | redirigir (todo a NOTIFICACIONES_REDIRIGIR_A).
+    NOTIFICACIONES_MODO = _env("NOTIFICACIONES_MODO", "apagado")
+    NOTIFICACIONES_REDIRIGIR_A = _env("NOTIFICACIONES_REDIRIGIR_A", "")
+    NOTIFICACIONES_EN_SEGUNDO_PLANO = True
+    # Dirección con que la gente entra al hub: el botón «Entrar a ORBIT» de los avisos.
+    HUB_URL_PUBLICA = _env("HUB_URL_PUBLICA", "https://128.1.200.70:8443")
+
     # Ejecuciones: al arrancar, las que siguen "en_curso" tras estas horas se marcan "interrumpida".
     # Debe ser mayor que la duración de la tarea más larga.
     EJECUCIONES_INTERRUMPIDAS_HORAS = float(_env("EJECUCIONES_INTERRUMPIDAS_HORAS", "2"))
@@ -117,6 +134,9 @@ class TestingConfig(Config):
     SECRET_KEY = "clave-solo-para-pruebas"
     SQLALCHEMY_DATABASE_URI = "sqlite:///:memory:"
     AUTH_PROVEEDOR = "simulado"
+    CORREO_PROVEEDOR = "simulado"
+    NOTIFICACIONES_MODO = "real"          # al enviador simulado: nada sale a la red
+    NOTIFICACIONES_EN_SEGUNDO_PLANO = False
     WTF_CSRF_ENABLED = False
     LOG_CONSOLA = False
     LOG_LEVEL = "DEBUG"

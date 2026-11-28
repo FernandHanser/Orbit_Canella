@@ -21,7 +21,9 @@ TERCEROS = {"vendor", "__pycache__"}
 
 # «TODO» también es español («TODO módulo»): cuenta solo tras la marca de un comentario o con «:» / «(».
 PENDIENTE = re.compile(r"(#|//|/\*|\{#|<!--)\s*(TODO|FIXME|XXX|HACK)\b|\b(TODO|FIXME|XXX|HACK)\s*[:(]")
-AUTORIA = re.compile(r"(modificado|creado|escrito|actualizado) por\b|\bautor(es)?\s*:|@author", re.IGNORECASE)
+# Solo dentro de un comentario: «autor: Usuario» como parámetro de una función es código, no una firma.
+AUTORIA = re.compile(r"(#|//|/\*|^\s*\*|\{#|<!--).*((modificado|creado|escrito|actualizado) por\b|\bautor(es)?\s*:|@author)",
+                     re.IGNORECASE)
 RESPALDO = re.compile(r"(_old|_viejo|_respaldo|_backup|\.bak|\.orig)$", re.IGNORECASE)
 # Una llamada se escribe pegada al paréntesis; «OSCL.customer (C000078)» es una referencia, no código.
 LLAMADA = re.compile(r"\w\(")
@@ -92,6 +94,13 @@ def test_el_detector_de_pendientes_distingue_el_espanol():
         assert PENDIENTE.search(marca), marca
     for frase in ('"""Contrato que cumple TODO módulo', "# Revisar TODO lo que llega"):
         assert not PENDIENTE.search(frase), frase
+
+
+def test_el_detector_de_autoria_solo_mira_comentarios():
+    for firma in ("# Autor: Juan", "// Modificado por Ana el lunes", " * @author fhanser", "{# Creado por Luis #}"):
+        assert AUTORIA.search(firma), firma
+    for codigo in ("def preparar(evento: str, autor: Usuario | None = None):", 'autor = "nadie"'):
+        assert not AUTORIA.search(codigo), codigo
 
 
 def test_el_detector_reconoce_codigo_y_respeta_las_frases():

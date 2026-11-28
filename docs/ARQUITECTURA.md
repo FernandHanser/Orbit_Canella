@@ -264,9 +264,11 @@ repositorio. Se revisó el código traído de la copia de trabajo del escritorio
 
 **Registrado, sin acción por ahora:**
 
-- **Correo (principio 5):** `corte_caja` lee por EWS y `expedientes_seguros` envía por SMTP. Al
-  llegar el tercer módulo que **envíe** correo, `Enviador` sube a `core` y `EnviadorSmtp` a
-  `integraciones/` (principio 2), en lugar de copiar `envio.py`.
+- **Correo (principio 5):** hecho el 28/11/2026, cuando el **hub** necesitó enviar (avisos de
+  usuarios y permisos, [NOTIFICACIONES.md](NOTIFICACIONES.md)): el contrato `Enviador` está en
+  `app/core/correo.py` y `EnviadorSmtp` en `app/integraciones/smtp.py`. `expedientes_seguros` sigue
+  con su propio `envio.py` (igual por dentro); pasarlo al contrato del núcleo queda para cuando se
+  toque ese módulo. `corte_caja` lee y responde por EWS, que es otra cosa.
 - **Un solo `.env`** con las credenciales de todos los módulos (ya en PLAN_DE_TRABAJO).
 - **Permisos dentro de un módulo:** resuelto el 28/11/2026 con niveles por módulo (Supervisa, Opera,
   Administra; [GLOSARIO.md](GLOSARIO.md#niveles-dentro-de-un-módulo)). Sigue abierto si quien entra a
