@@ -44,10 +44,9 @@ class Config:
     # Base de datos: SQL Server AUTOMATE_CANELLA (obligatoria; ver scripts/sqlserver/README.md).
     SQLALCHEMY_DATABASE_URI = _env("DATABASE_URL")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-    # pool_pre_ping: antes de usar una conexión del pool, hace un "SELECT 1" barato; si el otro
-    # lado ya la cerró (firewall, VPN, reinicio de SQL Server), la descarta y abre una nueva en
-    # vez de fallar la petición con "conexión perdida". pool_recycle: igual, pero por tiempo,
-    # más corto que el timeout típico de un firewall (para no llegar a necesitar el ping).
+    # Un firewall, la VPN o un reinicio de SQL Server cortan conexiones del pool sin avisar; sin
+    # esto, la siguiente petición falla con «conexión perdida». pool_recycle (por debajo del
+    # timeout típico de un firewall) las renueva antes; pool_pre_ping atrapa las que igual caen.
     SQLALCHEMY_ENGINE_OPTIONS = {
         "pool_pre_ping": True,
         "pool_recycle": int(_env("DB_POOL_RECYCLE_SEGUNDOS", "280")),

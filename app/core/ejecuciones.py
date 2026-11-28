@@ -88,7 +88,7 @@ class ContextoEjecucion:
     log: logging.Logger
     parametros: dict[str, Any] = field(default_factory=dict)
     resultado: Any = None
-    estado: str = "exito"  # la tarea puede marcar "advertencia"
+    estado: str = "exito"  # la tarea puede marcar otro de Ejecucion.ESTADOS_FINALES_TAREA
 
 
 @dataclass(frozen=True)

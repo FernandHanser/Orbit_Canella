@@ -243,7 +243,7 @@ módulo se declara en `DefinicionModulo(icono="<nombre>")` sin el prefijo `ti-`.
 | Fondo | `static/img/bk_index.jpg` | Login (capa clara al 35 %) y área de contenido del sistema (capa al 70 %) |
 | Fuente de "ORBIT" | `static/vendor/oxanium-5.3.0/` (Oxanium 800, OFL) | Solo en el título del login |
 | Estilos propios | `static/css/automate.css` | Todo el sistema |
-| Emblema del login | `static/js/emblema-canella.js` (thinking-orbs, `static/vendor/thinking-orbs-0.3.2/`) + `.emblema` en el CSS | Login: orb de puntos (faja ondulante) dentro del disco de marca, con el logotipo encima. El disco está fijo; solo se mueven las partículas. Respaldo de la esfera 3D anterior: `static/js/emblema-esfera-3d.js` (no se carga) |
+| Emblema del login | `static/js/emblema-canella.js` (thinking-orbs, `static/vendor/thinking-orbs-0.3.2/`) + `.emblema` en el CSS | Login: orb de puntos (faja ondulante) dentro del disco de marca, con el logotipo encima. El disco está fijo; solo se mueven las partículas. La esfera 3D anterior (three.js) se borró el 28/11/2026; está en git: `git show 5fbd7ab:app/static/js/emblema-esfera-3d.js` |
 | Parallax del login | `static/js/parallax-acceso.js` | Login: fondo y frente siguen al mouse a distinto ritmo |
 | Cerrar sesión | `.nav-cerrar-sesion` en el CSS | Ícono en rojo en el menú lateral |
 
