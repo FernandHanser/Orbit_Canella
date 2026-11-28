@@ -252,5 +252,7 @@ def test_el_orden_rechaza_listas_que_no_son_las_suyas(app, entrar_como, autoriza
 
 
 def test_el_orden_exige_sesion(client):
-    r = client.post("/inicio/orden", json={"modulos": []}, headers={"Accept": "application/json"})
-    assert r.status_code in (302, 401)
+    # 401 y no una redirección: fetch seguiría la redirección al login, recibiría un 200 y
+    # inicio.js creería que el orden quedó guardado.
+    r = client.post("/inicio/orden", json={"modulos": []})
+    assert r.status_code == 401 and r.get_json()["error"] == "no_autenticado"

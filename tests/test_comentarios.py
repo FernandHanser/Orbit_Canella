@@ -10,7 +10,6 @@ Lo que ninguna prueba puede juzgar (si un comentario explica un porqué o repite
 para la revisión de código.
 """
 import ast
-import io
 import re
 import tokenize
 from pathlib import Path

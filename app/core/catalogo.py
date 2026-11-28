@@ -89,8 +89,10 @@ def modulos_de_usuario(usuario: Usuario) -> list[ModuloDisponible]:
 
 
 def guardar_orden(usuario: Usuario, modulo_ids: list[str]) -> None:
-    """Guarda el orden de los módulos en el inicio del usuario (lista completa de sus módulos).
+    """Guarda el orden de los módulos en el inicio del usuario: posición 0, 1, 2… según la lista.
 
+    La lista trae los módulos que el usuario ve, que pueden ser menos que los asignados (un módulo
+    deshabilitado no se muestra); los que no vienen conservan su posición anterior.
     Lanza ``ValueError`` si la lista repite un módulo o trae uno que no tiene asignado.
     """
     permisos = {p.modulo_id: p for p in usuario.permisos}

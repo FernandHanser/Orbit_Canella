@@ -47,3 +47,19 @@ def test_con_el_teclado_tambien_se_ordena(page: Page, servidor_aparte, errores_j
 
     page.reload()
     assert _orden(page) == [*inicial[1:], inicial[0]]
+
+
+def test_el_menu_sigue_el_orden_aunque_el_html_venga_compacto(page: Page, servidor_aparte, errores_js):
+    # Sin saltos de línea entre los <li> (plantilla compactada): el menú debe reordenarse igual.
+    srv = servidor_aparte()
+    entrar(page, srv.url, "qa_operador")
+    page.wait_for_selector("[data-menu-modulo]", state="attached")
+    page.evaluate("""() => {
+        const lista = document.querySelector('[data-menu-modulo]').parentNode;
+        [...lista.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).forEach(n => n.remove());
+    }""")
+    inicial = _orden(page)
+    with page.expect_response(lambda r: r.url.endswith("/inicio/orden") and r.status == 204):
+        page.locator("[data-tarjeta-asa]").last.focus()
+        page.keyboard.press("Home")
+    assert _orden_menu(page) == [inicial[-1], *inicial[:-1]]

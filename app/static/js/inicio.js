@@ -43,7 +43,10 @@ if (contenedor) {
     const items = orden.map((id) => document.querySelector(`[data-menu-modulo="${id}"]`)).filter(Boolean);
     if (items.length < 2) return;
     const lista = items[0].parentNode;
-    const ancla = items[items.length - 1].nextSibling;   // lo que sigue a los módulos (Administración)
+    // Lo que sigue al último módulo tal como está ahora en pantalla (la sección Administración):
+    // tomarlo del orden nuevo daría un módulo que también se mueve.
+    const enPantalla = lista.querySelectorAll(":scope > [data-menu-modulo]");
+    const ancla = enPantalla[enPantalla.length - 1].nextElementSibling;
     items.forEach((li) => lista.insertBefore(li, ancla));
   }
 
