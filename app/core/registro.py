@@ -51,6 +51,9 @@ class DefinicionModulo:
     tareas: Mapping[str, Callable[..., Any]] = field(default_factory=dict)
     version: str = "0.1.0"
     es_ejemplo: bool = False
+    # True cuando sus pantallas ocultan los botones de ejecutar y configurar a quien no puede usarlos
+    # (puede_operar / puede_administrar): solo entonces se le puede asignar el nivel «Supervisa».
+    admite_supervision: bool = False
 
     def __post_init__(self) -> None:
         if not PATRON_ID.match(self.id) or self.id in IDS_RESERVADOS:

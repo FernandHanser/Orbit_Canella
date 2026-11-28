@@ -515,6 +515,9 @@ def test_glosario_coincide_con_la_fuente_de_roles():
     glosario = (Path(__file__).parent.parent / "docs" / "GLOSARIO.md").read_text(encoding="utf-8")
     for rol in ROLES:
         assert f"**{rol.nombre}** | {rol.descripcion}" in glosario, rol.clave
+    from app.core.roles import NIVELES
+    for nivel in NIVELES:
+        assert f"**{nivel.nombre}** | {nivel.descripcion}" in glosario, nivel.clave
 
 
 def test_dar_rol_admin_pide_confirmacion(entrar_como, superadmin, autorizado):
@@ -580,3 +583,76 @@ def test_peticion_demasiado_grande_en_api_responde_json(app, client):
     app.config["MAX_CONTENT_LENGTH"] = 1024
     r = client.post("/acceso", data={"usuario": "x", "contrasena": "y" * 2048}, headers={"Accept": "application/json"})
     assert r.status_code == 413 and r.get_json()["error"] == "demasiado_grande"
+
+
+# ---------------------------------------------------------------- niveles dentro de un módulo
+
+def _con_nivel(usuario, modulo_id, nivel):
+    permiso = next(p for p in usuario.permisos if p.modulo_id == modulo_id)
+    permiso.nivel = nivel
+    db.session.commit()
+
+
+def test_lo_asignado_antes_de_los_niveles_queda_en_opera(app, autorizado):
+    assert autorizado.permisos[0].nivel == "opera" and autorizado.nivel_en("ejemplo") == "opera"
+
+
+def test_quien_supervisa_ve_pero_no_ejecuta(app, entrar_como, autorizado):
+    from app.core.models import Ejecucion
+
+    _con_nivel(autorizado, "ejemplo", "supervisa")
+    c = entrar_como(autorizado)
+    assert c.get("/m/ejemplo/").status_code == 200
+    r = c.post("/m/ejemplo/ejecutar", data={"pasos": "1"})
+    assert r.status_code == 403 and "puedes ver, pero no ejecutar" in r.get_data(as_text=True)
+    r = c.post("/m/ejemplo/ejecutar", json={"pasos": 1})
+    assert r.status_code == 403 and r.get_json()["error"] == "acceso_denegado"
+    assert Ejecucion.query.count() == 0
+
+
+def test_quien_opera_ejecuta(app, entrar_como, autorizado):
+    from app.core.models import Ejecucion
+
+    r = entrar_como(autorizado).post("/m/ejemplo/ejecutar", data={"pasos": "1"})
+    assert r.status_code in (200, 302) and Ejecucion.query.count() == 1
+
+
+def test_el_administrador_del_hub_administra_sus_modulos_y_solo_esos(app, admin):
+    from app.core.models import PermisoModulo
+
+    assert admin.nivel_en("ejemplo") is None                      # ningún rol da acceso implícito
+    admin.permisos.append(PermisoModulo(modulo_id="ejemplo", nivel="supervisa"))
+    db.session.commit()
+    assert admin.nivel_en("ejemplo") == "administra"
+    admin.activo = False
+    assert admin.nivel_en("ejemplo") is None
+
+
+def test_alcanza_compara_niveles():
+    from app.core.roles import alcanza
+
+    assert alcanza("administra", "opera") and alcanza("opera", "opera") and alcanza("supervisa", "supervisa")
+    assert not alcanza("supervisa", "opera") and not alcanza("opera", "administra") and not alcanza(None, "supervisa")
+
+
+@pytest.mark.parametrize("nivel, pasa", [("supervisa", False), ("opera", False), ("administra", True)])
+def test_solo_quien_administra(app, nivel, pasa):
+    from flask import g
+
+    from app.core.permisos import puede_administrar, puede_operar, solo_quien_administra
+
+    vista = solo_quien_administra(lambda: "configuración")
+    with app.test_request_context("/m/ejemplo/configurar"):
+        g.nivel_modulo = nivel
+        respuesta = vista()
+        assert (respuesta == "configuración") is pasa
+        if not pasa:
+            assert respuesta[1] == 403
+        assert puede_administrar() is pasa and puede_operar() is (nivel != "supervisa")
+
+
+def test_fuera_de_un_modulo_no_se_puede_operar_ni_administrar(app):
+    from app.core.permisos import puede_administrar, puede_operar
+
+    with app.test_request_context("/"):
+        assert not puede_operar() and not puede_administrar()
