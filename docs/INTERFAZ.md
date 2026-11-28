@@ -220,8 +220,7 @@ armar confirmaciones propias dentro de un modal.
 | Catálogo → Deshabilitar módulo | "Deshabilitando…" | Sí: bloquea el módulo para todos y detiene sus tareas programadas |
 | Catálogo → Habilitar módulo | "Habilitando…" | — |
 | Logs → Filtrar | "Buscando…" (lee archivos) | — |
-| Corte de caja → Revisar buzón ahora | "Revisando buzón…" | Solo en modo real |
-| Corte de caja → Empresas (guardar / eliminar) | "Guardando…" / "Eliminando…" | Solo eliminar |
+| Corte de caja → Directorio de tiendas (guardar / eliminar) | "Guardando…" / "Eliminando…" | Solo eliminar |
 | Ejemplo → Ejecutar | "Ejecutando…" | — |
 | Expedientes → Armar → (enlace de la bandeja) | "Abriendo…" | — |
 | Expedientes → Filtrar por aseguradora / Buscar llamada | "Filtrando…" / "Buscando en SAP…" | — |

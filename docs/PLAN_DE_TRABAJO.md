@@ -27,6 +27,7 @@ prototipos no se modificaron: Corte de caja se reescribió en el hub con su lóg
 | 28/09/2026 | Corte de caja: solo se atiende a remitentes de **`@canella.com.gt`** (configurable) y se responde solo al remitente |
 | 28/09/2026 | Núcleo: estado de ejecución **`sin_cambios`** con purga automática, para tareas programadas frecuentes |
 | 28/09/2026 | Corte de caja: el **revisor de Contabilidad ve todas las empresas** (sin alcance por empresa) y **no configura** el módulo; las empresas las administra Informática (administradores del hub). Ver [GLOSARIO.md](GLOSARIO.md) |
+| 28/11/2026 | Núcleo: **niveles por módulo** (Supervisa, Opera, Administra). Lo ya asignado queda en *Opera*. La configuración de cada módulo (directorio de tiendas, aseguradoras, correo por defecto) pide *Administra* y el operador ya no la ve |
 
 ---
 
@@ -170,10 +171,10 @@ A construir:
 4. **Conexión a STOD** (`app/integraciones/stod.py`), la misma de la fase 1.
 5. **Dependencias por módulo**: `requirements-<modulo>.txt` para no instalar OCR si no se usa.
    Convención en uso desde el 28/09/2026 (`requirements-corte_caja.txt`).
-6. **Permisos dentro de un módulo**: resuelto el 28/09/2026 para el caso común con
-   `app/core/permisos.py` (acciones solo para administradores del hub). Corte de caja lo usa en
-   el CRUD de empresas. Si algún día hace falta delegar la configuración de un módulo a alguien
-   que no es administrador del hub, se evaluarán permisos finos por módulo.
+6. **Permisos dentro de un módulo**: resuelto el 28/11/2026 con **niveles por módulo** (Supervisa,
+   Opera, Administra) en `HUB_PERMISOS_MODULO.nivel`. La configuración de un módulo ya se puede
+   delegar a alguien que no es Administrador del hub (nivel *Administra*). Ver
+   [GLOSARIO.md](GLOSARIO.md#niveles-dentro-de-un-módulo).
 
 ### Decisiones pendientes con TI
 

@@ -15,7 +15,7 @@ negocio. Cada punto dice **dónde está** y **cómo se verifica**. Estado al 28/
 |---|---|---|
 | **Un módulo = una carpeta.** Se descubre al arrancar, monta sus rutas en `/m/<id>`, entra al catálogo y queda protegido. No se toca el núcleo | `app/core/registro.py`, `app/modulos/<id>/` | Módulos `ejemplo`, `corte_caja` y `expedientes_seguros` |
 | **Dependencias en una sola dirección:** `modulos → core ← integraciones` | `docs/ARQUITECTURA.md` | `tests/test_arquitectura.py` falla si el núcleo importa un módulo, si un módulo importa a otro o a los modelos del núcleo, o si hay ciclos (también dentro de funciones) |
-| **Contratos pequeños entre capas.** El módulo solo usa `DefinicionModulo`, `ejecucion`/`ejecutar_tarea`, `ResumenEjecucion`, `get_logger`, `es_administrador`/`solo_administradores` | `docs/ARQUITECTURA.md` | Prueba de arquitectura |
+| **Contratos pequeños entre capas.** El módulo solo usa `DefinicionModulo`, `ejecucion`/`ejecutar_tarea`, `ResumenEjecucion`, `get_logger`, `es_administrador`/`solo_administradores`, `puede_operar`/`puede_administrar`/`solo_quien_administra` | `docs/ARQUITECTURA.md` | Prueba de arquitectura |
 | **Inversión de dependencias.** El núcleo define el contrato de identidad y STOD lo implementa: cambiar a Entra ID no toca el núcleo | `core/identidad.py`, `integraciones/stod.py` | Las pruebas usan un proveedor simulado sin tocar el núcleo |
 | **DTOs inmutables entre límites** (`ResumenEjecucion`, `Identidad`, `Llamada`…), nunca filas ORM | `core/ejecuciones.py` | Revisión de diseño + prueba de arquitectura |
 | **Datos aislados por prefijo:** `HUB_*` del núcleo, `<MODULO>_*` de cada módulo | Modelos y migraciones | `tests/test_arquitectura.py`: prefijo por dueño y ningún módulo nombra tablas `HUB_*` |
@@ -63,7 +63,7 @@ a las personas y está en uso.
 | **Saber qué pasó** sin entrar al servidor | Ejecución con estado, resultado y traza + logs correlacionados; la tarjeta del inicio muestra si el robot sigue vivo |
 | **Apagarla de inmediato** si se comporta mal | Deshabilitarla en el catálogo detiene pantallas, API y tareas programadas |
 | **Integrar sistemas externos** (SAP, STOD, Exchange, carpetas de red) sin acoplarse | Contrato en el módulo, adaptador intercambiable, doble en pruebas; configuración por `.env` |
-| **Que la opere Contabilidad** y la configure Informática | Permisos por persona y por módulo; configuración solo para administradores |
+| **Que la opere Contabilidad** y la configure Informática | Permisos por persona y por módulo, con nivel: supervisa, opera o administra (la configuración del módulo) |
 | **Crecer sin que una rompa a otra** | Aislamiento verificado por pruebas; un módulo defectuoso no tumba el hub |
 
 **Evidencia:** los dos módulos reales se integraron así.
@@ -171,8 +171,8 @@ Baja              En STOD: pierde el acceso en ≤15 min. En el hub: «Deshabili
 | **Autorización central en el servidor** antes de cualquier vista: sesión, rol de administración y permiso del módulo, también para la API y las imágenes. Ocultar un botón no es la seguridad | `core/autorizacion.py` |
 | **Denegar por defecto:** una persona nueva entra como Operador y sin módulos; ningún rol da acceso implícito a un módulo | `GLOSARIO.md` |
 | **Roles con una sola fuente** (nombre, descripción y color), validados en el servidor | `core/roles.py` |
-| **Permisos dentro de un módulo** (configurar vs operar) con un contrato del núcleo, sin decoradores propios | `core/permisos.py` |
-| **Escalar privilegios pide confirmación** (dar el rol de Administrador) | `usuario_form.html` |
+| **Niveles dentro de un módulo** (supervisa / opera / administra): ver vs hacer lo decide el núcleo por método HTTP; la configuración la marca el módulo con un contrato, sin decoradores propios | `core/roles.py`, `core/permisos.py`, `core/autorizacion.py` |
+| **Escalar privilegios pide confirmación** (hacer a alguien Administrador del hub) | `usuario_form.html` |
 | **Deshabilitar a alguien o cambiarle el rol cierra sus sesiones** abiertas al instante | `version_sesion` |
 | **Cabeceras de seguridad:** CSP, `X-Frame-Options`, `nosniff`, `no-store`; CSRF en formularios y API; cookie `HttpOnly`, `SameSite`, `Secure` en producción | `core/seguridad.py` |
 
