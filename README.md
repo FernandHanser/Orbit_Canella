@@ -97,6 +97,7 @@ Lee en este orden (unos 30 minutos) y no hace falta más para empezar:
 | Cambiar pantallas | [INTERFAZ.md](docs/INTERFAZ.md) |
 | Escribir pruebas | [PRUEBAS.md](docs/PRUEBAS.md) |
 | Hacer QA antes de publicar | Pídeselo a Claude Code («haz QA de…»): skill `qa-orbit` en `.claude/skills/` |
+| Trabajar con el resto del equipo | [FORMA_DE_TRABAJO.md](docs/FORMA_DE_TRABAJO.md): lo primero es bajar los cambios de los demás |
 
 **Ramas:** se trabaja en `dev`; `main` es lo que irá a producción. Un push a `dev` despliega solo
 en el ambiente de pruebas, pero únicamente si `python -m pytest` pasa completo en GitHub (incluye
@@ -330,6 +331,7 @@ submódulos; no lo son (la regla real la verifica `test_sin_ciclos_de_importacio
 
 | Guía | Para qué |
 |---|---|
+| [Forma de trabajo del equipo](docs/FORMA_DE_TRABAJO.md) | Cómo trabajamos varios a la vez: bajar cambios primero, ramas, cuándo publicar, skills de Claude Code |
 | [Mapa del código](docs/MAPA.md) | Arranque, recorrido de una petición, archivos de un módulo y dónde vive cada dato |
 | [Fortalezas del hub](docs/FORTALEZAS.md) | Resumen de lo que el hub resuelve (arquitectura, interfaz, errores, logs, pruebas, sesión y autorización), dónde está y cómo se verifica |
 | [Arquitectura](docs/ARQUITECTURA.md) | Principios del monolito modular, reglas de dependencias y atomicidad |

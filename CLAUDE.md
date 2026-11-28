@@ -59,6 +59,17 @@ flask --app wsgi db upgrade
 - Toda funcionalidad nueva lleva prueba, y todo cambio de comportamiento se documenta en la guía
   que corresponda (`docs/`).
 
-## Git
+## Trabajo en equipo y Git
 
-Ramas `main` (producción) y `dev` (trabajo). Los cambios van a `dev`; a `main` solo lo probado.
+ORBIT lo trabajan varias personas a la vez. Acuerdo completo en
+[docs/FORMA_DE_TRABAJO.md](docs/FORMA_DE_TRABAJO.md); lo esencial:
+
+1. **Lo primero de cada sesión:** `git fetch origin` y `git log dev..origin/dev`. Si hay cambios,
+   decir qué traen (sobre todo núcleo, migraciones, `scripts/`), fusionarlos en `dev` local y
+   correr `pytest` antes de tocar nada. Avisar de migraciones nuevas: la base es compartida.
+2. Una rama `feature/<tema>` desde `dev` actualizada; al terminar se fusiona en `dev` **local**.
+3. **No hacer push sin que lo pidan:** un push a `dev` se despliega solo en el servidor de pruebas.
+   Antes del push, repetir el paso 1. A `main` solo lo probado.
+4. Skills del proyecto en `.claude/skills/`: `qa-orbit` (QA) y `caddy-deploy` (servidor de pruebas).
+   Cada persona tiene además `hns-diseno-krug-atomico`, `hns-ui-ux-pro-max` y
+   `hns-ingeniero-senior-pragmatico`: usarlos al diseñar pantallas o auditar código.
