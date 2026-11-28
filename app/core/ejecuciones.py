@@ -127,6 +127,26 @@ class ResumenEjecucion:
         }
 
 
+MENSAJE_ERROR_INTERNO = "Error interno de la tarea. El detalle técnico está en los logs de esta ejecución."
+
+# Errores de programación: su texto («'clave'», «'NoneType' object has no attribute…») no le dice
+# nada a quien usa el hub, así que se muestra el mensaje genérico y el detalle queda en el log.
+_ERRORES_DE_PROGRAMACION = (
+    AssertionError, AttributeError, IndexError, KeyError, NameError, TypeError, ZeroDivisionError,
+)
+
+
+def mensaje_de_error(exc: BaseException) -> str:
+    """Texto que ve el usuario cuando una tarea falla: el mensaje de la excepción, sin su tipo.
+
+    El nombre de la clase y la traza van solo al log (``ejecucion.error``).
+    """
+    texto = str(exc).strip()
+    if not texto or isinstance(exc, _ERRORES_DE_PROGRAMACION):
+        return MENSAJE_ERROR_INTERNO
+    return texto
+
+
 def _serializar(valor: Any) -> str | None:
     if valor is None:
         return None
@@ -161,7 +181,7 @@ def ejecucion(
         fila = db.session.get(Ejecucion, ejecucion_id)
         fila.estado = "error"
         fila.fin = ahora_utc()
-        fila.error = sanear_texto(f"{type(exc).__name__}: {exc}", 1000)
+        fila.error = sanear_texto(mensaje_de_error(exc), 1000)
         db.session.commit()
         log.exception("Ejecución finalizada con error", extra={"evento": "ejecucion.error"})
         raise

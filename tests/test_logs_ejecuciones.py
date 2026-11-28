@@ -59,6 +59,27 @@ def test_error_registra_traza_y_estado(app, entrar_como, autorizado):
     assert errores and "Traceback" in errores[0]["traza"]
 
 
+def test_error_muestra_mensaje_sin_tipo_de_excepcion(app):
+    import pytest
+    from app.core.ejecuciones import MENSAJE_ERROR_INTERNO, ejecucion
+    from app.extensions import db
+
+    with pytest.raises(RuntimeError):
+        with ejecucion("ejemplo", "demo", proceso="prueba"):
+            raise RuntimeError("No se encontró la carpeta de destino.")
+    assert Ejecucion.query.one().error == "No se encontró la carpeta de destino."
+
+    # Errores de programación o sin texto: mensaje genérico; el tipo y la traza quedan en el log.
+    for exc in (KeyError("clave"), AttributeError("'NoneType' object has no attribute 'x'"), RuntimeError()):
+        with pytest.raises(type(exc)):
+            with ejecucion("otro_modulo", "demo", proceso="prueba") as ctx:
+                raise exc
+        fila = db.session.get(Ejecucion, ctx.ejecucion_id)
+        assert fila.error == MENSAJE_ERROR_INTERNO
+        traza = _eventos(app, ejecucion_id=ctx.ejecucion_id, nivel_minimo="ERROR")[0]["traza"]
+        assert type(exc).__name__ in traza
+
+
 def test_accesos_denegados_quedan_registrados(app, entrar_como, sin_permiso):
     entrar_como(sin_permiso).get("/m/ejemplo/")
     denegados = _eventos(app, modulo="ejemplo", nivel_minimo="WARNING")
