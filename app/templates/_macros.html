@@ -130,3 +130,10 @@
 {% macro origen_sap(detalle="Datos tomados de SAP Business One", tamano="") %}
   <img class="logo-sap{% if tamano %} logo-sap-{{ tamano }}{% endif %}" src="{{ url_for('static', filename='img/SAP-Logo.svg.webp') }}" alt="SAP" title="{{ detalle }}">
 {% endmacro %}
+
+
+{# Etiqueta de un nivel dentro de un módulo (app/core/roles.py: Nivel). La misma en la leyenda de
+   Usuarios, la tabla y el formulario, para que se reconozca igual en todas partes. #}
+{% macro etiqueta_nivel(nivel) -%}
+  <span class="badge bg-{{ nivel.color }}-lt etiqueta-nivel"><i class="ti ti-{{ nivel.icono }}" aria-hidden="true"></i> {{ nivel.nombre }}</span>
+{%- endmacro %}

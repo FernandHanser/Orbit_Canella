@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import encabezado, avatar_persona, paginacion as pie_paginacion %}
+{% from "_macros.html" import encabezado, avatar_persona, etiqueta_nivel, paginacion as pie_paginacion %}
 {% block titulo %}Usuarios y permisos{% endblock %}
 {% block encabezado %}
   {% call encabezado("Usuarios y permisos", "Administración") %}
@@ -7,22 +7,30 @@
   {% endcall %}
 {% endblock %}
 {% block contenido %}
-{# Leyenda a la vista (no al pasar el mouse: en pantallas táctiles no hay, y nadie lo busca).
-   Una línea por rol; la descripción completa está en el formulario, donde se elige. #}
-<section class="card mb-3 leyenda-roles" aria-label="Qué puede cada rol">
-  <div class="card-body py-3">
-    <div class="row g-3">
-      {% for rol in ROLES %}
-        <div class="col-md-4 d-flex align-items-start gap-2">
-          <span class="badge bg-{{ rol.color }}-lt flex-shrink-0">{{ rol.nombre }}</span>
-          <span class="small text-secondary lh-sm">{{ rol.resumen }}</span>
-        </div>
-      {% endfor %}
+{# Leyenda a la vista (no al pasar el mouse: en pantallas táctiles no hay, y nadie lo busca). Dos
+   conceptos distintos, lado a lado y con la misma pieza (etiqueta + una línea): el rol en el hub y
+   el nivel dentro de cada módulo. La descripción completa del rol está en el formulario. #}
+<section class="card mb-3 leyenda-accesos" aria-label="Qué puede cada rol y cada nivel">
+  <div class="card-body">
+    <div class="row g-4">
+      <div class="col-lg-6">
+        <h3 class="leyenda-titulo">Rol en el hub</h3>
+        <ul class="leyenda-lista">
+          {% for rol in ROLES %}
+            <li><span class="badge bg-{{ rol.color }}-lt">{{ rol.nombre }}</span><span>{{ rol.resumen }}</span></li>
+          {% endfor %}
+        </ul>
+      </div>
+      <div class="col-lg-6 leyenda-columna">
+        <h3 class="leyenda-titulo">Nivel en cada módulo</h3>
+        <ul class="leyenda-lista">
+          {% for n in NIVELES_MODULO %}
+            <li>{{ etiqueta_nivel(n) }}<span>{{ n.descripcion }}</span></li>
+          {% endfor %}
+        </ul>
+        <p class="leyenda-nota">En la tabla solo se marca cuando no es <strong>Opera</strong>.</p>
+      </div>
     </div>
-  </div>
-  <div class="card-body py-2 border-top small text-secondary">
-    <strong class="text-body">En cada módulo:</strong>
-    {% for n in NIVELES_MODULO %}<span class="text-nowrap"><strong class="text-body">{{ n.nombre }}</strong> {{ n.resumen }}</span>{% if not loop.last %} · {% endif %}{% endfor %}
   </div>
   <div class="card-footer py-2 small d-flex align-items-center gap-2">
     <i class="ti ti-user-plus text-primary" aria-hidden="true"></i>
@@ -93,7 +101,12 @@
             </td>
             <td>
               {% for p in u.permisos|sort(attribute="modulo_id") %}
-                <span class="badge bg-blue-lt me-1 mb-1">{{ p.modulo.nombre if p.modulo else p.modulo_id }} · {{ NIVELES_POR_CLAVE[u.nivel_en(p.modulo_id) or p.nivel].nombre }}</span>
+                {# El nivel solo cuando informa algo: «Opera» es lo esperado de un Operador, y un
+                   Administrador del hub administra todos los suyos (su rol ya lo dice). #}
+                {% set nivel = u.nivel_en(p.modulo_id) or p.nivel %}
+                <span class="modulo-asignado">
+                <span class="badge bg-blue-lt">{{ p.modulo.nombre if p.modulo else p.modulo_id }}</span>{% if not u.es_admin and nivel != "opera" %}{{ etiqueta_nivel(NIVELES_POR_CLAVE[nivel]) }}{% endif %}
+                </span>
               {% else %}
                 <span class="text-secondary">—</span>
               {% endfor %}

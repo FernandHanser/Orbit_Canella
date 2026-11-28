@@ -509,7 +509,7 @@ def test_lista_de_usuarios_explica_los_roles(entrar_como, admin):
     # A la vista, no en un title (al pasar el mouse): una línea por rol y la regla del primer ingreso.
     from app.core.roles import ROLES
     for rol in ROLES:
-        assert f'<span class="small text-secondary lh-sm">{rol.resumen}</span>' in html, rol.clave
+        assert f'<span class="badge bg-{rol.color}-lt">{rol.nombre}</span><span>{rol.resumen}</span>' in html, rol.clave
     assert "queda como <strong>Operador</strong> y <strong>sin módulos</strong>" in html
 
 
@@ -704,9 +704,11 @@ def test_un_supervisa_que_ya_tenia_no_se_pierde_al_guardar(entrar_como, admin):
 
 def test_la_lista_muestra_el_nivel_de_cada_modulo(entrar_como, admin, autorizado):
     html = entrar_como(admin).get("/admin/usuarios").get_data(as_text=True)
-    assert "Módulo de ejemplo · Opera</span>" in html
-    assert "Módulo de ejemplo · Administra</span>" not in html          # admin sin el módulo: no aparece
-    assert "<strong class=\"text-body\">Supervisa</strong> solo ve" in html      # leyenda de niveles
+    # «Opera» es lo esperado: no se escribe. Solo se marca la excepción.
+    tabla = _tabla(html)
+    assert "Módulo de ejemplo</span>" in tabla and "etiqueta-nivel" not in tabla
+    assert "Ve todo el módulo, sin ejecutar ni cambiar nada." in html           # leyenda de niveles
+    assert "En la tabla solo se marca cuando no es <strong>Opera</strong>." in html
 
 
 def test_el_ejemplo_muestra_solo_lectura_a_quien_supervisa(entrar_como, autorizado):
@@ -716,6 +718,11 @@ def test_el_ejemplo_muestra_solo_lectura_a_quien_supervisa(entrar_como, autoriza
 
 
 # ---------------------------------------------------------------- quién tiene cada módulo (filtro)
+
+def _tabla(html: str) -> str:
+    """Solo el cuerpo de la tabla de usuarios (sin la leyenda ni el filtro)."""
+    return html[html.index("<tbody"):html.index("</tbody>")]
+
 
 def _filas(html: str) -> set[str]:
     import re
@@ -731,7 +738,9 @@ def test_filtrar_usuarios_por_modulo_y_nivel(entrar_como, superadmin):
     assert _filas(c.get("/admin/usuarios?modulo=corte_caja").get_data(as_text=True)) == {"ana", "beto", "jefa"}
     administran = c.get("/admin/usuarios?modulo=corte_caja&nivel=administra").get_data(as_text=True)
     assert _filas(administran) == {"ana", "jefa"}
-    assert administran.count("Corte de caja diario · Administra</span>") == 2      # nivel efectivo, también el de jefa
+    # ana (operadora con «administra») lleva la marca; jefa no: su rol ya dice que administra.
+    assert _tabla(administran).count("etiqueta-nivel") == 1
+
     assert _filas(c.get("/admin/usuarios?modulo=corte_caja&nivel=opera").get_data(as_text=True)) == {"beto"}
     assert _filas(c.get("/admin/usuarios?nivel=supervisa").get_data(as_text=True)) == {"caro"}
     vacio = c.get("/admin/usuarios?modulo=expedientes_seguros").get_data(as_text=True)
