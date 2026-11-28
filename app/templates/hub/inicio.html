@@ -4,6 +4,32 @@
 {# Sin pretítulo: el nombre del hub ya está en la marca del menú. #}
 {% block encabezado %}{{ encabezado("Hola, " ~ current_user.primer_nombre) }}{% endblock %}
 {% block contenido %}
+{# Solo administradores y solo si hay algo: un panel vacío sería ruido. #}
+{% if atencion %}
+  <section class="card border-danger mb-4" aria-labelledby="titulo-atencion">
+    <div class="card-header">
+      <h2 class="card-title text-danger" id="titulo-atencion">
+        <i class="ti ti-alert-triangle me-2"></i>Requiere atención
+        <span class="badge bg-red-lt ms-2">{{ atencion|length }}</span>
+      </h2>
+    </div>
+    <div class="list-group list-group-flush">
+      {% for a in atencion %}
+        <a class="list-group-item list-group-item-action" href="{{ url_for('admin.ejecucion_detalle', ejecucion_id=a.ejecucion.id) }}">
+          <div class="d-flex align-items-center gap-3">
+            <span class="status-dot status-{{ 'red' if a.ejecucion.estado == 'error' else 'orange' }} flex-shrink-0"></span>
+            <div class="flex-fill atencion-texto">
+              <div><strong>{{ a.nombre_modulo }}</strong></div>
+              <div class="small" title="{{ a.ejecucion.inicio|fecha('%d/%m/%Y %H:%M') }}">{{ 'Falló' if a.ejecucion.estado == 'error' else 'Interrumpida' }} {{ a.ejecucion.inicio|hace }}</div>
+              {% if a.ejecucion.error %}<div class="small text-secondary text-truncate" title="{{ a.ejecucion.error }}">{{ a.ejecucion.error }}</div>{% endif %}
+            </div>
+            <span class="text-primary small flex-shrink-0"><span class="d-none d-sm-inline">Ver detalle </span><i class="ti ti-chevron-right"></i></span>
+          </div>
+        </a>
+      {% endfor %}
+    </div>
+  </section>
+{% endif %}
 {% if tarjetas %}
   {% set estados = {
        "exito": ("green", "Última revisión"), "sin_cambios": ("green", "Última revisión"),

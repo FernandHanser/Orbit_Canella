@@ -59,6 +59,27 @@ def test_error_registra_traza_y_estado(app, entrar_como, autorizado):
     assert errores and "Traceback" in errores[0]["traza"]
 
 
+def test_error_muestra_mensaje_sin_tipo_de_excepcion(app):
+    import pytest
+    from app.core.ejecuciones import MENSAJE_ERROR_INTERNO, ejecucion
+    from app.extensions import db
+
+    with pytest.raises(RuntimeError):
+        with ejecucion("ejemplo", "demo", proceso="prueba"):
+            raise RuntimeError("No se encontró la carpeta de destino.")
+    assert Ejecucion.query.one().error == "No se encontró la carpeta de destino."
+
+    # Errores de programación o sin texto: mensaje genérico; el tipo y la traza quedan en el log.
+    for exc in (KeyError("clave"), AttributeError("'NoneType' object has no attribute 'x'"), RuntimeError()):
+        with pytest.raises(type(exc)):
+            with ejecucion("otro_modulo", "demo", proceso="prueba") as ctx:
+                raise exc
+        fila = db.session.get(Ejecucion, ctx.ejecucion_id)
+        assert fila.error == MENSAJE_ERROR_INTERNO
+        traza = _eventos(app, ejecucion_id=ctx.ejecucion_id, nivel_minimo="ERROR")[0]["traza"]
+        assert type(exc).__name__ in traza
+
+
 def test_accesos_denegados_quedan_registrados(app, entrar_como, sin_permiso):
     entrar_como(sin_permiso).get("/m/ejemplo/")
     denegados = _eventos(app, modulo="ejemplo", nivel_minimo="WARNING")
@@ -533,3 +554,49 @@ def test_en_logs_la_ejecucion_lleva_a_su_detalle(app, entrar_como, autorizado, a
 def test_ejecucion_que_ya_no_existe_lleva_a_sus_eventos(entrar_como, admin):
     r = entrar_como(admin).get("/admin/ejecuciones/abc123")
     assert r.status_code == 302 and "/admin/logs?" in r.headers["Location"] and "ejecucion_id=abc123" in r.headers["Location"]
+
+
+# ---------------------------------------------------------------- inicio: «Requiere atención»
+
+def _registrar(modulo_id, estado, minutos_atras, error=None):
+    from app.core.models import ahora_utc
+    from app.extensions import db
+
+    inicio = ahora_utc() - timedelta(minutes=minutos_atras)
+    db.session.add(Ejecucion(modulo_id=modulo_id, tarea="demo", proceso="prueba", estado=estado,
+                             inicio=inicio, fin=inicio, error=error))
+    db.session.commit()
+
+
+def test_inicio_avisa_al_administrador_de_modulos_con_fallos(app, entrar_como, admin):
+    _registrar("ejemplo", "exito", 30)
+    _registrar("ejemplo", "error", 10, error="No se encontró la carpeta de destino.")
+    html = entrar_como(admin).get("/").get_data(as_text=True)
+    assert "Requiere atención" in html
+    assert "Módulo de ejemplo" in html and "No se encontró la carpeta de destino." in html
+    fila = Ejecucion.query.filter_by(estado="error").one()
+    assert f"/admin/ejecuciones/{fila.id}" in html
+
+
+def test_inicio_sin_aviso_si_la_ultima_corrida_fue_buena(app, entrar_como, admin):
+    _registrar("ejemplo", "interrumpida", 30)
+    _registrar("ejemplo", "sin_cambios", 10)  # el robot volvió a correr bien: ya no hay nada que revisar
+    assert "Requiere atención" not in entrar_como(admin).get("/").get_data(as_text=True)
+
+
+def test_inicio_avisa_interrumpidas_y_omite_deshabilitados(app, entrar_como, admin):
+    from app.core.models import Modulo
+    from app.extensions import db
+
+    _registrar("ejemplo", "interrumpida", 10)
+    c = entrar_como(admin)
+    assert "Interrumpida" in c.get("/").get_data(as_text=True)
+    db.session.get(Modulo, "ejemplo").activo = False
+    db.session.commit()
+    assert "Requiere atención" not in c.get("/").get_data(as_text=True)
+
+
+def test_inicio_no_muestra_el_aviso_a_quien_no_administra(app, entrar_como, autorizado):
+    _registrar("ejemplo", "error", 10, error="Algo falló")
+    html = entrar_como(autorizado).get("/").get_data(as_text=True)
+    assert "Requiere atención" not in html and "Módulo de ejemplo" in html

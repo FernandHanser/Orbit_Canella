@@ -21,6 +21,14 @@ with ejecucion("conciliacion", tarea="conciliar", usuario_id=current_user.id, pa
 
 Si ocurre una excepción, la ejecución queda en `error` con su traza y la excepción se relanza.
 
+El campo `error` (lo que ve el usuario en pantalla, CLI y API) guarda **solo el mensaje** de la
+excepción, sin el nombre de la clase de Python. Por eso una tarea debe lanzar sus errores con un
+texto en español que entienda el usuario («No se encontró la carpeta de destino.»). Si la
+excepción no trae texto, o es un error de programación (`KeyError`, `AttributeError`,
+`TypeError`, `IndexError`, `NameError`, `AssertionError`, `ZeroDivisionError`), se muestra
+«Error interno de la tarea. El detalle técnico está en los logs de esta ejecución.». El tipo y la
+traza completa quedan siempre en el log (`ejecucion.error`).
+
 ## Tareas declaradas
 
 Una función `tarea(ctx: ContextoEjecucion)` declarada en `DefinicionModulo.tareas` puede

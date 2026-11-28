@@ -75,6 +75,16 @@ Colores del punto: verde = bien o sin cambios, amarillo = advertencias, rojo = f
 animado = en curso, naranja = interrumpida. Toda la tarjeta es el enlace (área de clic grande), y
 las de una misma fila tienen la misma altura.
 
+### Requiere atención (solo administradores)
+
+Encima de las tarjetas, un panel con borde rojo lista los módulos **habilitados** cuya **última**
+ejecución terminó en `error` o `interrumpida`, de todos los módulos (no solo los asignados). Cada
+línea muestra el nombre del módulo, «Falló/Interrumpida hace …», el mensaje de error y abre el
+detalle de esa ejecución. Si después del fallo hubo una corrida buena (aunque sea «sin cambios»)
+el módulo sale del panel solo; si no hay nada, el panel no aparece. Así, quien administra ve lo
+que falló al entrar, sin revisar Ejecuciones. Lógica en `requiere_atencion()` de
+`app/core/hub.py`; pruebas en `tests/test_logs_ejecuciones.py` («Requiere atención»).
+
 ---
 
 ## Colores por estado

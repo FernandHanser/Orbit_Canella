@@ -132,6 +132,8 @@ tr[data-fila-enlace]:hover > * { background-color: var(--tblr-active-bg); }
 tr[data-fila-enlace]:hover > .col-acciones { background-color: var(--tblr-bg-surface); }
 /* Error de una ejecución, en una línea bajo su estado (el texto completo, al pasar el mouse). */
 .ejecucion-error { max-width: 18rem; }
+/* «Requiere atención» del inicio: sin min-width 0 el error largo no se recorta y empuja la flecha. */
+.atencion-texto { min-width: 0; }
 
 /* Cuenta del fin de jornada tras cerrar el aviso con «Entendido» (static/js/sesion.js). */
 .sesion-cuenta-mini {
