@@ -42,7 +42,7 @@
             </td>
             <td class="font-monospace small">{{ f.definicion.ruta if f.definicion else "—" }}</td>
             <td class="font-monospace small">{{ info.permiso }}</td>
-            <td>{{ f.usuarios }}</td>
+            <td>{% if f.usuarios %}<a href="{{ url_for('admin.usuarios', modulo=f.id) }}" title="Ver quién lo tiene y con qué nivel">{{ f.usuarios }}</a>{% else %}0{% endif %}</td>
             <td>
               {% if f.definicion is none %}
                 <span class="badge bg-red-lt" title="Está en la base de datos pero no hay código registrado">Sin código</span>

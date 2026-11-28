@@ -1,17 +1,17 @@
 # Graph Report - AUTOMATE_CANELLA  (2026-11-28)
 
 ## Corpus Check
-- 105 files · ~132,580 words
+- 105 files · ~132,980 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 13 file(s) not represented in the graph (top: (none) 4, .css 4, .ini 2)
 
 ## Summary
-- 1788 nodes · 3982 edges · 113 communities (69 shown, 44 thin omitted)
-- Extraction: 96% EXTRACTED · 4% INFERRED · 0% AMBIGUOUS · INFERRED: 158 edges (avg confidence: 0.91)
+- 1791 nodes · 3974 edges · 111 communities (71 shown, 40 thin omitted)
+- Extraction: 96% EXTRACTED · 4% INFERRED · 0% AMBIGUOUS · INFERRED: 140 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `af64745d`
+- Built from commit: `ff2dfcba`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -22,9 +22,9 @@
 - sap.py
 - expedientes_seguros/reglas.py
 - test_logs_ejecuciones.py
-- corte_caja/reglas.py
+- extraer_fecha
 - admin.py
-- ejecuciones.py
+- expedientes_seguros/configuracion.py
 - Correo
 - 02_esquema.sql
 - ServidorQA
@@ -35,23 +35,23 @@
 - EjecucionEnCurso
 - visor.js
 - expedientes_seguros/servicios.py
-- autorizacion.py
+- corte_caja/reglas.py
 - logs.py
-- serve.py
+- clasificar
 - test_corte_caja.py
 - envio.py
 - Usuario
 - corte_caja/cli.py
 - expedientes_seguros/views.py
-- Ejecucion
+- usuario_nuevo
 - stod.py
-- Modulo
+- app/__init__.py
 - recorrido.py
 - hub.py
 - tests/conftest.py
 - registro
 - test_sesion.py
-- PaginaLista
+- usuario_editar
 - desplegar
 - pathlib
 - documentos.py
@@ -73,48 +73,48 @@
 - correos.js
 - BuzonFalso
 - SmtpFalso
-- puede_administrar
+- buzon.py
 - interaccion.js
 - cccaddy.sh
 - env.py
-- typing
+- corte_caja/servicios.py
 - crear_usuario
 - Identidad
 - menu.js
 - checklist.js
 - inicio.js
 - parallax-acceso.js
-- Pendiente
+- Buzon
 - js/inicio.js
-- sesion.py
+- BuzonEws
 - stod
 - cccaddy_remoto.ps1
 - modo_envio
-- get_logger
-- generar_esquema.py
+- ModuloDeshabilitado
+- test_inicio.py
 - e2e/test_corte_caja.py
-- es_peticion_api
+- autorizacion.py
+- _aplicar_permisos
 - identidad.py
-- aislar_peticiones
 - _input
 
 ## God Nodes (most connected - your core abstractions)
-1. `crear_usuario()` - 54 edges
-2. `Usuario` - 51 edges
+1. `crear_usuario()` - 55 edges
+2. `Usuario` - 49 edges
 3. `get_logger()` - 36 edges
 4. `create_app()` - 34 edges
 5. `ejecutar_tarea()` - 29 edges
 6. `registro()` - 28 edges
-7. `entrar()` - 25 edges
-8. `Modulo` - 23 edges
-9. `datos_formulario()` - 22 edges
-10. `Ejecucion` - 21 edges
+7. `entrar()` - 24 edges
+8. `datos_formulario()` - 22 edges
+9. `Correo` - 21 edges
+10. `armar_paquete()` - 21 edges
 
 ## Surprising Connections (you probably didn't know these)
+- `test_carrera_resuelta_por_el_indice_se_reporta_como_en_curso()` --indirect_call--> `ejecuciones()`  [INFERRED]
+  tests/test_logs_ejecuciones.py → app/core/admin.py
 - `test_los_scripts_se_sirven_como_javascript_aunque_windows_diga_otra_cosa()` --calls--> `create_app()`  [EXTRACTED]
   tests/test_acceso.py → app/__init__.py
-- `test_el_administrador_del_hub_administra_sus_modulos_y_solo_esos()` --calls--> `PermisoModulo`  [EXTRACTED]
-  tests/test_acceso.py → app/core/models.py
 - `test_alcanza_compara_niveles()` --calls--> `alcanza()`  [EXTRACTED]
   tests/test_acceso.py → app/core/roles.py
 - `test_carrera_resuelta_por_el_indice_se_reporta_como_en_curso()` --uses--> `EjecucionEnCurso`  [INFERRED]
@@ -123,60 +123,60 @@
   tests/test_logs_ejecuciones.py → app/core/ejecuciones.py
 
 ## Import Cycles
+- 2-file cycle: `app/modulos/corte_caja/__init__.py -> app/modulos/corte_caja/directorio.py -> app/modulos/corte_caja/__init__.py`
+- 2-file cycle: `app/modulos/corte_caja/__init__.py -> app/modulos/corte_caja/cli.py -> app/modulos/corte_caja/__init__.py`
 - 2-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/aseguradoras.py -> app/modulos/expedientes_seguros/__init__.py`
 - 2-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/cli.py -> app/modulos/expedientes_seguros/__init__.py`
-- 2-file cycle: `app/modulos/corte_caja/__init__.py -> app/modulos/corte_caja/cli.py -> app/modulos/corte_caja/__init__.py`
-- 2-file cycle: `app/modulos/corte_caja/__init__.py -> app/modulos/corte_caja/directorio.py -> app/modulos/corte_caja/__init__.py`
+- 3-file cycle: `app/modulos/corte_caja/__init__.py -> app/modulos/corte_caja/directorio.py -> app/modulos/corte_caja/views.py -> app/modulos/corte_caja/__init__.py`
+- 3-file cycle: `app/modulos/corte_caja/__init__.py -> app/modulos/corte_caja/cli.py -> app/modulos/corte_caja/views.py -> app/modulos/corte_caja/__init__.py`
+- 3-file cycle: `app/modulos/corte_caja/__init__.py -> app/modulos/corte_caja/cli.py -> app/modulos/corte_caja/historial.py -> app/modulos/corte_caja/__init__.py`
 - 3-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/aseguradoras.py -> app/modulos/expedientes_seguros/servicios.py -> app/modulos/expedientes_seguros/__init__.py`
 - 3-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/aseguradoras.py -> app/modulos/expedientes_seguros/views.py -> app/modulos/expedientes_seguros/__init__.py`
 - 3-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/cli.py -> app/modulos/expedientes_seguros/views.py -> app/modulos/expedientes_seguros/__init__.py`
-- 3-file cycle: `app/modulos/corte_caja/__init__.py -> app/modulos/corte_caja/cli.py -> app/modulos/corte_caja/historial.py -> app/modulos/corte_caja/__init__.py`
-- 3-file cycle: `app/modulos/corte_caja/__init__.py -> app/modulos/corte_caja/cli.py -> app/modulos/corte_caja/views.py -> app/modulos/corte_caja/__init__.py`
-- 3-file cycle: `app/modulos/corte_caja/__init__.py -> app/modulos/corte_caja/directorio.py -> app/modulos/corte_caja/views.py -> app/modulos/corte_caja/__init__.py`
 - 4-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/aseguradoras.py -> app/modulos/expedientes_seguros/views.py -> app/modulos/expedientes_seguros/servicios.py -> app/modulos/expedientes_seguros/__init__.py`
 - 4-file cycle: `app/modulos/expedientes_seguros/__init__.py -> app/modulos/expedientes_seguros/cli.py -> app/modulos/expedientes_seguros/views.py -> app/modulos/expedientes_seguros/servicios.py -> app/modulos/expedientes_seguros/__init__.py`
 
-## Communities (113 total, 44 thin omitted)
+## Communities (111 total, 40 thin omitted)
 
 ### Community 0 - "test_expedientes_seguros.py"
-Cohesion: 0.05
-Nodes (31): Factura, checklist_de(), guardar_modo_envio(), cajero(), datos_formulario(), entorno(), EnviadorFalso, smtp() (+23 more)
+Cohesion: 0.04
+Nodes (37): CodigoAseguradora, Documento, checklist_de(), guardar_modo_envio(), purgar_antiguos(), contar_consultas(), cajero(), ceiba_con_checklist() (+29 more)
 
 ### Community 1 - "test_acceso.py"
-Cohesion: 0.04
-Nodes (8): _con_nivel(), test_alcanza_compara_niveles(), test_database_url_es_obligatoria(), test_el_administrador_del_hub_administra_sus_modulos_y_solo_esos(), test_el_ejemplo_muestra_solo_lectura_a_quien_supervisa(), test_los_scripts_se_sirven_como_javascript_aunque_windows_diga_otra_cosa(), test_proveedor_simulado_solo_en_pruebas(), test_quien_supervisa_ve_pero_no_ejecuta()
+Cohesion: 0.05
+Nodes (5): _con_nivel(), test_alcanza_compara_niveles(), test_el_ejemplo_muestra_solo_lectura_a_quien_supervisa(), test_los_scripts_se_sirven_como_javascript_aunque_windows_diga_otra_cosa(), test_quien_supervisa_ve_pero_no_ejecuta()
 
 ### Community 2 - "aseguradoras.py"
-Cohesion: 0.09
-Nodes (26): solo_quien_administra(), aseguradora_editar(), aseguradora_eliminar(), aseguradora_nueva(), aseguradoras(), checklist(), _codigos(), _errores_checklist() (+18 more)
+Cohesion: 0.07
+Nodes (33): _campo_nombre(), FormAcceso, _limpiar_espacios(), solo_quien_administra(), caja_editar(), caja_eliminar(), caja_nueva(), cajas() (+25 more)
 
 ### Community 3 - "sap.py"
-Cohesion: 0.07
-Nodes (18): ceco_por_defecto(), ConfigSap, ConfiguracionIncompleta, _identificador(), retencion_dias(), sap(), servidor_anexos(), _valor() (+10 more)
+Cohesion: 0.12
+Nodes (16): ConfigSap, Anexo, Factura, _fecha(), Llamada, SapNoDisponible, SapSql, _texto() (+8 more)
 
 ### Community 4 - "expedientes_seguros/reglas.py"
-Cohesion: 0.05
-Nodes (32): Adjunto, aplicar_plantilla(), correo_eml(), correo_invalido(), correo_saliente(), direcciones(), es_dpi(), es_factura() (+24 more)
+Cohesion: 0.06
+Nodes (26): _ahora_utc(), Paquete, Adjunto, correo_eml(), correo_saliente(), es_dpi(), es_factura(), evaluar_checklist() (+18 more)
 
 ### Community 5 - "test_logs_ejecuciones.py"
-Cohesion: 0.08
-Nodes (37): ejecutar_tarea(), mantenimiento_al_iniciar(), _ejecucion_con_error(), _ejecucion_en_curso(), _ejecucion_sin_cambios(), _eventos(), _registrar(), test_accesos_denegados_quedan_registrados() (+29 more)
-
-### Community 6 - "corte_caja/reglas.py"
 Cohesion: 0.06
-Nodes (38): _fecha_corte(), carpeta_destino(), clasificar(), dominio(), Error, _error_de_fecha(), es_adjunto_ignorable(), es_mensaje_automatico() (+30 more)
+Nodes (46): ejecutar_tarea(), _exigir_habilitado(), mantenimiento_al_iniciar(), marcar_interrumpidas(), purgar_sin_cambios(), get_logger(), Ejecucion, _ejecucion_con_error() (+38 more)
+
+### Community 6 - "extraer_fecha"
+Cohesion: 0.11
+Nodes (15): carpeta_destino(), Error, _error_de_fecha(), extraer_fecha(), _rellenar(), _texto_fecha(), validar_fecha(), validar_plantilla() (+7 more)
 
 ### Community 7 - "admin.py"
-Cohesion: 0.10
-Nodes (25): _aplicar_permisos(), _contexto_admin(), ejecucion_detalle(), ejecuciones(), logs(), modulo_estado(), modulos(), modulos_sincronizar() (+17 more)
+Cohesion: 0.30
+Nodes (10): ejecucion_detalle(), ejecuciones(), logs(), modulo_estado(), modulos(), modulos_sincronizar(), _nombres_modulos(), _recordar_lista() (+2 more)
 
-### Community 8 - "ejecuciones.py"
-Cohesion: 0.11
-Nodes (15): ContextoEjecucion, ejecucion(), _en_curso(), _iniciar(), marcar_interrumpidas(), mensaje_de_error(), _rechazar(), _serializar() (+7 more)
+### Community 8 - "expedientes_seguros/configuracion.py"
+Cohesion: 0.12
+Nodes (14): ceco_por_defecto(), ConfiguracionIncompleta, correo(), _identificador(), retencion_dias(), sap(), servidor_anexos(), _valor() (+6 more)
 
 ### Community 9 - "Correo"
-Cohesion: 0.17
-Nodes (6): Buzon, Correo, Archivo, Clasificacion, html_rechazo(), _Procesador
+Cohesion: 0.27
+Nodes (4): Correo, Clasificacion, html_rechazo(), _Procesador
 
 ### Community 10 - "02_esquema.sql"
 Cohesion: 0.10
@@ -184,11 +184,11 @@ Nodes (34): alembic_version, CORTE_CAJA_ARCHIVOS, CORTE_CAJA_CORREOS, CORTE_CAJA
 
 ### Community 11 - "ServidorQA"
 Cohesion: 0.12
-Nodes (9): errores_js(), servidor(), servidor_aparte(), _crear(), crear_app_qa(), main(), _olvidar_env_real(), ServidorQA (+1 more)
+Nodes (12): sincronizar_catalogo(), PermisoModulo, servidor(), servidor_aparte(), _crear(), crear_app_qa(), main(), _olvidar_env_real() (+4 more)
 
 ### Community 12 - "core/cli.py"
-Cohesion: 0.11
-Nodes (13): instalar(), listar_usuarios(), logs_buscar(), modulos_listar(), modulos_sincronizar(), quitar_superadmin(), superadmin(), tareas_ejecutar() (+5 more)
+Cohesion: 0.14
+Nodes (12): instalar(), listar_usuarios(), logs_buscar(), modulos_listar(), modulos_sincronizar(), quitar_superadmin(), superadmin(), tareas_ejecutar() (+4 more)
 
 ### Community 13 - "test_arquitectura.py"
 Cohesion: 0.09
@@ -199,80 +199,88 @@ Cohesion: 0.07
 Nodes (29): concurrency, cancel-in-progress, group, name, needs, runs-on, steps, timeout-minutes (+21 more)
 
 ### Community 15 - "corte_caja/views.py"
-Cohesion: 0.06
-Nodes (36): _campo_nombre(), _limpiar_espacios(), caja_de(), CajaDirectorio, _coincide_nombre(), correos(), dia_inicial(), es_de_la_caja() (+28 more)
+Cohesion: 0.11
+Nodes (25): caja_de(), CajaDirectorio, _coincide_nombre(), correos(), dia_inicial(), es_de_la_caja(), estado_de_la_caja(), estado_del_dia() (+17 more)
 
 ### Community 16 - "EjecucionEnCurso"
-Cohesion: 0.12
-Nodes (8): EjecucionEnCurso, ResumenEjecucion, ultimas_ejecuciones(), crear_ejecucion(), estado(), ejecutar(), inicio(), test_tarea_puede_terminar_sin_cambios()
+Cohesion: 0.10
+Nodes (13): ContextoEjecucion, EjecucionEnCurso, _en_curso(), _iniciar(), _rechazar(), ResumenEjecucion, ultimas_ejecuciones(), crear_ejecucion() (+5 more)
 
 ### Community 17 - "visor.js"
 Cohesion: 0.19
 Nodes (24): actualizarChecklist(), actualizarContador(), alternar(), asignar(), asignarPorAsignar(), avisarCompleto(), cancelarTodo(), cerrarYIr() (+16 more)
 
 ### Community 18 - "expedientes_seguros/servicios.py"
-Cohesion: 0.09
-Nodes (25): sha256(), Paquete, Anexo, Llamada, adjuntos_de(), _ahora(), armar_paquete(), aseguradora_de() (+17 more)
+Cohesion: 0.07
+Nodes (19): aplicar_plantilla(), Pendiente, RepositorioSap, _ahora(), aseguradora_de(), bandeja(), buscar(), checklist() (+11 more)
 
-### Community 19 - "autorizacion.py"
+### Community 19 - "corte_caja/reglas.py"
 Cohesion: 0.14
-Nodes (7): controlar_acceso(), instalar(), respuesta_modulo_no_disponible(), respuesta_no_autenticado(), alcanza(), Nivel, Rol
+Nodes (12): dominio(), Empresa, es_mensaje_automatico(), es_sin_movimiento(), identificar_empresa(), indica_sin_movimiento(), normalizar(), remitente_permitido() (+4 more)
 
 ### Community 20 - "logs.py"
-Cohesion: 0.15
-Nodes (11): configurar_logging(), ContextoFilter, _hora_local(), JsonFormatter, _modulo_desde_registro(), sanear_datos(), sanear_texto(), SinAccesosHttpFilter (+3 more)
+Cohesion: 0.09
+Nodes (19): ejecucion(), mensaje_de_error(), _serializar(), configurar_logging(), ContextoFilter, establecer_ejecucion(), establecer_usuario(), _hora_local() (+11 more)
 
-### Community 21 - "serve.py"
-Cohesion: 0.25
-Nodes (4): opciones_servidor(), test_con_proxy_confia_en_su_ip_real_y_https(), test_sin_variables_escucha_solo_en_el_equipo(), test_variables_vacias_usan_los_valores_por_defecto()
+### Community 21 - "clasificar"
+Cohesion: 0.14
+Nodes (13): clasificar(), es_adjunto_ignorable(), extension(), fecha_de_archivo(), _fecha_rescatada(), nombre_seguro(), validar_nombre_adjunto(), test_adjuntos_auxiliares_se_guardan_si_hay_uno_con_formato() (+5 more)
 
 ### Community 22 - "test_corte_caja.py"
 Cohesion: 0.18
 Nodes (22): Adjunto, _cajas_ejemplo(), correo(), _fila(), procesar(), test_adjuntos_auxiliares_se_archivan_junto_al_corte(), test_cada_empresa_usa_su_plantilla_de_carpetas(), test_configuracion_incompleta_falla_con_mensaje_claro() (+14 more)
 
 ### Community 23 - "envio.py"
-Cohesion: 0.09
-Nodes (14): probar_correo(), ConfigCorreo, correo(), CorreoNoEnviado, Enviador, EnviadorSmtp, _explicar(), _temporal() (+6 more)
+Cohesion: 0.10
+Nodes (10): probar_correo(), ConfigCorreo, CorreoNoEnviado, Enviador, EnviadorSmtp, _explicar(), _temporal(), _config_correo() (+2 more)
 
 ### Community 24 - "Usuario"
 Cohesion: 0.09
-Nodes (5): puede_cambiar_estado(), puede_cambiar_rol(), puede_editar(), Usuario, test_iniciales_y_color_estable()
+Nodes (4): cargar_usuario(), Usuario, Rol, test_iniciales_y_color_estable()
 
 ### Community 25 - "corte_caja/cli.py"
 Cohesion: 0.19
-Nodes (9): _buscar(), cajas_importar(), empresa_agregar(), empresa_modificar(), empresas(), historial_importar(), _plantilla_valida(), _registrar() (+1 more)
+Nodes (8): _buscar(), cajas_importar(), empresa_agregar(), empresa_modificar(), empresas(), _plantilla_valida(), _registrar(), Empresa
 
 ### Community 26 - "expedientes_seguros/views.py"
-Cohesion: 0.16
-Nodes (16): checklist(), ruta_anexo(), buscar(), _cargar(), correo(), descargar(), _disposicion(), _entero() (+8 more)
+Cohesion: 0.14
+Nodes (15): PaginaLista, buscar(), _cargar(), correo(), descargar(), _disposicion(), _entero(), enviar() (+7 more)
+
+### Community 27 - "usuario_nuevo"
+Cohesion: 0.22
+Nodes (5): _niveles_solicitados(), puede_asignar_rol(), usuario_nuevo(), FormPrerregistro, FormUsuario
 
 ### Community 28 - "stod.py"
-Cohesion: 0.15
-Nodes (7): _cadena_conexion(), conexion_stod(), instalar(), ProveedorStod, StodNoDisponible, verificar_hash_membership(), test_verificacion_hash_membership()
+Cohesion: 0.13
+Nodes (8): IdentidadNoDisponible, _cadena_conexion(), conexion_stod(), instalar(), ProveedorStod, StodNoDisponible, verificar_hash_membership(), test_verificacion_hash_membership()
 
-### Community 29 - "Modulo"
-Cohesion: 0.14
-Nodes (4): sincronizar_si_hay_esquema(), incluir_en_migracion(), instalar_cabeceras(), create_app()
+### Community 29 - "app/__init__.py"
+Cohesion: 0.08
+Nodes (11): sincronizar_si_hay_esquema(), url_pagina(), nivel_actual(), puede_administrar(), puede_operar(), envoltura(), instalar_cabeceras(), create_app() (+3 more)
 
 ### Community 31 - "recorrido.py"
-Cohesion: 0.36
+Cohesion: 0.33
 Nodes (5): _informe_md(), main(), _nombre_archivo(), recorrer(), _ruta()
 
 ### Community 32 - "hub.py"
-Cohesion: 0.12
-Nodes (14): guardar_orden(), ModuloDisponible, modulos_de_usuario(), Atencion, Cifras, cifras(), inicio(), _inicio_del_dia_utc() (+6 more)
+Cohesion: 0.08
+Nodes (16): guardar_orden(), ModuloDisponible, modulos_de_usuario(), Atencion, Cifras, cifras(), inicio(), _inicio_del_dia_utc() (+8 more)
 
 ### Community 33 - "tests/conftest.py"
-Cohesion: 0.18
-Nodes (9): admin(), app(), autorizado(), client(), contar_consultas(), entrar_como(), _entrar(), sin_permiso() (+1 more)
+Cohesion: 0.24
+Nodes (8): admin(), app(), autorizado(), client(), entrar_como(), _entrar(), sin_permiso(), superadmin()
 
 ### Community 34 - "registro"
 Cohesion: 0.18
 Nodes (5): cargar_modulos(), DefinicionModulo, _descubrir(), RegistroModulos, test_definicion_de_modulo_validada()
 
 ### Community 35 - "test_sesion.py"
-Cohesion: 0.20
-Nodes (7): _mover(), test_api_con_sesion_vencida_responde_401(), test_consultar_estado_no_cuenta_como_actividad(), test_extender_renueva_la_inactividad(), test_formulario_con_sesion_vencida_lleva_al_login_y_no_a_un_400(), test_inactividad_cierra_con_motivo_y_vuelve_a_la_pagina(), test_la_actividad_renueva_y_la_jornada_no()
+Cohesion: 0.14
+Nodes (9): aislar_peticiones(), test_csrf_activo_en_formularios_y_api(), _mover(), test_api_con_sesion_vencida_responde_401(), test_consultar_estado_no_cuenta_como_actividad(), test_extender_renueva_la_inactividad(), test_formulario_con_sesion_vencida_lleva_al_login_y_no_a_un_400(), test_inactividad_cierra_con_motivo_y_vuelve_a_la_pagina() (+1 more)
+
+### Community 36 - "usuario_editar"
+Cohesion: 0.28
+Nodes (5): puede_cambiar_estado(), puede_cambiar_rol(), puede_editar(), _registrar_cambios_permisos(), usuario_editar()
 
 ### Community 37 - "desplegar"
 Cohesion: 0.07
@@ -280,11 +288,11 @@ Nodes (29): concurrency, cancel-in-progress, group, name, needs, runs-on, steps,
 
 ### Community 38 - "pathlib"
 Cohesion: 0.10
-Nodes (12): test_con_bom_para_powershell_5(), test_el_puerto_interno_lo_pone_el_instalador(), test_el_workflow_despliega_solo_si_pasan_las_pruebas(), test_instala_todos_los_requirements(), test_powershell_sin_errores_de_sintaxis(), _valor(), test_con_bom_para_powershell_5(), test_el_puerto_interno_lo_pone_el_instalador() (+4 more)
+Nodes (11): test_con_bom_para_powershell_5(), test_instala_todos_los_requirements(), test_powershell_sin_errores_de_sintaxis(), test_database_url_es_obligatoria(), test_proveedor_simulado_solo_en_pruebas(), test_con_bom_para_powershell_5(), test_el_puerto_interno_lo_pone_el_instalador(), test_el_workflow_despliega_solo_si_pasan_las_pruebas() (+3 more)
 
 ### Community 39 - "documentos.py"
-Cohesion: 0.12
-Nodes (14): armar(), concatenar(), contar_paginas(), imagen_pagina(), leer(), PdfInvalido, _armar_combinado(), anchos() (+6 more)
+Cohesion: 0.06
+Nodes (27): armar(), concatenar(), contar_paginas(), imagen_pagina(), leer(), PdfInvalido, sha256(), mapa_paginas() (+19 more)
 
 ### Community 41 - "emblema-canella.js"
 Cohesion: 0.15
@@ -304,35 +312,35 @@ Nodes (5): Assert-Salida(), Find-Python(), Get-VersionPython(), Install-Servicio
 
 ### Community 45 - "entrar"
 Cohesion: 0.24
-Nodes (13): entrar(), _orden(), _orden_menu(), test_arrastrar_una_tarjeta_la_reordena_y_se_guarda(), test_con_el_teclado_tambien_se_ordena(), test_el_menu_sigue_el_orden_aunque_el_html_venga_compacto(), test_aviso_de_sesion_por_vencer_y_extender(), test_deshabilitar_un_modulo_pide_confirmacion_y_cancelar_no_cambia_nada() (+5 more)
+Nodes (11): test_el_puerto_interno_lo_pone_el_instalador(), test_el_workflow_despliega_solo_si_pasan_las_pruebas(), _valor(), entrar(), test_aviso_de_sesion_por_vencer_y_extender(), test_deshabilitar_un_modulo_pide_confirmacion_y_cancelar_no_cambia_nada(), test_login_correcto_lleva_al_inicio_sin_errores_js(), test_login_incorrecto_avisa_en_espanol_y_no_entra() (+3 more)
 
 ### Community 46 - "test_migraciones.py"
-Cohesion: 0.11
-Nodes (8): app_vacia(), _conservar_logging(), _diferencias(), _tablas(), test_downgrade_deshace_todo_y_se_puede_volver_a_aplicar(), test_ignora_tablas_de_modulos_no_cargados(), test_sigue_detectando_tablas_nuevas_de_los_modulos_cargados(), test_upgrade_desde_cero_deja_el_mismo_esquema_que_los_modelos()
+Cohesion: 0.12
+Nodes (9): incluir_en_migracion(), app_vacia(), _conservar_logging(), _diferencias(), _tablas(), test_downgrade_deshace_todo_y_se_puede_volver_a_aplicar(), test_ignora_tablas_de_modulos_no_cargados(), test_sigue_detectando_tablas_nuevas_de_los_modulos_cargados() (+1 more)
 
 ### Community 48 - "test_interfaz.py"
 Cohesion: 0.09
-Nodes (8): PermisoModulo, _sembrar(), _ids_en_menu(), _ids_en_pantalla(), test_el_orden_de_las_tarjetas_se_guarda_y_lo_sigue_el_menu(), test_portada_saluda_con_fecha_y_cifras(), test_tarjeta_muestra_ultima_ejecucion_y_titulo_de_seccion(), test_un_modulo_asignado_despues_aparece_al_final()
+Nodes (8): saludo_y_fecha(), _ids_en_menu(), _ids_en_pantalla(), test_el_orden_de_las_tarjetas_se_guarda_y_lo_sigue_el_menu(), test_portada_saluda_con_fecha_y_cifras(), test_saludo_y_fecha_en_espanol(), test_tarjeta_muestra_ultima_ejecucion_y_titulo_de_seccion(), test_un_modulo_asignado_despues_aparece_al_final()
 
 ### Community 49 - "historial.py"
-Cohesion: 0.18
-Nodes (14): a_utc(), convertir_procesados(), convertir_rechazados(), CorreoImportado, _empresa(), _grupos(), _identificador(), _nombres() (+6 more)
+Cohesion: 0.17
+Nodes (13): historial_importar(), a_utc(), convertir_procesados(), convertir_rechazados(), CorreoImportado, _empresa(), _fecha_corte(), _grupos() (+5 more)
 
 ### Community 50 - "config.py"
-Cohesion: 0.26
-Nodes (7): _bool(), Config, DevelopmentConfig, _env(), _lista(), ProductionConfig, TestingConfig
+Cohesion: 0.08
+Nodes (13): _bool(), Config, DevelopmentConfig, _env(), _lista(), ProductionConfig, TestingConfig, _datos_iniciales() (+5 more)
 
 ### Community 51 - "auth.py"
-Cohesion: 0.13
-Nodes (15): acceso(), _bloqueado(), cargar_usuario(), _ip(), _registrar_fallo(), revalidar_sesion(), salir(), sesion_estado() (+7 more)
+Cohesion: 0.14
+Nodes (10): acceso(), _bloqueado(), _ip(), _registrar_fallo(), salir(), sesion_estado(), sesion_extender(), ahora_utc() (+2 more)
 
 ### Community 52 - "buscar_logs"
 Cohesion: 0.18
 Nodes (5): ArchivoDiarioHandler, buscar_logs(), _leer_inverso(), _nivel_num(), test_cambiar_el_nivel_se_guarda_y_queda_en_el_log()
 
 ### Community 53 - "archivador.py"
-Cohesion: 0.19
-Nodes (7): Archivador, ArchivoGuardado, _candidatos(), sha256(), _sha256_archivo(), test_archivador_no_duplica_el_mismo_contenido(), test_archivador_no_sale_de_la_raiz()
+Cohesion: 0.18
+Nodes (8): Archivador, ArchivoGuardado, _candidatos(), sha256(), _sha256_archivo(), crear_archivador(), test_archivador_no_duplica_el_mismo_contenido(), test_archivador_no_sale_de_la_raiz()
 
 ### Community 54 - "plantillas/instalar_pruebas.ps1"
 Cohesion: 0.19
@@ -350,9 +358,9 @@ Nodes (9): consultar(), entendido(), extender(), formato(), guardar(), mostrar()
 Cohesion: 0.42
 Nodes (7): agregar(), avisar(), destinatarios(), pintar(), separar(), sincronizar(), valor()
 
-### Community 60 - "puede_administrar"
-Cohesion: 0.15
-Nodes (9): url_pagina(), nivel_actual(), puede_administrar(), puede_operar(), envoltura(), _instalar_plantillas(), _contexto(), test_fuera_de_un_modulo_no_se_puede_operar_ni_administrar() (+1 more)
+### Community 60 - "buzon.py"
+Cohesion: 0.25
+Nodes (3): BuzonNoDisponible, _usar_proxy(), send()
 
 ### Community 61 - "interaccion.js"
 Cohesion: 0.36
@@ -366,29 +374,21 @@ Nodes (11): _cc_fit(), _cc_rule(), _ccc_cargar(), _ccc_draw(), _ccc_edad(), _ccc
 Cohesion: 0.25
 Nodes (5): get_engine(), get_engine_url(), get_metadata(), run_migrations_offline(), run_migrations_online()
 
-### Community 64 - "typing"
-Cohesion: 0.08
-Nodes (12): BuzonEws, BuzonNoDisponible, _usar_proxy(), send(), Configuracion, ConfiguracionIncompleta, leer(), _valor() (+4 more)
+### Community 64 - "corte_caja/servicios.py"
+Cohesion: 0.14
+Nodes (9): Configuracion, ConfiguracionIncompleta, leer(), _valor(), _ahora_utc(), Archivo, crear_buzon(), empresas_activas() (+1 more)
 
 ### Community 65 - "crear_usuario"
-Cohesion: 0.12
-Nodes (15): crear_usuario(), test_admin_no_deshabilita_a_otro_admin(), test_prerregistro_de_inactivo_en_stod_avisa(), test_supervisa_forzado_en_un_modulo_que_no_lo_admite_se_ignora(), test_un_supervisa_que_ya_tenia_no_se_pierde_al_guardar(), test_cli_importa_el_historial_sin_duplicar(), test_directorio_de_tiendas(), test_directorio_pagina_de_15_en_15_y_conserva_la_busqueda() (+7 more)
+Cohesion: 0.11
+Nodes (17): crear_usuario(), _filas(), test_admin_no_deshabilita_a_otro_admin(), test_filtrar_usuarios_por_modulo_y_nivel(), test_prerregistro_de_inactivo_en_stod_avisa(), test_primer_ingreso_crea_usuario_sin_modulos(), test_supervisa_forzado_en_un_modulo_que_no_lo_admite_se_ignora(), test_un_supervisa_que_ya_tenia_no_se_pierde_al_guardar() (+9 more)
 
 ### Community 66 - "Identidad"
-Cohesion: 0.27
-Nodes (4): Identidad, normalizar_usuario(), ProveedorSimulado, test_nombre_visible()
-
-### Community 72 - "Pendiente"
-Cohesion: 0.20
-Nodes (6): Pendiente, bandeja(), FilaBandeja, test_bandeja_excluye_las_armadas_y_marca_la_antiguedad(), test_bandeja_muestra_todas_las_activas_sin_ventana_de_dias(), pendientes()
+Cohesion: 0.24
+Nodes (5): sincronizar_usuario(), Identidad, normalizar_usuario(), ProveedorSimulado, test_nombre_visible()
 
 ### Community 80 - "js/inicio.js"
 Cohesion: 0.31
 Nodes (8): anunciar(), aviso, contenedor, guardar(), moverConAnimacion(), ordenarMenu(), sinMovimiento, soltar()
-
-### Community 81 - "sesion.py"
-Cohesion: 0.31
-Nodes (5): inactividad_s(), iniciar(), maxima_s(), restante(), verificar()
 
 ### Community 82 - "stod"
 Cohesion: 0.18
@@ -398,39 +398,47 @@ Nodes (12): stod(), test_actualiza_datos_desde_stod(), test_admin_solo_registra_
 Cohesion: 0.29
 Nodes (5): modo_envio(), ModoEnvio, _modo_envio(), test_el_administrador_cambia_el_modo_de_envio(), test_el_cajero_no_cambia_el_modo_de_envio()
 
-### Community 86 - "get_logger"
-Cohesion: 0.18
-Nodes (6): _exigir_habilitado(), ModuloDeshabilitado, get_logger(), test_logs_abre_sin_debug_y_todos_lo_incluye(), test_no_se_registran_contrasenas(), test_paginacion_de_logs()
+### Community 97 - "test_inicio.py"
+Cohesion: 0.57
+Nodes (5): _orden(), _orden_menu(), test_arrastrar_una_tarjeta_la_reordena_y_se_guarda(), test_con_el_teclado_tambien_se_ordena(), test_el_menu_sigue_el_orden_aunque_el_html_venga_compacto()
 
 ### Community 100 - "e2e/test_corte_caja.py"
-Cohesion: 0.20
-Nodes (4): test_los_botones_del_encabezado_no_tapan_el_titulo(), _caja(), _existe(), test_eliminar_una_tienda_pide_confirmacion_y_cancelar_no_borra()
+Cohesion: 0.15
+Nodes (5): errores_js(), test_los_botones_del_encabezado_no_tapan_el_titulo(), _caja(), _existe(), test_eliminar_una_tienda_pide_confirmacion_y_cancelar_no_borra()
 
-### Community 101 - "es_peticion_api"
+### Community 101 - "autorizacion.py"
+Cohesion: 0.11
+Nodes (23): revalidar_sesion(), controlar_acceso(), instalar(), respuesta_denegada(), respuesta_modulo_no_disponible(), respuesta_no_autenticado(), solo_administradores(), envoltura() (+15 more)
+
+### Community 103 - "_aplicar_permisos"
+Cohesion: 0.29
+Nodes (4): _aplicar_permisos(), _contexto_admin(), niveles_permitidos(), url_volver()
+
+### Community 105 - "identidad.py"
 Cohesion: 0.24
-Nodes (12): respuesta_denegada(), solo_administradores(), envoltura(), es_peticion_api(), respuesta_cierre(), _instalar_errores(), _csrf(), _demasiado_grande() (+4 more)
+Nodes (3): proveedor_identidad(), ProveedorIdentidad, registrar_proveedor()
 
 ### Community 107 - "_input"
 Cohesion: 0.40
 Nodes (4): _input(), test_acceso_foco_en_usuario_al_abrir(), test_acceso_permite_mostrar_la_contrasena(), test_tras_contrasena_incorrecta_el_foco_va_a_la_contrasena()
 
 ## Knowledge Gaps
-- **44 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **40 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `crear_usuario()` connect `crear_usuario` to `test_expedientes_seguros.py`, `tests/conftest.py`, `test_acceso.py`, `aseguradoras.py`, `aislar_peticiones`, `entrar`, `test_interfaz.py`, `stod`, `expedientes_seguros/servicios.py`, `modo_envio`, `test_corte_caja.py`, `registro`, `Usuario`?**
-  _High betweenness centrality (0.036) - this node is a cross-community bridge._
-- **Are the 13 inferred relationships involving `Usuario` (e.g. with `_aplicar_permisos()` and `puede_cambiar_estado()`) actually correct?**
-  _`Usuario` has 13 INFERRED edges - model-reasoned connections that need verification._
+- **Why does `Usuario` connect `Usuario` to `hub.py`, `tests/conftest.py`, `Identidad`, `crear_usuario`, `usuario_editar`, `test_acceso.py`, `test_expedientes_seguros.py`, `_aplicar_permisos`, `admin.py`, `test_logs_ejecuciones.py`, `test_admin_usuarios.py`, `ServidorQA`, `core/cli.py`, `test_interfaz.py`, `auth.py`, `logs.py`, `usuario_nuevo`?**
+  _High betweenness centrality (0.065) - this node is a cross-community bridge._
+- **Are the 5 inferred relationships involving `Usuario` (e.g. with `cargar_usuario()` and `listar_usuarios()`) actually correct?**
+  _`Usuario` has 5 INFERRED edges - model-reasoned connections that need verification._
 - **Should `test_expedientes_seguros.py` be split into smaller, more focused modules?**
-  _Cohesion score 0.04858757062146893 - nodes in this community are weakly interconnected._
-- **Why does `Usuario` connect `Usuario` to `hub.py`, `tests/conftest.py`, `crear_usuario`, `test_acceso.py`, `test_expedientes_seguros.py`, `test_logs_ejecuciones.py`, `admin.py`, `ejecuciones.py`, `test_admin_usuarios.py`, `ServidorQA`, `core/cli.py`, `test_interfaz.py`, `autorizacion.py`, `auth.py`?**
-  _High betweenness centrality (0.035) - this node is a cross-community bridge._
+  _Cohesion score 0.04225352112676056 - nodes in this community are weakly interconnected._
+- **Why does `create_app()` connect `app/__init__.py` to `hub.py`, `tests/conftest.py`, `registro`, `test_acceso.py`, `test_sesion.py`, `test_logs_ejecuciones.py`, `autorizacion.py`, `pathlib`, `ServidorQA`, `core/cli.py`, `test_migraciones.py`, `config.py`, `logs.py`, `stod.py`?**
+  _High betweenness centrality (0.026) - this node is a cross-community bridge._
 - **Are the 2 inferred relationships involving `create_app()` (e.g. with `modulos_de_usuario()` and `incluir_en_migracion()`) actually correct?**
   _`create_app()` has 2 INFERRED edges - model-reasoned connections that need verification._
 - **Should `test_acceso.py` be split into smaller, more focused modules?**
-  _Cohesion score 0.04421768707482993 - nodes in this community are weakly interconnected._
-- **Why does `create_app()` connect `Modulo` to `test_acceso.py`, `test_logs_ejecuciones.py`, `ServidorQA`, `core/cli.py`, `autorizacion.py`, `logs.py`, `serve.py`, `stod.py`, `hub.py`, `tests/conftest.py`, `registro`, `test_sesion.py`, `test_migraciones.py`, `config.py`, `puede_administrar`, `get_logger`, `generar_esquema.py`, `es_peticion_api`, `aislar_peticiones`?**
-  _High betweenness centrality (0.026) - this node is a cross-community bridge._
+  _Cohesion score 0.04541062801932367 - nodes in this community are weakly interconnected._
+- **Why does `crear_usuario()` connect `crear_usuario` to `test_expedientes_seguros.py`, `tests/conftest.py`, `test_acceso.py`, `test_sesion.py`, `aseguradoras.py`, `sap.py`, `ServidorQA`, `entrar`, `test_interfaz.py`, `stod`, `modo_envio`, `test_corte_caja.py`, `registro`, `Usuario`?**
+  _High betweenness centrality (0.025) - this node is a cross-community bridge._

@@ -705,6 +705,7 @@ def test_un_supervisa_que_ya_tenia_no_se_pierde_al_guardar(entrar_como, admin):
 def test_la_lista_muestra_el_nivel_de_cada_modulo(entrar_como, admin, autorizado):
     html = entrar_como(admin).get("/admin/usuarios").get_data(as_text=True)
     assert "Módulo de ejemplo · Opera</span>" in html
+    assert "Módulo de ejemplo · Administra</span>" not in html          # admin sin el módulo: no aparece
     assert "<strong class=\"text-body\">Supervisa</strong> solo ve" in html      # leyenda de niveles
 
 
@@ -712,3 +713,32 @@ def test_el_ejemplo_muestra_solo_lectura_a_quien_supervisa(entrar_como, autoriza
     _con_nivel(autorizado, "ejemplo", "supervisa")
     html = entrar_como(autorizado).get("/m/ejemplo/").get_data(as_text=True)
     assert "Solo lectura" in html and 'action="/m/ejemplo/ejecutar"' not in html
+
+
+# ---------------------------------------------------------------- quién tiene cada módulo (filtro)
+
+def _filas(html: str) -> set[str]:
+    import re
+    return set(re.findall(r'<div class="text-secondary small">([a-z0-9_]+)', html))
+
+
+def test_filtrar_usuarios_por_modulo_y_nivel(entrar_como, superadmin):
+    crear_usuario("ana", modulos=["corte_caja"], nivel="administra")
+    crear_usuario("beto", modulos=["corte_caja"])
+    crear_usuario("caro", modulos=["ejemplo"], nivel="supervisa")
+    crear_usuario("jefa", rol=Usuario.ROL_ADMIN, modulos=["corte_caja"])   # guardado «opera», administra igual
+    c = entrar_como(superadmin)
+    assert _filas(c.get("/admin/usuarios?modulo=corte_caja").get_data(as_text=True)) == {"ana", "beto", "jefa"}
+    administran = c.get("/admin/usuarios?modulo=corte_caja&nivel=administra").get_data(as_text=True)
+    assert _filas(administran) == {"ana", "jefa"}
+    assert administran.count("Corte de caja diario · Administra</span>") == 2      # nivel efectivo, también el de jefa
+    assert _filas(c.get("/admin/usuarios?modulo=corte_caja&nivel=opera").get_data(as_text=True)) == {"beto"}
+    assert _filas(c.get("/admin/usuarios?nivel=supervisa").get_data(as_text=True)) == {"caro"}
+    vacio = c.get("/admin/usuarios?modulo=expedientes_seguros").get_data(as_text=True)
+    assert "Nadie tiene ese módulo con ese nivel." in vacio
+    assert _filas(c.get("/admin/usuarios?nivel=inventado").get_data(as_text=True)) >= {"ana", "beto", "caro", "jefa"}
+
+
+def test_el_catalogo_enlaza_a_quien_tiene_cada_modulo(entrar_como, superadmin, autorizado):
+    html = entrar_como(superadmin).get("/admin/modulos").get_data(as_text=True)
+    assert 'href="/admin/usuarios?modulo=ejemplo"' in html
