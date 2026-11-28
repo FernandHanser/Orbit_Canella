@@ -27,9 +27,9 @@ ROLES = (
     Rol("usuario", "Operador",
         "Opera los módulos que tenga asignados. No configura nada.",
         "secondary", True, "Usa los módulos que le asignes."),
-    Rol("admin", "Administrador",
+    Rol("admin", "Administrador del hub",
         "Asigna módulos, habilita o deshabilita personas, configura los módulos y revisa ejecuciones y logs.",
-        "primary", True, "Gestiona personas y módulos; ve ejecuciones y logs."),
+        "primary", True, "Gestiona personas y módulos; ve ejecuciones y logs. Administra sus módulos."),
     Rol("superadmin", "Superadministrador",
         "Todo lo del administrador, más nombrar administradores y habilitar o deshabilitar módulos. Se asigna solo por consola.",
         "red", False, "Además nombra administradores. Solo por consola."),
@@ -46,12 +46,13 @@ class Nivel:
     nombre: str
     descripcion: str
     rango: int            # para comparar: quien tiene un nivel tiene también los de menor rango
+    resumen: str          # dos o tres palabras, para la leyenda de la lista de usuarios
 
 
 NIVELES = (
-    Nivel("supervisa", "Supervisa", "Ve todo el módulo, sin ejecutar ni cambiar nada.", 1),
-    Nivel("opera", "Opera", "Además, ejecuta y guarda trabajo en el módulo.", 2),
-    Nivel("administra", "Administra", "Además, cambia la configuración del módulo.", 3),
+    Nivel("supervisa", "Supervisa", "Ve todo el módulo, sin ejecutar ni cambiar nada.", 1, "solo ve"),
+    Nivel("opera", "Opera", "Además, ejecuta y guarda trabajo en el módulo.", 2, "además ejecuta"),
+    Nivel("administra", "Administra", "Además, cambia la configuración del módulo.", 3, "además configura"),
 )
 NIVELES_POR_CLAVE = {n.clave: n for n in NIVELES}
 NIVEL_POR_DEFECTO = "opera"   # lo que ya podía hacer quien tenía el módulo antes de existir los niveles

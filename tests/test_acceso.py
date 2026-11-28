@@ -319,7 +319,7 @@ def _cliente(app, usuario):
 def test_admin_asigna_y_retira_acceso(app, admin, sin_permiso):
     c_admin, c_user = _cliente(app, admin), _cliente(app, sin_permiso)
     assert c_user.get("/m/ejemplo/").status_code == 403
-    assert c_admin.post(f"/admin/usuarios/{sin_permiso.id}", data={**NOMBRE, "activo": "y", "modulos": ["ejemplo"]}).status_code == 302
+    assert c_admin.post(f"/admin/usuarios/{sin_permiso.id}", data={**NOMBRE, "activo": "y", "nivel_ejemplo": "opera"}).status_code == 302
     assert c_user.get("/m/ejemplo/").status_code == 200
     assert c_admin.post(f"/admin/usuarios/{sin_permiso.id}", data={**NOMBRE, "activo": "y"}).status_code == 302
     assert c_user.get("/m/ejemplo/").status_code == 403
@@ -327,7 +327,7 @@ def test_admin_asigna_y_retira_acceso(app, admin, sin_permiso):
 
 def test_admin_deshabilita_usuario_y_cierra_su_sesion(app, admin, autorizado):
     c_admin, c_user = _cliente(app, admin), _cliente(app, autorizado)
-    c_admin.post(f"/admin/usuarios/{autorizado.id}", data={**NOMBRE, "modulos": ["ejemplo"]})
+    c_admin.post(f"/admin/usuarios/{autorizado.id}", data={**NOMBRE, "nivel_ejemplo": "opera"})
     assert db.session.get(Usuario, autorizado.id).activo is False
     assert c_user.get("/").status_code == 302
 
@@ -335,7 +335,7 @@ def test_admin_deshabilita_usuario_y_cierra_su_sesion(app, admin, autorizado):
 def test_prerregistro_con_modulos(app, entrar_como, admin):
     crear_usuario("futuro", en_hub=False)
     c = entrar_como(admin)
-    r = c.post("/admin/usuarios/nuevo", data={**NOMBRE, "usuario_stod": "Futuro", "modulos": ["ejemplo"]})
+    r = c.post("/admin/usuarios/nuevo", data={**NOMBRE, "usuario_stod": "Futuro", "nivel_ejemplo": "opera"})
     assert r.status_code == 302
     u = Usuario.query.filter_by(usuario_stod="futuro").one()
     assert u.modulos_ids() == {"ejemplo"} and u.pendiente_primer_ingreso and u.rol == "usuario"
@@ -660,3 +660,45 @@ def test_fuera_de_un_modulo_no_se_puede_operar_ni_administrar(app):
 
     with app.test_request_context("/"):
         assert not puede_operar() and not puede_administrar()
+
+
+# ---------------------------------------------------------------- niveles en las pantallas de usuarios
+
+def test_el_formulario_ofrece_los_niveles_que_el_modulo_admite(entrar_como, admin, autorizado):
+    html = entrar_como(admin).get(f"/admin/usuarios/{autorizado.id}").get_data(as_text=True)
+    assert 'name="nivel_ejemplo" value="opera" class="form-selectgroup-input" checked' in html
+    assert 'name="nivel_ejemplo" value="administra"' in html and 'name="nivel_ejemplo" value=""' in html
+    assert 'name="nivel_ejemplo" value="supervisa"' not in html          # ejemplo no admite supervisión
+    assert "Ve todo el módulo, sin ejecutar ni cambiar nada." in html    # qué permite cada nivel, a la vista
+
+
+def test_cambiar_el_nivel_se_guarda_y_queda_en_el_log(app, entrar_como, admin, autorizado):
+    from app.core.logs import buscar_logs
+    import logging
+
+    entrar_como(admin).post(f"/admin/usuarios/{autorizado.id}", data={**NOMBRE, "activo": "y", "nivel_ejemplo": "administra"})
+    assert db.session.get(Usuario, autorizado.id).nivel_en("ejemplo") == "administra"
+    for h in logging.getLogger().handlers:
+        h.flush()
+    eventos = buscar_logs(app.config["LOG_DIR"], modulo="core")
+    cambio = next(e for e in eventos if e["evento"] == "admin.permiso_nivel")
+    assert cambio["datos"]["antes"] == "opera" and cambio["datos"]["despues"] == "administra"
+
+
+def test_supervisa_forzado_en_un_modulo_que_no_lo_admite_se_ignora(entrar_como, admin, autorizado):
+    entrar_como(admin).post(f"/admin/usuarios/{autorizado.id}", data={**NOMBRE, "activo": "y", "nivel_ejemplo": "supervisa"})
+    assert db.session.get(Usuario, autorizado.id).nivel_en("ejemplo") == "opera"
+
+
+def test_un_supervisa_que_ya_tenia_no_se_pierde_al_guardar(entrar_como, admin, autorizado):
+    _con_nivel(autorizado, "ejemplo", "supervisa")
+    c = entrar_como(admin)
+    assert 'name="nivel_ejemplo" value="supervisa"' in c.get(f"/admin/usuarios/{autorizado.id}").get_data(as_text=True)
+    c.post(f"/admin/usuarios/{autorizado.id}", data={**NOMBRE, "activo": "y", "nivel_ejemplo": "supervisa"})
+    assert db.session.get(Usuario, autorizado.id).nivel_en("ejemplo") == "supervisa"
+
+
+def test_la_lista_muestra_el_nivel_de_cada_modulo(entrar_como, admin, autorizado):
+    html = entrar_como(admin).get("/admin/usuarios").get_data(as_text=True)
+    assert "Módulo de ejemplo · Opera</span>" in html
+    assert "<strong class=\"text-body\">Supervisa</strong> solo ve" in html      # leyenda de niveles

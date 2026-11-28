@@ -1,4 +1,4 @@
-"""Dar el rol de Administrador desde «Usuarios y permisos» pide confirmación.
+"""Hacer a alguien Administrador del hub desde «Usuarios y permisos» pide confirmación.
 
 Es escalar privilegios: el formulario de edición lleva ``data-confirmar-si`` sobre la opción
 Administrador (``admin/usuario_form.html``) y ``interaccion.js`` abre ``#modal-confirmar`` antes de
@@ -13,7 +13,7 @@ from playwright.sync_api import Page, expect
 
 from .conftest import entrar
 
-TITULO = "¿Dar el rol de Administrador?"
+TITULO = "¿Hacerlo Administrador del hub?"
 OPERADOR = "qa_operador"
 
 
@@ -65,7 +65,7 @@ def test_marcar_administrador_pide_confirmacion_y_cancelar_no_guarda_nada(page: 
     envios: list[str] = []
     page.on("request", lambda r: envios.append(r.url) if r.method == "POST" else None)
 
-    _elegir_rol(page, "Administrador")
+    _elegir_rol(page, "Administrador del hub")
     page.get_by_role("button", name="Guardar cambios").click()
 
     modal = page.locator("#modal-confirmar")
@@ -95,14 +95,14 @@ def test_confirmar_si_da_el_rol_de_administrador(page: Page, servidor_aparte, er
     srv = servidor_aparte()
     _abrir_edicion_del_operador(page, srv)
 
-    _elegir_rol(page, "Administrador")
+    _elegir_rol(page, "Administrador del hub")
     page.get_by_role("button", name="Guardar cambios").click()
     modal = page.locator("#modal-confirmar")
     expect(modal.locator("[data-modal-titulo]")).to_have_text(TITULO)
     modal.locator("[data-modal-aceptar]").click()
 
     expect(page.get_by_text("Cambios guardados.")).to_be_visible()
-    expect(_opcion(page, "Administrador")).to_be_checked()
+    expect(_opcion(page, "Administrador del hub")).to_be_checked()
     assert _rol_en_base(srv, OPERADOR)[0] == "admin"
 
 
