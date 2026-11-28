@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% from "_macros.html" import encabezado, avatar_persona, paginacion as pie_paginacion %}
+{% block titulo %}Avisos por correo{% endblock %}
+{% block encabezado %}{{ encabezado("Avisos por correo", "Administración") }}{% endblock %}
+{% block contenido %}
+{# Lo que el hub avisó por correo al cambiar el acceso de alguien (docs/NOTIFICACIONES.md). #}
+<form class="card mb-3" method="get" aria-label="Filtrar avisos">
+  <div class="card-body py-3">
+    {% if filtro.usuario_id %}<input type="hidden" name="usuario_id" value="{{ filtro.usuario_id }}">{% endif %}
+    <div class="row g-2 align-items-end">
+      <div class="col-sm-4">
+        <label class="form-label" for="f-texto">Correo</label>
+        <input class="form-control" type="search" name="texto" id="f-texto" value="{{ filtro.texto }}" placeholder="parte de la dirección">
+      </div>
+      <div class="col-sm-3">
+        <label class="form-label" for="f-evento">Aviso</label>
+        <select class="form-select" name="evento" id="f-evento">
+          <option value="">Todos</option>
+          {% for clave, asunto in asuntos.items() %}<option value="{{ clave }}"{% if filtro.evento == clave %} selected{% endif %}>{{ asunto }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-sm-2">
+        <label class="form-label" for="f-estado">Estado</label>
+        <select class="form-select" name="estado" id="f-estado">
+          <option value="">Todos</option>
+          {% for e, texto in [("enviada", "Enviado"), ("pendiente", "Pendiente"), ("fallida", "No salió"), ("omitida", "No se envió")] %}
+            <option value="{{ e }}"{% if filtro.estado == e %} selected{% endif %}>{{ texto }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-auto">
+        <button type="submit" class="btn btn-primary"><i class="ti ti-filter me-1"></i>Filtrar</button>
+        {% if filtro.estado or filtro.evento or filtro.texto or filtro.usuario_id %}<a href="{{ url_for('admin.avisos') }}" class="btn btn-link">Limpiar</a>{% endif %}
+      </div>
+    </div>
+    {% if persona %}<div class="small text-secondary mt-2">Solo los avisos de <strong>{{ persona.nombre_completo }}</strong>.</div>{% endif %}
+  </div>
+</form>
+
+<div class="card">
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Fecha</th><th>Persona</th><th>Aviso</th><th>Para</th><th>Estado</th><th>Hecho por</th></tr></thead>
+      <tbody>
+        {% for a in avisos %}
+          <tr data-fila-enlace="{{ url_for('admin.aviso_detalle', aviso_id=a.id) }}">
+            <td class="celda-ts">{{ a.creado_en|fecha }}</td>
+            <td>
+              {% if a.usuario %}<a class="text-reset fw-bold" href="{{ url_for('admin.aviso_detalle', aviso_id=a.id) }}">{{ a.usuario.nombre_completo }}</a>
+              {% else %}<a class="text-reset" href="{{ url_for('admin.aviso_detalle', aviso_id=a.id) }}">—</a>{% endif %}
+            </td>
+            <td>{{ a.asunto }}</td>
+            <td class="small text-break">{{ a.para }}{% if a.cc %}<div class="text-secondary">CC: {{ a.cc }}</div>{% endif %}</td>
+            <td>{% set estado = a.estado %}{% include "admin/_estado_aviso.html" %}</td>
+            <td class="small">{{ a.autor.nombre_completo if a.autor else "Automático" }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="text-center text-secondary py-4">No hay avisos con esos filtros.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pie_paginacion(paginacion, "avisos") }}
+</div>
+{% endblock %}

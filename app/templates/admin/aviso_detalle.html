@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "_macros.html" import encabezado %}
+{% block titulo %}{{ aviso.asunto }}{% endblock %}
+{% block encabezado %}
+  {% call encabezado(aviso.asunto, "Avisos por correo", pretitulo_url=url_volver("avisos")) %}
+    <a href="{{ url_volver('avisos') }}" class="btn"><i class="ti ti-arrow-left me-2"></i>Volver</a>
+  {% endcall %}
+{% endblock %}
+{% block contenido %}
+<div class="row row-cards">
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-body">
+        <div class="datagrid">
+          <div><div class="datagrid-title">Estado</div><div>{% set estado = aviso.estado %}{% include "admin/_estado_aviso.html" %}</div></div>
+          <div><div class="datagrid-title">Persona</div><div>
+            {% if aviso.usuario %}<a href="{{ url_for('admin.usuario_editar', usuario_id=aviso.usuario.id) }}">{{ aviso.usuario.nombre_completo }}</a>{% else %}—{% endif %}</div></div>
+          <div><div class="datagrid-title">Para</div><div class="text-break">{{ aviso.para }}</div></div>
+          <div><div class="datagrid-title">Copia</div><div class="text-break">{{ aviso.cc or "—" }}</div></div>
+          <div><div class="datagrid-title">Hecho por</div><div>{{ aviso.autor.nombre_completo if aviso.autor else "Automático (primer ingreso)" }}</div></div>
+          <div><div class="datagrid-title">Creado</div><div>{{ aviso.creado_en|fecha("%d/%m/%Y %H:%M:%S") }}</div></div>
+          <div><div class="datagrid-title">Enviado</div><div>{{ aviso.enviado_en|fecha("%d/%m/%Y %H:%M:%S") if aviso.enviado_en else "—" }}</div></div>
+          <div><div class="datagrid-title">Intentos</div><div>{{ aviso.intentos }}</div></div>
+        </div>
+        {% if aviso.error %}<div class="alert alert-{{ 'secondary' if aviso.estado == 'omitida' else 'danger' }} mt-3 mb-0">{{ aviso.error }}</div>{% endif %}
+      </div>
+      <div class="card-footer d-flex gap-2 flex-wrap">
+        <a class="btn" href="{{ url_for('admin.aviso_correo', aviso_id=aviso.id) }}" target="_blank" rel="noopener"><i class="ti ti-mail-opened me-1"></i>Ver el correo</a>
+        {% if aviso.estado in ("pendiente", "fallida") %}
+          <form method="post" action="{{ url_for('admin.aviso_reintentar', aviso_id=aviso.id) }}" class="m-0" data-cargando="Enviando…">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-primary"><i class="ti ti-send me-1"></i>Reintentar ahora</button>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-5">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Texto del correo</h3></div>
+      <div class="card-body"><pre class="small mb-0 aviso-texto">{{ aviso.texto }}</pre></div>
+    </div>
+  </div>
+</div>
+{% endblock %}

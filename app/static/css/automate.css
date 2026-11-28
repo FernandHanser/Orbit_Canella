@@ -250,6 +250,10 @@ tr[data-fila-enlace]:hover > .col-acciones { background-color: var(--tblr-bg-sur
   background: var(--tblr-bg-surface-secondary); border-color: var(--tblr-border-color); color: var(--tblr-secondary);
 }
 
+/* Texto plano de un aviso por correo (admin/aviso_detalle.html): respeta los saltos de línea sin
+   salirse de la tarjeta. */
+.aviso-texto { white-space: pre-wrap; word-break: break-word; font-family: inherit; }
+
 /* Logs */
 .log-mensaje { word-break: break-word; }
 .log-texto { white-space: pre-wrap; }

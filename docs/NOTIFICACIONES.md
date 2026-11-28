@@ -43,6 +43,17 @@ Guardar ─▶ cambio + aviso en HUB_NOTIFICACIONES (misma transacción) ─▶ 
   `app/integraciones/smtp.py` (STARTTLS, autenticación, reintentos ante 421 o tiempo agotado,
   errores en español). Es el mismo mecanismo de Expedientes y CODA Reports.
 
+## Pantalla «Avisos por correo» (Administración)
+
+El historial de la bandeja, para administradores:
+
+- **Lista** con fecha, persona, aviso, para y copia, estado (*Enviado*, *Pendiente*, *No salió*,
+  *No se envió* con el envío apagado) y quién hizo el cambio. Filtros por correo, tipo de aviso y
+  estado. Desde la ficha de una persona, **Ver sus avisos** abre la lista solo con los suyos.
+- **Detalle:** destinatarios, intentos, el error si no salió, el texto del correo y **Ver el
+  correo** tal como salió. Si quedó pendiente o no salió, **Reintentar ahora** lo envía en ese
+  momento y dice el resultado.
+
 ## Plantilla
 
 `app/templates/correo/aviso.html` (y `aviso.txt`, la versión de texto plano). Reglas de correo,

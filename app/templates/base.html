@@ -63,6 +63,7 @@
                 ("admin.modulos", "admin.modulo", "apps", "Catálogo de módulos", true),
                 ("admin.ejecuciones", "admin.ejecucion", "player-play", "Ejecuciones", false),
                 ("admin.logs", "admin.logs", "file-text", "Logs", false),
+                ("admin.avisos", "admin.aviso", "mail", "Avisos por correo", false),
             ] if not solo_superadmin or current_user.es_superadmin %}
               <li class="nav-item{% if ep.startswith(prefijo) %} active{% endif %}">
                 <a class="nav-link" href="{{ url_for(endpoint) }}">

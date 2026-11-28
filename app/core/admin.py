@@ -17,7 +17,7 @@ from app.core.identidad import IdentidadNoDisponible, normalizar_usuario, provee
 from app.core.logs import NIVELES, buscar_logs, get_logger
 from app.core.roles import NIVELES as NIVELES_MODULO
 from app.core.roles import NIVELES_POR_CLAVE, ROLES_ASIGNABLES_WEB
-from app.core.models import Ejecucion, Modulo, PermisoModulo, Usuario
+from app.core.models import Ejecucion, Modulo, Notificacion, PermisoModulo, Usuario
 from app.core.paginacion import POR_PAGINA, PaginaLista, pagina_actual
 from app.core.peticiones import es_url_segura
 from app.core.registro import registro
@@ -109,7 +109,7 @@ def _nombres_modulos() -> dict[str, str]:
 
 # «Volver» regresa a la lista tal como se dejó (filtros y página), no a su primera página.
 # Cada lista recuerda en la sesión su última dirección; el detalle la usa para su botón.
-LISTAS = {"usuarios": "admin.usuarios", "ejecuciones": "admin.ejecuciones"}
+LISTAS = {"usuarios": "admin.usuarios", "ejecuciones": "admin.ejecuciones", "avisos": "admin.avisos"}
 
 
 def _recordar_lista(clave: str) -> None:
@@ -270,6 +270,65 @@ def usuario_editar(usuario_id: int):
         "admin/usuario_form.html", form=form, usuario=usuario, modulos=modulos, seleccionados=seleccionados, registro=registro(),
         puede_cambiar_estado=puede_cambiar_estado(usuario), puede_cambiar_rol=puede_cambiar_rol(usuario), rol_actual=usuario.rol,
     )
+
+
+# --------------------------------------------------------------------------- avisos por correo
+
+@bp.route("/avisos")
+def avisos():
+    """Historial de avisos por correo (HUB_NOTIFICACIONES): qué se avisó, a quién y si salió."""
+    from app.core.notificaciones import ASUNTOS
+
+    _recordar_lista("avisos")
+    filtro = {
+        "estado": request.args.get("estado") if request.args.get("estado") in Notificacion.ESTADOS else None,
+        "evento": request.args.get("evento") if request.args.get("evento") in ASUNTOS else None,
+        "texto": (request.args.get("texto") or "").strip(),
+        "usuario_id": request.args.get("usuario_id", type=int),
+    }
+    consulta = Notificacion.query
+    if filtro["estado"]:
+        consulta = consulta.filter_by(estado=filtro["estado"])
+    if filtro["evento"]:
+        consulta = consulta.filter_by(evento=filtro["evento"])
+    if filtro["usuario_id"]:
+        consulta = consulta.filter_by(usuario_id=filtro["usuario_id"])
+    if filtro["texto"]:
+        patron = f"%{filtro['texto'].lower()}%"
+        consulta = consulta.filter(db.or_(db.func.lower(Notificacion.para).like(patron), db.func.lower(Notificacion.cc).like(patron)))
+    pagina = consulta.order_by(Notificacion.creado_en.desc(), Notificacion.id.desc()).paginate(
+        page=pagina_actual(), per_page=POR_PAGINA, error_out=False)
+    persona = db.session.get(Usuario, filtro["usuario_id"]) if filtro["usuario_id"] else None
+    return render_template("admin/avisos.html", avisos=pagina.items, paginacion=pagina, filtro=filtro, asuntos=ASUNTOS,
+                           estados=Notificacion.ESTADOS, persona=persona)
+
+
+@bp.route("/avisos/<int:aviso_id>")
+def aviso_detalle(aviso_id: int):
+    aviso = db.session.get(Notificacion, aviso_id) or abort(404)
+    return render_template("admin/aviso_detalle.html", aviso=aviso)
+
+
+@bp.route("/avisos/<int:aviso_id>/correo")
+def aviso_correo(aviso_id: int):
+    """El correo tal como salió (el logo, que va incrustado, se toma del servidor)."""
+    aviso = db.session.get(Notificacion, aviso_id) or abort(404)
+    return aviso.html.replace("cid:logo-orbit", url_for("static", filename="img/logo_canella_blanco.png"))
+
+
+@bp.route("/avisos/<int:aviso_id>/reintentar", methods=["POST"])
+def aviso_reintentar(aviso_id: int):
+    """Vuelve a enviar ahora un aviso que no salió (y espera el resultado para decirlo en pantalla)."""
+    aviso = db.session.get(Notificacion, aviso_id) or abort(404)
+    if aviso.estado not in ("pendiente", "fallida"):
+        flash("Ese aviso no está pendiente: no hay nada que reintentar.", "info")
+    else:
+        aviso.estado = "pendiente"
+        if notificaciones.enviar(aviso):
+            flash(f"Aviso enviado a {aviso.para}.", "success")
+        else:
+            flash(f"Sigue sin salir: {aviso.error}", "danger")
+    return redirect(url_for("admin.aviso_detalle", aviso_id=aviso.id))
 
 
 @bp.route("/notificaciones/vista-previa")
