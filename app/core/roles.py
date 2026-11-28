@@ -1,4 +1,4 @@
-"""Roles de la plataforma: fuente única de su nombre y de lo que permite cada uno.
+"""Roles de la plataforma y niveles dentro de un módulo: fuente única de su nombre y de lo que permite cada uno.
 
 Las pantallas (lista y formulario de usuarios, menú) leen de aquí; ``docs/GLOSARIO.md`` repite
 las descripciones y ``tests/test_acceso.py`` verifica que coincidan. Cambiar lo que hace un rol
@@ -35,3 +35,27 @@ ROLES = (
 )
 ROLES_POR_CLAVE = {r.clave: r for r in ROLES}
 ROLES_ASIGNABLES_WEB = tuple(r for r in ROLES if r.asignable_web)
+
+
+@dataclass(frozen=True)
+class Nivel:
+    """Lo que una persona puede hacer dentro de un módulo que tiene asignado."""
+
+    clave: str
+    nombre: str
+    descripcion: str
+    rango: int            # para comparar: quien tiene un nivel tiene también los de menor rango
+
+
+NIVELES = (
+    Nivel("supervisa", "Supervisa", "Ve todo el módulo, sin ejecutar ni cambiar nada.", 1),
+    Nivel("opera", "Opera", "Además, ejecuta y guarda trabajo en el módulo.", 2),
+    Nivel("administra", "Administra", "Además, cambia la configuración del módulo.", 3),
+)
+NIVELES_POR_CLAVE = {n.clave: n for n in NIVELES}
+NIVEL_POR_DEFECTO = "opera"   # lo que ya podía hacer quien tenía el módulo antes de existir los niveles
+
+
+def alcanza(nivel: str | None, requerido: str) -> bool:
+    """``nivel`` (el de la persona, o None sin acceso) alcanza el ``requerido``."""
+    return nivel is not None and NIVELES_POR_CLAVE[nivel].rango >= NIVELES_POR_CLAVE[requerido].rango

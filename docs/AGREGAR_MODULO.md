@@ -343,23 +343,35 @@ lleva su prueba. Tipos de prueba, qué cubren y qué no: [PRUEBAS.md](PRUEBAS.md
 
 ---
 
-## 9b. Acciones solo para administradores
+## 9b. Niveles: quién ve, quién opera y quién configura
 
-El núcleo ya exige el permiso del módulo en todas sus rutas. Si dentro del módulo hay acciones
-de configuración (por ejemplo, el CRUD de una tabla de parámetros), restríngelas a los
-administradores del hub con el contrato de `app/core/permisos.py`:
+El núcleo ya exige el permiso del módulo en todas sus rutas, y el **nivel** de la persona
+([GLOSARIO.md](GLOSARIO.md#niveles-dentro-de-un-módulo)):
+
+- **Supervisa** solo puede ver: cualquier petición que no sea GET recibe 403 sin llegar a tu
+  vista. Por eso una ruta GET **nunca** debe cambiar datos.
+- **Opera** ve, ejecuta y guarda.
+- **Administra** además configura. Esto sí lo marcas tú: las rutas de configuración (el CRUD de
+  una tabla de parámetros, el correo por defecto…) llevan `@solo_quien_administra`, también las
+  GET de esas pantallas.
 
 ```python
-from app.core.permisos import es_administrador, solo_administradores
+from app.core.permisos import puede_administrar, puede_operar, solo_quien_administra
 
 @bp.route("/empresas/nueva", methods=["GET", "POST"])
-@solo_administradores                        # 403 para quien no es admin/superadmin
+@solo_quien_administra                       # 403 para quien no administra el módulo
 def empresa_nueva(): ...
 
-render_template("...", puede_editar=es_administrador())   # para mostrar u ocultar botones
+render_template("...", puede_editar=puede_administrar(), puede_ejecutar=puede_operar())
 ```
 
-Ejemplo: `app/modulos/expedientes_seguros/aseguradoras.py`.
+Oculta en tus pantallas lo que la persona no puede usar (botones de ejecutar con
+`puede_operar()`, de configurar con `puede_administrar()`): un botón que responde «acceso
+denegado» hace pensar. Cuando tus pantallas ya lo hacen, declara `admite_supervision=True` en tu
+`DefinicionModulo`; solo entonces el hub ofrece asignar el nivel *Supervisa*.
+
+`solo_administradores` / `es_administrador()` siguen existiendo para lo que es del **hub** y no
+del módulo (p. ej., abrir la ejecución y sus logs).
 
 ## 10. No hagas
 

@@ -10,6 +10,9 @@ Se instala como ``before_request`` a nivel de aplicación, por lo que se evalúa
    módulos, superadministrador.
 3. Las rutas de un módulo registrado (incluidas sus APIs y Blueprints anidados) exigen
    que el módulo esté habilitado en el catálogo y asignado al usuario.
+4. Dentro del módulo, según su nivel (``app/core/roles.py``): «supervisa» solo puede ver (GET);
+   ejecutar o guardar (POST y demás) pide «opera». La configuración la marca cada módulo con
+   ``solo_quien_administra``.
 
 Ocultar un enlace en el menú no autoriza nada: esta verificación ocurre en el servidor
 aunque la URL se escriba directamente.
@@ -25,11 +28,13 @@ from app.core.logs import get_logger
 from app.core.models import Modulo
 from app.core.peticiones import es_peticion_api
 from app.core.registro import registro
+from app.core.roles import alcanza
 from app.extensions import db
 
 log = get_logger("core")
 
 ENDPOINTS_PUBLICOS = {"auth.acceso", "hub.salud", "static"}
+METODOS_DE_LECTURA = {"GET", "HEAD", "OPTIONS"}
 ENDPOINTS_SUPERADMIN = {"admin.modulos", "admin.modulos_sincronizar", "admin.modulo_estado"}
 
 
@@ -105,6 +110,20 @@ def controlar_acceso():
             },
         )
         return respuesta_denegada(f"No tienes acceso asignado al módulo «{definicion.nombre}».")
+
+    # Ver es leer (GET); cualquier otro método cambia algo y pide «opera». Las rutas de
+    # configuración piden además «administra» con @solo_quien_administra (core/permisos.py).
+    g.nivel_modulo = current_user.nivel_en(definicion.id)
+    if request.method not in METODOS_DE_LECTURA and not alcanza(g.nivel_modulo, "opera"):
+        log.warning(
+            "Acción denegada: el nivel en el módulo solo permite ver",
+            extra={
+                "evento": "acceso.denegado",
+                "modulo": definicion.id,
+                "datos": {"ruta": request.path, "metodo": request.method, "nivel": g.nivel_modulo},
+            },
+        )
+        return respuesta_denegada(f"En «{definicion.nombre}» puedes ver, pero no ejecutar ni cambiar nada.")
     return None
 
 

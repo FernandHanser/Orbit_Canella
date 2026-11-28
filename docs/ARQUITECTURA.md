@@ -27,7 +27,7 @@ Cada módulo oculta cómo está hecho y expone solo un contrato pequeño.
 | En el hub | Cómo se cumple |
 |---|---|
 | Contrato de un módulo | `MODULO = DefinicionModulo(...)` en su `__init__.py`: id, Blueprint, tareas. Nada más es público |
-| Contrato del núcleo hacia los módulos | `ejecucion`, `ejecutar_tarea`, `ultimas_ejecuciones`, `ContextoEjecucion`, `ResumenEjecucion`, `get_logger`, `DefinicionModulo`, `es_administrador`, `solo_administradores` |
+| Contrato del núcleo hacia los módulos | `ejecucion`, `ejecutar_tarea`, `ultimas_ejecuciones`, `ContextoEjecucion`, `ResumenEjecucion`, `get_logger`, `DefinicionModulo`, `es_administrador`, `solo_administradores`, `puede_operar`, `puede_administrar`, `solo_quien_administra` |
 | Ley de Demeter | Un módulo habla con el núcleo, no recorre objetos del núcleo (`usuario.permisos[0].modulo...`) |
 
 **Verificado:** un módulo no importa otro módulo ni `app.core.models`.

@@ -30,8 +30,24 @@ Reglas de acceso de la plataforma:
 - Todo se niega por defecto: sin sesión no se ve nada, y una persona nueva entra como Operador y sin módulos.
 - Dar el rol de Administrador pide confirmación: es escalar privilegios.
 - Ningún rol da acceso implícito a los módulos, tampoco el de superadministrador.
-- La **operación** de un módulo es para sus operadores; su **configuración**, solo para
-  administradores del hub. Lo verifica el servidor (403), no solo la interfaz.
+- Dentro de cada módulo asignado, la persona tiene un **nivel** (tabla de abajo). Lo verifica el
+  servidor (403), no solo la interfaz.
+
+### Niveles dentro de un módulo
+
+El rol (arriba) dice qué hace la persona **en el hub**; el nivel, qué hace **dentro de cada
+módulo** que tiene asignado. Se muestra siempre junto al módulo («Corte de caja · Opera») para no
+confundir *Administra* (un módulo) con *Administrador* (el hub). Vienen de `app/core/roles.py`;
+una prueba verifica que esta tabla coincida.
+
+| Nivel | Qué puede | En el código |
+|---|---|---|
+| **Supervisa** | Ve todo el módulo, sin ejecutar ni cambiar nada. | Solo GET; se ofrece en los módulos con `admite_supervision=True` |
+| **Opera** | Además, ejecuta y guarda trabajo en el módulo. | GET y POST; `puede_operar()`. Es el nivel de lo asignado antes de existir los niveles |
+| **Administra** | Además, cambia la configuración del módulo. | Rutas con `@solo_quien_administra`; `puede_administrar()` |
+
+Un **administrador del hub** administra todo módulo que tenga asignado, sin importar el nivel
+guardado. Sin asignación no entra, como cualquiera.
 
 ---
 

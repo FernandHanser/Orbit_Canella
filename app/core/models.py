@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 from flask_login import UserMixin
 
-from app.core.roles import ROLES, ROLES_POR_CLAVE, Rol
+from app.core.roles import NIVEL_POR_DEFECTO, ROLES, ROLES_POR_CLAVE, Rol
 from app.extensions import db
 
 
@@ -126,6 +126,15 @@ class Usuario(UserMixin, db.Model):
     def tiene_acceso(self, modulo_id: str) -> bool:
         return self.activo and modulo_id in self.modulos_ids()
 
+    def nivel_en(self, modulo_id: str) -> str | None:
+        """Nivel en el módulo, o None sin acceso. Un administrador del hub administra sus módulos."""
+        if not self.activo:
+            return None
+        permiso = next((p for p in self.permisos if p.modulo_id == modulo_id), None)
+        if permiso is None:
+            return None
+        return "administra" if self.es_admin else (permiso.nivel or NIVEL_POR_DEFECTO)
+
     def __repr__(self) -> str:
         return f"<Usuario {self.usuario_stod}>"
 
@@ -175,6 +184,9 @@ class PermisoModulo(db.Model):
     # Posición que el usuario le dio en su inicio (arrastrando la tarjeta). Nulo = al final, en el
     # orden del registro: así un módulo recién asignado aparece sin que nadie lo ordene.
     orden = db.Column(db.Integer, nullable=True)
+    # Qué puede hacer en el módulo (app/core/roles.py: supervisa, opera, administra). server_default:
+    # lo asignado antes de existir los niveles queda en «opera», que es lo que ya podía hacer.
+    nivel = db.Column(db.String(20), nullable=False, default=NIVEL_POR_DEFECTO, server_default=NIVEL_POR_DEFECTO)
 
     usuario = db.relationship("Usuario", back_populates="permisos", foreign_keys=[usuario_id])
     modulo = db.relationship("Modulo", back_populates="permisos")

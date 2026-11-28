@@ -34,6 +34,7 @@ flask --app wsgi db upgrade
   `app.config`/`os.environ`. Ver ARQUITECTURA.md, principio 7.
 - **Contrato del núcleo para módulos:** `DefinicionModulo`, `get_logger`, `ejecucion`,
   `ejecutar_tarea`, `ultimas_ejecuciones`, `es_administrador`, `solo_administradores`,
+  `puede_operar`, `puede_administrar`, `solo_quien_administra` (niveles: GLOSARIO.md),
   paginación y `db`. Nada más.
 - **Tablas:** `HUB_*` el núcleo, `<ID_MODULO>_*` cada módulo. Un módulo no nombra tablas `HUB_*`
   (guarda `usuario_id` / `ejecucion_id` como enteros, sin `ForeignKey`).
