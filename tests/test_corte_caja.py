@@ -501,7 +501,6 @@ def test_reglas_del_cuadre():
 
 
 def test_el_directorio_es_para_quien_administra(entorno, entrar_como):
-    from .conftest import entrar
     for nivel in ("supervisa", "opera"):
         c = entrar_como(crear_usuario(f"cajas_{nivel}", modulos=["corte_caja"], nivel=nivel))
         assert c.get("/m/corte_caja/").status_code == 200
