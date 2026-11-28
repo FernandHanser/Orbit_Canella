@@ -46,13 +46,14 @@ class Nivel:
     nombre: str
     descripcion: str
     rango: int            # para comparar: quien tiene un nivel tiene también los de menor rango
-    resumen: str          # dos o tres palabras, para la leyenda de la lista de usuarios
+    icono: str            # Tabler Icons, sin el prefijo «ti-»
+    color: str            # color de Tabler: el mismo en la leyenda, la tabla y el formulario
 
 
 NIVELES = (
-    Nivel("supervisa", "Supervisa", "Ve todo el módulo, sin ejecutar ni cambiar nada.", 1, "solo ve"),
-    Nivel("opera", "Opera", "Además, ejecuta y guarda trabajo en el módulo.", 2, "además ejecuta"),
-    Nivel("administra", "Administra", "Además, cambia la configuración del módulo.", 3, "además configura"),
+    Nivel("supervisa", "Supervisa", "Ve todo el módulo, sin ejecutar ni cambiar nada.", 1, "eye", "cyan"),
+    Nivel("opera", "Opera", "Además, ejecuta y guarda trabajo en el módulo.", 2, "player-play", "green"),
+    Nivel("administra", "Administra", "Además, cambia la configuración del módulo.", 3, "settings", "purple"),
 )
 NIVELES_POR_CLAVE = {n.clave: n for n in NIVELES}
 NIVEL_POR_DEFECTO = "opera"   # lo que ya podía hacer quien tenía el módulo antes de existir los niveles

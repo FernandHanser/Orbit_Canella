@@ -223,9 +223,20 @@ tr[data-fila-enlace]:hover > .col-acciones { background-color: var(--tblr-bg-sur
   .tarjeta-modulo::before, .tarjeta-modulo .icono-modulo { transition: none; }
 }
 
-/* Leyenda de roles (admin/usuarios.html): en celular, una debajo de otra, con las descripciones
-   alineadas en la misma columna. */
-@media (max-width: 767.98px) { .leyenda-roles .badge { min-width: 8.5rem; } }
+/* Leyenda de Usuarios y permisos: rol en el hub | nivel en cada módulo, con la misma pieza (etiqueta
+   en una columna de ancho fijo + una línea), para que se lea como una tabla y no como tres franjas. */
+.leyenda-titulo { font-size: .7rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
+  color: var(--tblr-secondary); margin-bottom: .75rem; }
+.leyenda-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.leyenda-lista li { display: grid; grid-template-columns: 11rem 1fr; align-items: start; gap: .75rem;
+  font-size: .8125rem; color: var(--tblr-secondary); line-height: 1.35; }
+.leyenda-lista .badge { justify-self: start; }
+.leyenda-nota { font-size: .75rem; color: var(--tblr-secondary); margin: .75rem 0 0; }
+@media (min-width: 992px) { .leyenda-columna { border-left: 1px solid var(--tblr-border-color); padding-left: 1.5rem; } }
+@media (max-width: 575.98px) { .leyenda-lista li { grid-template-columns: 1fr; gap: .2rem; } }
+.etiqueta-nivel .ti { font-size: 1em; vertical-align: -.1em; }
+/* Módulo asignado en la tabla: su nombre y, si no es «Opera», la etiqueta del nivel pegada. */
+.modulo-asignado { display: inline-flex; gap: .2rem; margin: 0 .35rem .35rem 0; }
 
 /* Nivel por módulo en el formulario de usuario: opciones en una fila y la elegida, rellena (que
    se vea de un vistazo qué tiene cada módulo, no solo por un borde fino). */

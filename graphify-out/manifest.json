@@ -30,8 +30,8 @@
     "semantic_hash": "52fddcf529770e74967ff4f95f86c9a5"
   },
   "app/core/admin.py": {
-    "mtime": 1795882595.4194293,
-    "seen": 1795882768.5873394,
+    "mtime": 1795882770.4484634,
+    "seen": 1795883280.0992174,
     "ast_hash": "aa658fe7a5d3ce76898b518a5cd514eb",
     "semantic_hash": ""
   },
@@ -126,9 +126,9 @@
     "semantic_hash": ""
   },
   "app/core/roles.py": {
-    "mtime": 1795881632.588156,
-    "seen": 1795882482.7901928,
-    "ast_hash": "d6e9677cfe6d80d09eb8d3601ecd8070",
+    "mtime": 1795882963.5806983,
+    "seen": 1795883280.0992827,
+    "ast_hash": "5611d7ebb02249d9934fe69c12478974",
     "semantic_hash": ""
   },
   "app/core/seguridad.py": {
@@ -468,9 +468,9 @@
     "semantic_hash": "e33deaffd903478ad3d3a483bef2b24d"
   },
   "tests/test_acceso.py": {
-    "mtime": 1795882760.3207643,
-    "seen": 1795882768.5876148,
-    "ast_hash": "64bfc5ef0550d3819753c60df9fbd292",
+    "mtime": 1795883054.7452936,
+    "seen": 1795883280.099486,
+    "ast_hash": "4e154887e4ef613b74ef309dffbb78de",
     "semantic_hash": ""
   },
   "tests/test_arquitectura.py": {
@@ -660,9 +660,9 @@
     "semantic_hash": ""
   },
   "app/templates/_macros.html": {
-    "mtime": 1795713874.3472137,
-    "seen": 1795876552.336033,
-    "ast_hash": "ce1acf3f2e2042411756022c99590e57",
+    "mtime": 1795882963.5816963,
+    "seen": 1795883280.0995696,
+    "ast_hash": "02c86660e1cee92fc9bdae816053eecd",
     "semantic_hash": ""
   },
   "app/templates/admin/_tabla_logs.html": {
@@ -690,21 +690,21 @@
     "semantic_hash": ""
   },
   "app/templates/admin/modulos.html": {
-    "mtime": 1795882595.4204311,
-    "seen": 1795882768.5877604,
+    "mtime": 1795882770.4494636,
+    "seen": 1795883280.0995774,
     "ast_hash": "5407bedb630a71315bd63efffa60298e",
     "semantic_hash": ""
   },
   "app/templates/admin/usuario_form.html": {
-    "mtime": 1795881632.5891545,
-    "seen": 1795882482.7904074,
-    "ast_hash": "6452d60fbb248855db98e9db5b70522e",
+    "mtime": 1795882980.8726132,
+    "seen": 1795883280.0995789,
+    "ast_hash": "073e230569aa7bfacbd5dd66a5d00832",
     "semantic_hash": ""
   },
   "app/templates/admin/usuarios.html": {
-    "mtime": 1795882637.7644303,
-    "seen": 1795882768.5877671,
-    "ast_hash": "df1fd7468095f4160ef2bb4c07ca6067",
+    "mtime": 1795882963.5816963,
+    "seen": 1795883280.0995805,
+    "ast_hash": "5cb557a293eee46cbfb04b9687868c3b",
     "semantic_hash": ""
   },
   "app/templates/auth/acceso.html": {
@@ -804,9 +804,9 @@
     "semantic_hash": ""
   },
   "docs/INTERFAZ.md": {
-    "mtime": 1795882637.7654338,
-    "seen": 1795882768.5878577,
-    "ast_hash": "d79c1662edf4e87f7b59ec63f4a92e33",
+    "mtime": 1795883157.5196629,
+    "seen": 1795883280.0996122,
+    "ast_hash": "d8155721415205709a67c22dc3ebafa3",
     "semantic_hash": ""
   },
   "docs/LOGS.md": {

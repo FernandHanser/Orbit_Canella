@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import campo, interruptor, encabezado, avatar_persona %}
+{% from "_macros.html" import campo, interruptor, encabezado, avatar_persona, etiqueta_nivel %}
 {% block titulo %}{{ "Registrar usuario STOD" if usuario is none else usuario.nombre_completo }}{% endblock %}
 {% block encabezado %}
   {% call encabezado("Registrar usuario STOD" if usuario is none else usuario.nombre_completo, "Usuarios y permisos", pretitulo_url=url_volver("usuarios")) %}
@@ -81,8 +81,8 @@
 
         <div class="hr-text">Módulos y nivel</div>
         {# Qué permite cada nivel, a la vista (no en un title): se lee antes de elegir. #}
-        <ul class="list-unstyled small text-secondary leyenda-niveles mb-3">
-          {% for n in NIVELES_MODULO %}<li><strong class="text-body">{{ n.nombre }}:</strong> {{ n.descripcion }}</li>{% endfor %}
+        <ul class="leyenda-lista mb-3">
+          {% for n in NIVELES_MODULO %}<li>{{ etiqueta_nivel(n) }}<span>{{ n.descripcion }}</span></li>{% endfor %}
         </ul>
         {% if usuario is not none and usuario.es_admin %}
           <div class="alert alert-info py-2 small">
