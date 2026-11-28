@@ -336,6 +336,7 @@ submódulos; no lo son (la regla real la verifica `test_sin_ciclos_de_importacio
 | [Mapa del código](docs/MAPA.md) | Arranque, recorrido de una petición, archivos de un módulo y dónde vive cada dato |
 | [Fortalezas del hub](docs/FORTALEZAS.md) | Resumen de lo que el hub resuelve (arquitectura, interfaz, errores, logs, pruebas, sesión y autorización), dónde está y cómo se verifica |
 | [Arquitectura](docs/ARQUITECTURA.md) | Principios del monolito modular, reglas de dependencias y atomicidad |
+| [Avisos por correo](docs/NOTIFICACIONES.md) | Correo a la persona (y copia a los administradores) cuando cambia su acceso: eventos, plantilla ORBIT, bandeja de salida, configuración |
 | [Glosario y actores](docs/GLOSARIO.md) | Vocabulario común y quién puede hacer qué en la plataforma y en cada módulo |
 | [Pruebas automáticas](docs/PRUEBAS.md) | Qué son, tipos (integración, unitarias, arquitectura), qué cubren y qué no, cómo correrlas |
 | [Agregar un módulo](docs/AGREGAR_MODULO.md) | Paso a paso y lista de verificación para una automatización nueva |

@@ -62,7 +62,7 @@ def create_app(ambiente: str | None = None, **overrides) -> Flask:
     from app.core.catalogo import modulos_de_usuario, sincronizar_si_hay_esquema
     from app.core.ejecuciones import mantenimiento_al_iniciar
     from app.core.registro import cargar_modulos
-    from app.integraciones import stod
+    from app.integraciones import smtp, stod
 
     app.register_blueprint(auth.bp)
     app.register_blueprint(hub.bp)
@@ -71,6 +71,7 @@ def create_app(ambiente: str | None = None, **overrides) -> Flask:
     seguridad.instalar_cabeceras(app)
     cli.instalar(app)
     stod.instalar(app)
+    smtp.instalar(app)
     cargar_modulos(app, paquete="app.modulos")
     _instalar_plantillas(app, modulos_de_usuario)
     _instalar_errores(app)

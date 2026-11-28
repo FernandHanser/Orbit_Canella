@@ -239,3 +239,37 @@ class Ejecucion(db.Model):
 
     def __repr__(self) -> str:
         return f"<Ejecucion {self.id} {self.modulo_id}:{self.tarea} {self.estado}>"
+
+
+class Notificacion(db.Model):
+    """Bandeja de salida de los avisos por correo (docs/NOTIFICACIONES.md).
+
+    Se agrega en la misma transacción que el cambio que avisa (nunca un cambio sin aviso ni un
+    aviso sin cambio) y se envía después de confirmarla; si el correo falla, queda pendiente y
+    ``flask notificaciones reintentar`` la vuelve a intentar. Sirve además de historial en la base
+    de quién cambió qué, visible desde cualquier equipo (los logs son de cada equipo).
+    """
+
+    __tablename__ = "HUB_NOTIFICACIONES"
+
+    ESTADOS = ("pendiente", "enviada", "fallida", "omitida")
+    MAX_INTENTOS = 5
+
+    id = db.Column(db.Integer, primary_key=True)
+    evento = db.Column(db.String(50), nullable=False, index=True)
+    # Sin cascada: el hub no borra usuarios, y el historial debe quedar aunque cambie la persona.
+    usuario_id = db.Column(db.Integer, db.ForeignKey("HUB_USUARIOS.id"), nullable=True, index=True)
+    autor_id = db.Column(db.Integer, db.ForeignKey("HUB_USUARIOS.id"), nullable=True)
+    para = db.Column(db.Text, nullable=False, default="")     # direcciones separadas por coma
+    cc = db.Column(db.Text, nullable=False, default="")
+    asunto = db.Column(db.String(255), nullable=False)
+    html = db.Column(db.Text, nullable=False)
+    texto = db.Column(db.Text, nullable=False)
+    estado = db.Column(db.String(20), nullable=False, default="pendiente", index=True)
+    intentos = db.Column(db.Integer, nullable=False, default=0)
+    error = db.Column(db.String(500), nullable=True)
+    creado_en = db.Column(db.DateTime, nullable=False, default=ahora_utc, index=True)
+    enviado_en = db.Column(db.DateTime, nullable=True)
+
+    usuario = db.relationship("Usuario", foreign_keys=[usuario_id])
+    autor = db.relationship("Usuario", foreign_keys=[autor_id])

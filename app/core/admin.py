@@ -10,6 +10,7 @@ from datetime import date
 from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user
 
+from app.core import notificaciones
 from app.core.catalogo import sincronizar_catalogo
 from app.core.formularios import FormPrerregistro, FormUsuario
 from app.core.identidad import IdentidadNoDisponible, normalizar_usuario, proveedor_identidad
@@ -34,6 +35,16 @@ NIVEL_LOGS_POR_DEFECTO = "INFO"
 # --------------------------------------------------------------------------- utilidades
 
 OPCIONES_NIVEL = (("", "Sin acceso"), *((n.clave, n.nombre) for n in NIVELES_MODULO))
+
+
+def _avisar_resultado(usuario: Usuario, aviso) -> None:
+    """Dice en pantalla a quién se avisó por correo (o por qué la persona no recibió el aviso)."""
+    if aviso is None:
+        return
+    if not usuario.email:
+        flash(f"{usuario.nombre_completo} no tiene correo en STOD: el aviso solo les llegó a los administradores.", "warning")
+    elif current_app.config["NOTIFICACIONES_MODO"] != "apagado":
+        flash(f"Se avisó por correo a {usuario.email}, con copia a los administradores.", "info")
 
 
 def niveles_permitidos(modulo_id: str) -> tuple[str, ...]:
@@ -198,7 +209,10 @@ def usuario_nuevo():
             )
             db.session.add(usuario)
             cambios_permisos = _aplicar_permisos(usuario, seleccionados)
+            db.session.flush()   # el aviso guarda el id de la persona
+            aviso = notificaciones.preparar("registrado", usuario, autor=current_user)
             db.session.commit()
+            notificaciones.despachar(aviso)
             log.info("Usuario prerregistrado", extra={"evento": "admin.usuario_prerregistrado", "datos": {
                 "usuario_objetivo": clave, "rol": rol, "nombre": usuario.nombre_completo}})
             _registrar_cambios_permisos(usuario, cambios_permisos)
@@ -206,6 +220,7 @@ def usuario_nuevo():
                 flash(f"{usuario.nombre_completo} ({clave}) registrado.", "success")
             else:
                 flash(f"{usuario.nombre_completo} ({clave}) registrado. Atención: está inactivo o bloqueado en STOD y no podrá entrar hasta que lo activen allá.", "warning")
+            _avisar_resultado(usuario, aviso)
             return redirect(url_for("admin.usuario_editar", usuario_id=usuario.id))
     return render_template(
         "admin/usuario_form.html", form=form, usuario=None, modulos=modulos, seleccionados=seleccionados, registro=registro(),
@@ -237,17 +252,35 @@ def usuario_editar(usuario_id: int):
         if cambios.get("activo") is False or "rol" in cambios:
             usuario.invalidar_sesiones()
         cambios_permisos = _aplicar_permisos(usuario, seleccionados)
+        if cambios.get("activo") is False:
+            aviso = notificaciones.preparar("deshabilitado", usuario, autor=current_user)
+        else:
+            aviso = notificaciones.preparar("accesos", usuario, notificaciones.describir(cambios_permisos, cambios),
+                                            autor=current_user)
         db.session.commit()
+        notificaciones.despachar(aviso)
         if cambios:
             log.info("Usuario actualizado", extra={"evento": "admin.usuario_actualizado", "datos": {"usuario_objetivo": usuario.usuario_stod, "cambios": cambios}})
         _registrar_cambios_permisos(usuario, cambios_permisos)
         flash("Cambios guardados.", "success")
+        _avisar_resultado(usuario, aviso)
         return redirect(url_for("admin.usuario_editar", usuario_id=usuario.id))
 
     return render_template(
         "admin/usuario_form.html", form=form, usuario=usuario, modulos=modulos, seleccionados=seleccionados, registro=registro(),
         puede_cambiar_estado=puede_cambiar_estado(usuario), puede_cambiar_rol=puede_cambiar_rol(usuario), rol_actual=usuario.rol,
     )
+
+
+@bp.route("/notificaciones/vista-previa")
+def notificacion_vista_previa():
+    """El aviso por correo tal como se verá, con datos de muestra (no se envía nada)."""
+    from app.core.notificaciones import ASUNTOS, ejemplo
+
+    evento = request.args.get("evento") if request.args.get("evento") in ASUNTOS else "accesos"
+    html = render_template("correo/aviso.html", **ejemplo(evento))
+    # En el correo el logo va incrustado (cid); en el navegador se toma del servidor.
+    return html.replace("cid:logo-orbit", url_for("static", filename="img/logo_canella_blanco.png"))
 
 
 # --------------------------------------------------------------------------- módulos

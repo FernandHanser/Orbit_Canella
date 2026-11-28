@@ -29,6 +29,7 @@ usuarios_cli = AppGroup("usuarios", help="Gestión de usuarios.")
 modulos_cli = AppGroup("modulos", help="Catálogo de módulos.")
 tareas_cli = AppGroup("tareas", help="Tareas de módulos ejecutables sin sesión web.")
 logs_cli = AppGroup("logs", help="Consulta del log central.")
+notificaciones_cli = AppGroup("notificaciones", help="Avisos por correo de usuarios y permisos.")
 
 
 @usuarios_cli.command("superadmin")
@@ -171,6 +172,32 @@ def logs_buscar(modulo, ejecucion_id, nivel_minimo, dias, limite, como_json) -> 
                        f"{'usuario=' + e['usuario'] if e.get('usuario') else ''} {'ejecucion=' + e['ejecucion_id'] if e.get('ejecucion_id') else ''}".rstrip())
 
 
+@notificaciones_cli.command("reintentar")
+def notificaciones_reintentar() -> None:
+    """Vuelve a enviar los avisos que quedaron pendientes (programable como las demás tareas)."""
+    from app.core.notificaciones import reintentar
+
+    enviados, fallidos = reintentar()
+    click.echo(f"Avisos enviados: {enviados}; siguen sin salir: {fallidos}")
+    if fallidos:
+        sys.exit(1)
+
+
+@notificaciones_cli.command("probar")
+@click.argument("destino")
+def notificaciones_probar(destino: str) -> None:
+    """Envía a DESTINO un aviso de ejemplo con la plantilla real, para revisar cómo se ve."""
+    from app.core.notificaciones import mensaje_de_prueba
+    from app.core.correo import CorreoNoEnviado, enviador
+
+    try:
+        enviador().enviar(mensaje_de_prueba(destino))
+    except CorreoNoEnviado as exc:
+        click.echo(str(exc), err=True)
+        sys.exit(1)
+    click.echo(f"Aviso de prueba enviado a {destino}.")
+
+
 def instalar(app: Flask) -> None:
-    for grupo in (usuarios_cli, modulos_cli, tareas_cli, logs_cli):
+    for grupo in (usuarios_cli, modulos_cli, tareas_cli, logs_cli, notificaciones_cli):
         app.cli.add_command(grupo)
