@@ -1,0 +1,4 @@
+{#- Estado de un aviso por correo: el mismo en la lista y en el detalle. -#}
+{%- set estilos = {"enviada": ("green", "Enviado"), "pendiente": ("yellow", "Pendiente"), "fallida": ("red", "No salió"), "omitida": ("secondary", "No se envió (apagado)")} -%}
+{%- set e = estilos.get(estado, ("secondary", estado)) -%}
+<span class="badge bg-{{ e[0] }}-lt">{{ e[1] }}</span>

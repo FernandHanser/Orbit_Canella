@@ -263,3 +263,41 @@ def test_en_segundo_plano_el_aviso_sale_sin_hacer_esperar(tmp_path):
         assert app.extensions["automate_enviador"].enviados[0]["To"] == "hilo@canella.test"
         db.session.remove()
         db.engine.dispose()
+
+
+# ---------------------------------------------------------------- pantalla Avisos (Administración)
+
+def test_la_pantalla_de_avisos_lista_filtra_y_muestra_el_detalle(app, entrar_como, admin, autorizado, buzon):
+    c = entrar_como(admin)
+    c.post(f"/admin/usuarios/{autorizado.id}", data={**NOMBRE, "activo": "y", "nivel_ejemplo": "administra"})
+    aviso = Notificacion.query.one()
+    lista = c.get("/admin/avisos").get_data(as_text=True)
+    assert "Cambiaron tus accesos en ORBIT Canella" in lista and "autorizado@canella.test" in lista and "Enviado" in lista
+    assert "Avisos por correo" in lista                                           # en el menú
+    assert "No hay avisos con esos filtros." in c.get("/admin/avisos?estado=pendiente").get_data(as_text=True)
+    assert "autorizado@canella.test" in c.get(f"/admin/avisos?usuario_id={autorizado.id}").get_data(as_text=True)
+    assert "No hay avisos" in c.get("/admin/avisos?texto=nadie").get_data(as_text=True)
+    detalle = c.get(f"/admin/avisos/{aviso.id}").get_data(as_text=True)
+    assert "Ver el correo" in detalle and "Reintentar ahora" not in detalle and "QUÉ CAMBIÓ" in detalle
+    correo = c.get(f"/admin/avisos/{aviso.id}/correo").get_data(as_text=True)
+    assert "Módulo de ejemplo" in correo and "cid:" not in correo
+
+
+def test_reintentar_desde_la_pantalla(app, entrar_como, admin, autorizado, buzon):
+    c = entrar_como(admin)
+    buzon.fallar = True
+    c.post(f"/admin/usuarios/{autorizado.id}", data={**NOMBRE, "activo": "y", "nivel_ejemplo": "administra"})
+    aviso = Notificacion.query.one()
+    assert "Reintentar ahora" in c.get(f"/admin/avisos/{aviso.id}").get_data(as_text=True)
+    r = c.post(f"/admin/avisos/{aviso.id}/reintentar", follow_redirects=True)
+    assert "Sigue sin salir" in r.get_data(as_text=True)
+    buzon.fallar = False
+    r = c.post(f"/admin/avisos/{aviso.id}/reintentar", follow_redirects=True)
+    assert "Aviso enviado a autorizado@canella.test" in r.get_data(as_text=True)
+    assert db.session.get(Notificacion, aviso.id).estado == "enviada"
+    r = c.post(f"/admin/avisos/{aviso.id}/reintentar", follow_redirects=True)
+    assert "no hay nada que reintentar" in r.get_data(as_text=True)
+
+
+def test_avisos_solo_para_administradores(app, entrar_como, autorizado):
+    assert entrar_como(autorizado).get("/admin/avisos").status_code == 403
