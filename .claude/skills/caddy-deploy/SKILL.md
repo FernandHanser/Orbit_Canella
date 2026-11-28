@@ -124,7 +124,10 @@ Darle los pasos **de uno en uno** y esperar su salida antes del siguiente.
    `PythonMinimo` (el que pida el proyecto), `Env` = lo que cambia del `.env` del equipo al
    servidor, con `HOST = '127.0.0.1'` y **sin** el puerto: lo pone el script en la variable
    `EnvPuerto` (o en `{puerto}` dentro de `Arranque`). Apagar efectos reales en pruebas
-   (correos, carpetas, SAP) con las variables del propio proyecto.
+   (correos, carpetas, SAP) con las variables del propio proyecto. `actualizar.ps1` vuelve a
+   aplicar `Env` en **cada** despliegue: lo nuevo sin secretos llega solo al servidor. **Nunca un
+   secreto en `Env`** (el psd1 se versiona): se referencia con `${VARIABLE}` a lo que ya está en
+   el `.env` del servidor.
 4. **Codificación**: los `.ps1` y `.psd1` van en **UTF-8 con BOM**; sin él, PowerShell 5.1 rompe
    los acentos. En Git Bash, los heredocs se comen las barras invertidas: escribir con la
    herramienta Write o con Python, y agregar el BOM con Python.

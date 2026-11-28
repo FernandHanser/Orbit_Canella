@@ -269,8 +269,16 @@ hecho.
 **Qué hace:** elige puertos y Python, clona `dev` en `C:\ORBIT`, crea el
 `.venv` e instala dependencias. Copia el `.env` y le cambia solo lo de `Env` en
 `despliegue.psd1`: `AUTOMATE_ENV=production`, `HOST=127.0.0.1`, `PORT=<interno elegido>`,
-`PROXY_CONFIABLE=127.0.0.1`, `SESSION_COOKIE_SECURE=1` y `LOG_DIR` vacío, más un `SECRET_KEY`
-si no tenía. (Corte de caja ya no tiene modo simulación: no programar su tarea en este servidor
+`PROXY_CONFIABLE=127.0.0.1`, `SESSION_COOKIE_SECURE=1`, `LOG_DIR` vacío y la configuración de
+los avisos por correo, más un `SECRET_KEY` si no tenía.
+
+**`Env` viaja con cada despliegue** (desde el 28/11/2026): `actualizar.ps1` vuelve a aplicar los
+valores de `Env` al `.env` del servidor en cada push, así que una configuración nueva **sin
+secretos** llega sola, sin editar el `.env` a mano. Los secretos no van nunca en `despliegue.psd1`
+(se versiona): si hace falta uno, `Env` lo **referencia** con `${VARIABLE}` a un valor que ya
+está en el `.env` del servidor (así toman los avisos la cuenta del buzón de Expedientes). Un
+cambio en `actualizar.ps1` mismo se aplica desde el despliegue **siguiente**, porque el runner
+corre la versión que el servidor ya tenía. (Corte de caja ya no tiene modo simulación: no programar su tarea en este servidor
 mientras el prototipo siga leyendo el mismo buzón.) Aplica migraciones pendientes e
 instala el servicio `ORBIT`. Si falta, instala el Caddy compartido (servicio `Caddy`). Luego
 agrega el sitio `C:\Caddy\sitios\orbit.caddy`, recarga Caddy, abre el 8443 y comprueba `/salud`.

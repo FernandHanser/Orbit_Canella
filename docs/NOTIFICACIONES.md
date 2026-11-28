@@ -77,6 +77,11 @@ detrás del degradado de marca (Outlook de escritorio no dibuja degradados).
 | `NOTIFICACIONES_REDIRIGIR_A` | Con `redirigir`, todo llega aquí y el asunto dice a quién iba («[Para: … · CC: …]») |
 | `HUB_URL_PUBLICA` | El botón «Entrar a ORBIT»: hoy `https://128.1.200.70:8443` |
 
+En el **servidor de pruebas** estos valores llegan solos: están en `Env` de
+`scripts/despliegue.psd1` y `actualizar.ps1` los aplica en cada despliegue
+([DESPLIEGUE.md](DESPLIEGUE.md)). La cuenta del buzón no se copia: se referencia con
+`${EXPEDIENTES_SMTP_…}`, que el `.env` del servidor ya tiene.
+
 Las pruebas automáticas usan un enviador simulado: nunca sale nada a la red.
 
 ## Tarea programada
