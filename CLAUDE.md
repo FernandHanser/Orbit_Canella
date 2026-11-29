@@ -1,3 +1,5 @@
+@AGENTS.md
+
 # ORBIT Canella — guía para asistentes de código
 
 Hub Flask de automatizaciones contables de Canella. **Monolito modular**: `app/core/` (núcleo),
