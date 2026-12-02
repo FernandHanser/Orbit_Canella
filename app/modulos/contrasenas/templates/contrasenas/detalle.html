@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% from "_macros.html" import encabezado %}
+{% block titulo %}Solicitud de contraseña{% endblock %}
+{% block encabezado %}
+  {% call encabezado("Solicitud de contraseña", "Contraseñas de pago", s.asunto) %}
+    <a class="btn" href="{{ volver }}"><i class="ti ti-arrow-left me-2"></i>Volver a la lista</a>
+  {% endcall %}
+{% endblock %}
+{% block contenido %}
+{% set e = (propuesta or {}).get("encabezado") or {} %}
+{% if gerente.aviso %}
+<div class="alert alert-warning" role="status">
+  <div class="d-flex"><i class="ti ti-plug-connected-x alert-icon"></i><div>{{ gerente.aviso }}</div></div>
+</div>
+{% endif %}
+<div class="row row-cards">
+
+  <div class="col-lg-4">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Correo</h3></div>
+      <div class="card-body">
+        <dl class="row mb-0">
+          <dt class="col-5">Remitente</dt><dd class="col-7">{{ s.remitente }}</dd>
+          <dt class="col-5">Asunto</dt><dd class="col-7">{{ s.asunto }}</dd>
+          <dt class="col-5">Llegó</dt><dd class="col-7">{{ hora.strftime("%d/%m/%Y %H:%M") }}</dd>
+          <dt class="col-5">Estado</dt>
+          <dd class="col-7"><span class="badge bg-{{ 'green' if s.estado == 'Aceptada' else 'red' }}-lt">{{ s.estado }}</span></dd>
+          {% if s.motivo %}
+            <dt class="col-5">{{ "Motivo" if s.estado == "Rechazada" else "Nota" }}</dt><dd class="col-7">{{ s.motivo }}</dd>
+          {% endif %}
+          <dt class="col-5">Ubicación</dt><dd class="col-7 small text-break">{{ s.carpeta or "—" }}</dd>
+          <dt class="col-5">Aviso al proveedor</dt><dd class="col-7">{{ s.notificacion or "—" }}</dd>
+          <dt class="col-5">Correo movido</dt><dd class="col-7">{{ s.correo_movido or "—" }}</dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-8">
+    <div class="card mb-3">
+      <div class="card-header">
+        <h3 class="card-title">Contraseña propuesta</h3>
+        {% if insignia %}
+          <div class="card-actions">
+            <span class="badge bg-{{ insignia.color }}-lt"><i class="ti ti-{{ insignia.icono }} me-1"></i>{{ insignia.texto }}</span>
+            {% if numero %}<span class="ms-2 fw-bold">{{ numero }}</span>{% endif %}
+          </div>
+        {% endif %}
+      </div>
+      {% if propuesta_ilegible %}
+        <div class="card-body"><div class="alert alert-warning mb-0">No se pudo leer la contraseña propuesta guardada.</div></div>
+      {% elif not propuesta %}
+        <div class="card-body text-secondary">Esta solicitud no tiene contraseña propuesta.</div>
+      {% else %}
+        <div class="card-body">
+          <dl class="row mb-0">
+            <dt class="col-sm-3">Empresa</dt><dd class="col-sm-9">{{ e.empresa or "—" }}</dd>
+            <dt class="col-sm-3">Proveedor</dt><dd class="col-sm-9">{{ e.proveedor_nombre or "—" }} <span class="text-secondary">{{ e.proveedor_nit or "" }}</span></dd>
+            <dt class="col-sm-3">Gerente</dt><dd class="col-sm-9">{{ gerente.actual[1] if gerente.actual else "—" }}
+              {% if gerente.cambio %}<div class="small text-secondary">En la propuesta: {{ gerente.propuesta[1] }}</div>{% endif %}</dd>
+            <dt class="col-sm-3">Moneda</dt><dd class="col-sm-9">{{ e.moneda or "—" }}</dd>
+            <dt class="col-sm-3">Fecha de cheque</dt><dd class="col-sm-9">{{ fecha(e.fecha_cheque) }}</dd>
+          </dl>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-vcenter card-table">
+            <thead><tr><th>Factura</th><th>OC</th><th class="text-end">Monto</th></tr></thead>
+            <tbody>
+              {% for l in propuesta.get("lineas") or [] %}
+                <tr>
+                  <td>{{ l.referencia or "—" }}{% if l.de_entrega_previa %} <span class="text-secondary small">(entrega anterior)</span>{% endif %}</td>
+                  <td>{{ l.orden_compra or "—" }}</td>
+                  <td class="text-end">{{ l.total or "—" }}</td>
+                </tr>
+              {% else %}
+                <tr><td colspan="3" class="text-secondary">Sin facturas.</td></tr>
+              {% endfor %}
+            </tbody>
+            <tfoot><tr><th colspan="2">Total</th><th class="text-end">{{ e.moneda or "" }} {{ propuesta.get("total") or "—" }}</th></tr></tfoot>
+          </table>
+        </div>
+        {% if propuesta.get("alertas") %}
+          <div class="card-body border-top">
+            <h4 class="mb-2">Alertas</h4>
+            {% for a in propuesta.alertas %}
+              {% set n = nivel_alerta(a) %}
+              <div class="mb-1"><span class="badge bg-{{ n[1] }}-lt me-2">{{ n[0] }}</span>{{ a.mensaje or a.tipo }}</div>
+            {% endfor %}
+          </div>
+        {% endif %}
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Validación</h3></div>
+      <div class="card-body">
+        {% if validacion_ilegible %}
+          <div class="alert alert-warning mb-0">No se pudo leer la validación guardada.</div>
+        {% elif not validacion %}
+          <span class="text-secondary">Todavía no se validó.</span>
+        {% else %}
+          {% set c = validacion.get("correcciones") or {} %}
+          {% set g = validacion.get("stod") or {} %}
+          <dl class="row mb-0">
+            <dt class="col-sm-3">Cuándo</dt><dd class="col-sm-9">{{ fecha(validacion.fecha) }}</dd>
+            <dt class="col-sm-3">Quién</dt>
+            <dd class="col-sm-9">
+              {% if validacion.usuario %}{{ validacion.usuario }}
+              {% else %}Equipo {{ validacion.equipo or "desconocido" }} <span class="text-secondary">(sin usuario: registrado antes de ORBIT)</span>{% endif %}
+            </dd>
+            <dt class="col-sm-3">Emisión</dt>
+            <dd class="col-sm-9">{{ "Automática" if validacion.emision == "AUTOMATICA" else ("Manual" if validacion.emision else "—") }}
+              {% if validacion.motivo_emision %}<span class="text-secondary small">· {{ validacion.motivo_emision }}</span>{% endif %}</dd>
+            {% if g.serie and g.numero %}
+              <dt class="col-sm-3">En STOD</dt><dd class="col-sm-9">{{ g.serie }}-{{ g.numero }}{% if g.facturas %} · {{ g.facturas }} factura{{ "" if g.facturas == 1 else "s" }}{% endif %}</dd>
+            {% endif %}
+            {% if c %}
+              <dt class="col-sm-3">Correcciones</dt>
+              <dd class="col-sm-9">
+                {% if c.autorizador_codigo %}<div>Gerente cambiado a {{ gerente.actual[1] if gerente.actual and gerente.actual[0]|string == c.autorizador_codigo|string else c.autorizador_codigo }}</div>{% endif %}
+                {% if c.fecha_cheque %}<div>Fecha de cheque: {{ fecha(c.fecha_cheque) }}</div>{% endif %}
+                {% if c.lineas_quitadas %}<div>Facturas quitadas: {{ c.lineas_quitadas|join(", ") }}</div>{% endif %}
+                {% if c.revisado %}<div>Alertas marcadas como revisadas el {{ fecha(c.revisado) }}</div>{% endif %}
+              </dd>
+            {% endif %}
+          </dl>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+</div>
+{% endblock %}

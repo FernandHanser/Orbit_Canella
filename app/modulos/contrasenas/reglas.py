@@ -1,0 +1,280 @@
+"""Reglas de negocio puras del módulo Contraseñas de pago (sin base de datos, STOD ni Flask).
+
+Copia fiel del prototipo ``AUTOMATIZACION_CONTRASEÑAS`` (commit ``6e6193b``):
+``app/services/contrasena_service.py`` (``_normal``, ``_nivel``, ``_estado``,
+``exigir_forma_de_pago``, ``condiciones_manuales``, ``tipo_emision``) y los filtros de plantilla
+``json_cargar``, ``estado_propuesta`` y ``tipo_emision`` de ``app/views/panel_views.py``.
+Ninguna regla cambia: lo que muestra el hub tiene que coincidir con lo que mostraba el prototipo.
+"""
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from datetime import date, datetime, time, timedelta, timezone
+
+# Guatemala no tiene horario de verano: la diferencia con UTC es fija (igual que en corte_caja).
+ZONA_GUATEMALA = timezone(timedelta(hours=-6))
+
+# Minuta con Tesorería del 27/11/2026 (confirmado el 30/11): solo las contraseñas con condición de pago
+# CONTADO u 8 días se revisan a mano; las demás se crean automáticamente.
+CONDICIONES_MANUALES = ("CONTADO", "8 DIAS")
+
+ALERTA_SIN_FORMA_DE_PAGO = ("El proveedor no tiene forma de pago en SAP (cheque o transferencia). La contraseña se crea "
+                            "cuando Cuentas por pagar la registre en SAP: el sistema lo revisa solo cada 30 minutos.")
+
+
+def json_cargar(texto):
+    """Dict guardado como JSON (la propuesta o la validación), o ``None`` si falta o no se puede leer."""
+    try:
+        return json.loads(texto) if texto else None
+    except (TypeError, ValueError):
+        return None
+
+
+def normal(texto):
+    """Sin tildes, signos ni minúsculas: así se comparan nombres y condiciones de pago de SAP y STOD."""
+    texto = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode().upper()
+    return re.sub(r"[^A-Z0-9]+", " ", texto).strip()
+
+
+def nivel(alerta):
+    """Nivel de una alerta. Las propuestas anteriores guardaban «falta elegir el gerente» como bloqueo,
+    pero no bloquea: el gerente se elige al validar."""
+    if alerta.get("tipo") == "autorizador" and alerta.get("nivel") == "bloqueo":
+        return "gerente"
+    return alerta.get("nivel")
+
+
+def estado(alertas):
+    niveles = {nivel(a) for a in alertas}
+    if "bloqueo" in niveles:
+        return "BLOQUEADA"
+    if "gerente" in niveles:
+        return "ASIGNAR_GERENTE"
+    if "revisar" in niveles:
+        return "REVISAR"
+    return "LISTA"
+
+
+def exigir_forma_de_pago(propuesta):
+    """Las propuestas armadas antes de la regla de la forma de pago (01/12/2026) no traen su alerta: si el
+    proveedor no tiene forma de pago, se agrega en memoria al revisarlas. Devuelve la misma propuesta."""
+    e = (propuesta or {}).get("encabezado") or {}
+    alertas = propuesta.setdefault("alertas", []) if propuesta else []
+    if propuesta and e.get("codigo_proveedor") and not str(e.get("forma_pago") or "").strip() \
+            and not any(a.get("tipo") == "forma_pago" for a in alertas):
+        alertas.append({"nivel": "bloqueo", "tipo": "forma_pago", "referencia": None, "mensaje": ALERTA_SIN_FORMA_DE_PAGO})
+        propuesta["estado"] = estado(alertas)
+    return propuesta
+
+
+def condiciones_manuales(propuesta):
+    """``["OC 44022791: 8 días", ...]``: las OC de la propuesta cuya condición de pago se revisa a mano."""
+    condiciones = ((propuesta or {}).get("encabezado") or {}).get("condiciones_ocs") or []
+    return [f"OC {oc}: {texto}" for oc, texto in condiciones if normal(texto) in CONDICIONES_MANUALES]
+
+
+# El parámetro se llama «estado», como en el prototipo, aunque tape a la función: aquí no se usa.
+def tipo_emision(propuesta, estado=None):
+    """``("AUTOMATICA" | "MANUAL" | None, motivo)``. Ante cualquier duda es MANUAL: una contraseña creada
+    sola es un compromiso de pago sin revisión humana. ``None``: propuesta anterior al cambio.
+    ``estado``: el estado con las correcciones de quien valida (por defecto, el de la propuesta)."""
+    e = (propuesta or {}).get("encabezado") or {}
+    condiciones = e.get("condiciones_ocs")
+    if condiciones is None:
+        return None, "Propuesta anterior al cambio: no tiene las condiciones de pago de SAP."
+    manuales = condiciones_manuales(propuesta)
+    if manuales:
+        return "MANUAL", f"Condición de pago {', '.join(manuales)}."
+    ocs = {str(l.get("orden_compra")) for l in propuesta.get("lineas") or [] if l.get("orden_compra")}
+    sin_condicion = sorted(ocs - {str(oc) for oc, _ in condiciones})
+    if sin_condicion or not condiciones:
+        return "MANUAL", f"No se encontró en SAP la condición de pago de la OC {', '.join(sin_condicion)}.".replace(" .", ".")
+    if (estado or propuesta.get("estado")) != "LISTA":
+        return "MANUAL", "Tiene alertas por revisar."
+    if e.get("realizado_por"):
+        # Quien hizo la OC no está en Autorizadores: el gerente salió del historial de STOD o de su unidad
+        return "MANUAL", f"El gerente no salió del panel de Autorizadores ({e['realizado_por']} no está registrado)."
+    nuevas = [l for l in propuesta.get("lineas") or [] if not l.get("de_entrega_previa")]
+    if any("verificacion" not in l for l in nuevas):
+        # Armada antes del 01/12/2026: no se comprobó el número de sus facturas, lo que no quiere decir que esté mal
+        return "MANUAL", ("Esta propuesta se armó antes de que el sistema comprobara los números de factura. "
+                          "Pulse Recalcular para comprobarlos.")
+    sin_verificar = [str(l.get("referencia")) for l in nuevas if not l.get("verificacion")]
+    if sin_verificar:
+        return "MANUAL", (f"No se pudo comprobar el número de la factura {', '.join(sin_verificar)}: no coincide con su "
+                          "Número de Autorización FEL (o no se leyó) y SAP no la tiene registrada. Confírmelo en el documento.")
+    return "AUTOMATICA", f"Condición de pago {', '.join(sorted({t for _, t in condiciones}))}."
+
+
+def estado_propuesta(propuesta_texto, validacion_texto):
+    """Estado visible de la contraseña propuesta, con las correcciones de quien valida (gerente elegido,
+    fecha de cheque, facturas quitadas y alertas revisadas). No consulta STOD: las correcciones se
+    validaron al guardarlas."""
+    p = exigir_forma_de_pago(json_cargar(propuesta_texto))
+    if not p:
+        return None
+    correcciones = (json_cargar(validacion_texto) or {}).get("correcciones") or {}
+    alertas = p.get("alertas") or []
+    codigo = correcciones.get("autorizador_codigo")
+    if codigo and str(codigo) != str((p.get("encabezado") or {}).get("autorizador_codigo") or ""):
+        alertas = [a for a in alertas if a.get("tipo") != "autorizador"]
+    if correcciones.get("fecha_cheque"):
+        alertas = [a for a in alertas if a.get("tipo") != "fecha_cheque"]
+    quitar = set(correcciones.get("lineas_quitadas") or [])
+    alertas = [a for a in alertas if not (a.get("referencia") and a["referencia"] in quitar)]
+    if correcciones.get("revisado"):
+        alertas = [a for a in alertas if a.get("nivel") != "revisar"]
+    return estado(alertas)
+
+
+def tipo_emision_de(propuesta_texto, validacion_texto):
+    """``(tipo, motivo)`` de emisión que se muestra para una solicitud: la misma regla con que el prototipo
+    decidía grabarla sola, para que la pantalla nunca prometa una emisión automática que no iba a ocurrir."""
+    p = exigir_forma_de_pago(json_cargar(propuesta_texto))
+    if not p:
+        return None, None
+    correcciones = (json_cargar(validacion_texto) or {}).get("correcciones") or {}
+    if correcciones.get("lineas_quitadas") or correcciones.get("fecha_cheque") or correcciones.get("autorizador_codigo"):
+        return "MANUAL", "Tiene correcciones de quien valida: se crea con Aceptar."
+    alertas = p.get("alertas") or []
+    estado_actual = estado([dict(a, nivel=nivel(a)) for a in alertas])
+    if estado_actual == "REVISAR" and correcciones.get("revisado"):
+        return "MANUAL", "Tenía alertas que se marcaron como revisadas: se crea con Aceptar."
+    return tipo_emision(p, estado_actual)
+
+
+# ---------------------------------------------------------------- lista: rango, orden y conteos
+# Mismo comportamiento que el panel del prototipo (dashboard y _rango_panel en panel_views.py).
+
+def hoy_guatemala(ahora_utc: datetime | None = None) -> date:
+    ahora = (ahora_utc or datetime.now(timezone.utc).replace(tzinfo=None)).replace(tzinfo=timezone.utc)
+    return ahora.astimezone(ZONA_GUATEMALA).date()
+
+
+def _fecha(texto: str | None, hoy: date) -> date:
+    try:
+        return date.fromisoformat(texto or "")
+    except ValueError:
+        return hoy
+
+
+def rango(desde: str | None, hasta: str | None, hoy: date) -> tuple[date, date]:
+    """Fechas del filtro: sin fecha o con una inválida, hoy; si vienen al revés, se intercambian."""
+    d, h = _fecha(desde, hoy), _fecha(hasta, hoy)
+    return (h, d) if d > h else (d, h)
+
+
+def limites_utc(desde: date, hasta: date) -> tuple[datetime, datetime]:
+    """``[inicio, fin)`` en UTC sin zona, como se guarda la llegada del correo, para los días completos
+    de Guatemala entre ``desde`` y ``hasta``."""
+    def utc(dia: date) -> datetime:
+        return datetime.combine(dia, time.min, ZONA_GUATEMALA).astimezone(timezone.utc).replace(tzinfo=None)
+    return utc(desde), utc(hasta + timedelta(days=1))
+
+
+def a_hora_local(utc: datetime) -> datetime:
+    return utc.replace(tzinfo=timezone.utc).astimezone(ZONA_GUATEMALA).replace(tzinfo=None)
+
+
+def ordenar(solicitudes):
+    """Por día de llegada, del más reciente al más antiguo; dentro de cada día las que ya tienen la
+    contraseña generada van al final, porque ya están completas."""
+    def clave(s):
+        local = a_hora_local(s.recibido)
+        return (-local.date().toordinal(), s.estado_contrasena == "GENERADA", -local.timestamp())
+    return sorted(solicitudes, key=clave)
+
+
+def _correo(msg_id: str) -> str:
+    """Un correo con varias contraseñas tiene una solicitud por cada una: ``<id del correo>#OC-…``."""
+    return msg_id.split("#")[0]
+
+
+def contar_correos(solicitudes) -> dict[str, int]:
+    """Las tarjetas cuentan correos: aceptado si todas sus solicitudes se aceptaron, rechazado si ninguna;
+    el resto (unas aceptadas y otras no) es mixto."""
+    estados: dict[str, set[str]] = {}
+    for s in solicitudes:
+        estados.setdefault(_correo(s.msg_id), set()).add(s.estado)
+    aceptados = sum(1 for e in estados.values() if e == {"Aceptada"})
+    rechazados = sum(1 for e in estados.values() if "Aceptada" not in e)
+    return {"aceptados": aceptados, "rechazados": rechazados, "mixtos": len(estados) - aceptados - rechazados}
+
+
+def correos_distintos(solicitudes) -> int:
+    return len({_correo(s.msg_id) for s in solicitudes})
+
+
+# ---------------------------------------------------------------- insignias (las del panel del prototipo)
+
+# Contraseñas ya resueltas: (texto, color, icono). Verde = lista, amarillo = revisar, rojo = bloqueada.
+_RESUELTAS = {
+    "VALIDADA": ("Validada", "green", "check"),
+    "GENERADA": ("Generada", "green", "file-certificate"),
+    "RECHAZADA": ("Rechazada", "red", "x"),
+    "ANULADA": ("Anulada", "red", "ban"),
+    "ESPERANDO_OC": ("Esperando OC", "yellow", "player-pause"),
+    "COMPLETADA_EN_OTRO": ("Completada en otro", "yellow", "arrows-split"),
+}
+_PENDIENTES = {
+    "LISTA": ("Validar", "green", "circle-check"),
+    "REVISAR": ("Revisar y validar", "yellow", "alert-triangle"),
+    "ASIGNAR_GERENTE": ("Asignar gerente", "yellow", "user-question"),
+    "BLOQUEADA": ("Bloqueada", "red", "ban"),
+}
+
+
+def insignia_contrasena(estado_contrasena, propuesta_texto, validacion_texto) -> dict | None:
+    """Cómo se muestra la contraseña de una solicitud, o ``None`` si no tiene propuesta."""
+    if not json_cargar(propuesta_texto):
+        return None
+    if estado_contrasena in _RESUELTAS:
+        texto, color, icono = _RESUELTAS[estado_contrasena]
+        automatica = estado_contrasena == "GENERADA" and (json_cargar(validacion_texto) or {}).get("emision") == "AUTOMATICA"
+        return {"texto": texto, "color": color, "icono": icono, "emision": None, "emitida_automatica": automatica}
+    texto, color, icono = _PENDIENTES.get(estado_propuesta(propuesta_texto, validacion_texto), _PENDIENTES["BLOQUEADA"])
+    tipo, motivo = tipo_emision_de(propuesta_texto, validacion_texto)
+    emision = {"tipo": "Automática" if tipo == "AUTOMATICA" else "Manual", "motivo": motivo} if tipo else None
+    return {"texto": texto, "color": color, "icono": icono, "emision": emision, "emitida_automatica": False}
+
+
+def numero_contrasena(validacion_texto) -> str | None:
+    """Serie y número con que STOD grabó la contraseña (``A-87927``)."""
+    stod = (json_cargar(validacion_texto) or {}).get("stod") or {}
+    return f"{stod['serie']}-{stod['numero']}" if stod.get("serie") and stod.get("numero") else None
+
+
+# ---------------------------------------------------------------- detalle
+
+_NIVELES_ALERTA = {
+    "bloqueo": ("Bloquea", "red"), "gerente": ("Falta gerente", "yellow"), "revisar": ("Revisar", "yellow"),
+    "revisada": ("Revisada", "green"), "info": ("Información", "azure"),
+}
+
+
+def nivel_alerta(alerta) -> tuple[str, str]:
+    """(texto, color) del nivel de una alerta, con la misma regla de niveles que el estado."""
+    n = nivel(alerta)
+    return _NIVELES_ALERTA.get(n, (str(n or "—").capitalize(), "secondary"))
+
+
+def volver_seguro(volver: str | None, prefijo: str, inicio: str) -> str:
+    """La dirección de la lista a la que se vuelve, solo si es de este módulo: un enlace armado desde
+    afuera no puede mandar a la persona a otro sitio."""
+    if volver and volver.startswith(prefijo) and "\\" not in volver and not volver.startswith("//"):
+        return volver
+    return inicio
+
+
+def fecha_legible(texto) -> str:
+    """Fechas guardadas como texto ISO en la propuesta y la validación (``2026-12-11``,
+    ``2026-12-01T10:15:00``) en el formato de la pantalla. Lo que no sea una fecha se deja igual."""
+    if not texto:
+        return "—"
+    try:
+        valor = datetime.fromisoformat(str(texto))
+    except ValueError:
+        return str(texto)
+    return valor.strftime("%d/%m/%Y") if len(str(texto)) == 10 else valor.strftime("%d/%m/%Y %H:%M")

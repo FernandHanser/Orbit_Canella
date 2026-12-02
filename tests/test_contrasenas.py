@@ -1,0 +1,873 @@
+"""Módulo Contraseñas de pago: consulta de solicitudes (specs/001-contrasenas-consulta).
+
+Nunca se conectan a STOD, a la base compartida ni a la carpeta de red: SQLite temporal y STOD simulado.
+"""
+import json
+import logging
+import re
+from datetime import date, datetime
+from types import SimpleNamespace
+
+import pytest
+from flask_migrate import downgrade, upgrade
+from sqlalchemy import inspect, text
+
+from app.core.logs import buscar_logs
+from app.extensions import db
+from app.modulos.contrasenas import configuracion, consulta, reglas, views
+from app.modulos.contrasenas.stod import StodNoDisponible, StodPruebas
+from app.modulos.contrasenas.models import Solicitud
+
+from .conftest import contar_consultas, crear_usuario
+from .test_migraciones import app_vacia  # noqa: F401  (hub sin tablas: las crean las migraciones)
+
+INICIO = "/m/contrasenas/"
+TABLA = "CONTRASENAS_SOLICITUDES"
+REVISION_ANTERIOR = "c2e8b5a41f07"
+
+
+# ---------------------------------------------------------------- acceso (RF-1, RF-2)
+
+def test_sin_sesion_no_entra(client):
+    r = client.get(INICIO)
+    assert r.status_code == 302 and "/acceso" in r.headers["Location"]
+
+
+def test_sin_el_modulo_da_403(entrar_como):
+    assert entrar_como(crear_usuario("sin_contrasenas")).get(INICIO).status_code == 403
+
+
+@pytest.mark.parametrize("nivel", ["supervisa", "opera", "administra"])
+def test_con_el_modulo_entra_con_cualquier_nivel(entrar_como, nivel):
+    c = entrar_como(crear_usuario(f"tesoreria_{nivel}", modulos=["contrasenas"], nivel=nivel))
+    r = c.get(INICIO)
+    assert r.status_code == 200
+    assert "Contraseñas de pago" in r.get_data(as_text=True)
+
+
+# ---------------------------------------------------------------- tabla del prototipo (NF Datos)
+
+# Así la creó el prototipo (tools/migracion_automate/01_crear_tablas.sql), en la sintaxis de SQLite.
+_DDL_PROTOTIPO = f"""
+CREATE TABLE "{TABLA}" (
+    id INTEGER NOT NULL PRIMARY KEY, msg_id VARCHAR(255) NOT NULL, sender VARCHAR(255) NOT NULL,
+    subject VARCHAR(500) NOT NULL, date_received DATETIME NOT NULL, status VARCHAR(50) NOT NULL,
+    missing_docs VARCHAR(1000), notificacion VARCHAR(255), contrasena_propuesta TEXT,
+    estado_contrasena VARCHAR(30), validacion TEXT, correo_movido VARCHAR(60),
+    extracted_empresa VARCHAR(150), extracted_nit VARCHAR(50), extracted_oc TEXT,
+    extracted_factura TEXT, file_path VARCHAR(500), created_at DATETIME,
+    CONSTRAINT "UQ_{TABLA}_msg_id" UNIQUE (msg_id))
+"""
+
+_FILA_PROTOTIPO = f"""
+INSERT INTO "{TABLA}" (id, msg_id, sender, subject, date_received, status, missing_docs, notificacion,
+    contrasena_propuesta, estado_contrasena, validacion, correo_movido, extracted_empresa, extracted_nit,
+    extracted_oc, extracted_factura, file_path, created_at)
+VALUES (7, 'AAMk1#OC-44022791', 'proveedor@empresa.test', 'Trámite de contraseña', '2026-12-01 15:30:00',
+    'Aceptada', 'Falta la OC', 'Solo log', '{{"encabezado": {{}}}}', 'GENERADA', '{{"emision": "AUTOMATICA"}}',
+    'Movido 2026-12-01 10:00', 'CANELLA', '1234567-8', '44022791', '928661614',
+    'Contraseñas/CANELLA/OC-44022791', '2026-12-01 09:30:00')
+"""
+
+
+def _filas():
+    with db.engine.connect() as conexion:
+        return conexion.execute(text(f'SELECT id, sender FROM "{TABLA}"')).all()
+
+
+def test_el_modelo_lee_las_columnas_que_dejo_el_prototipo(app):
+    db.session.execute(text(_FILA_PROTOTIPO))
+    s = db.session.get(Solicitud, 7)
+    assert (s.msg_id, s.remitente, s.asunto, s.estado, s.motivo) == (
+        "AAMk1#OC-44022791", "proveedor@empresa.test", "Trámite de contraseña", "Aceptada", "Falta la OC")
+    assert s.recibido == datetime(2026, 12, 1, 15, 30) and s.creado_en == datetime(2026, 12, 1, 9, 30)
+    assert (s.notificacion, s.propuesta, s.estado_contrasena, s.validacion, s.correo_movido) == (
+        "Solo log", '{"encabezado": {}}', "GENERADA", '{"emision": "AUTOMATICA"}', "Movido 2026-12-01 10:00")
+    assert (s.empresa, s.nit, s.ordenes_compra, s.facturas) == ("CANELLA", "1234567-8", "44022791", "928661614")
+    assert s.carpeta == "Contraseñas/CANELLA/OC-44022791"
+
+
+def test_la_migracion_crea_la_tabla_cuando_no_existe(app_vacia):
+    upgrade()
+    assert TABLA in inspect(db.engine).get_table_names()
+
+
+def test_la_migracion_adopta_la_tabla_del_prototipo_sin_tocarla(app_vacia):
+    upgrade(revision=REVISION_ANTERIOR)
+    with db.engine.begin() as conexion:
+        conexion.execute(text(_DDL_PROTOTIPO))
+        conexion.execute(text(_FILA_PROTOTIPO))
+    columnas_antes = [c["name"] for c in inspect(db.engine).get_columns(TABLA)]
+    upgrade()
+    assert _filas() == [(7, "proveedor@empresa.test")]
+    assert [c["name"] for c in inspect(db.engine).get_columns(TABLA)] == columnas_antes
+
+
+def test_deshacer_la_migracion_nunca_borra_solicitudes(app_vacia):
+    upgrade()
+    with db.engine.begin() as conexion:
+        conexion.execute(text(_FILA_PROTOTIPO))
+    downgrade(revision=REVISION_ANTERIOR)
+    assert _filas() == [(7, "proveedor@empresa.test")]
+
+
+def test_deshacer_la_migracion_borra_la_tabla_si_esta_vacia(app_vacia):
+    upgrade()
+    downgrade(revision=REVISION_ANTERIOR)
+    assert TABLA not in inspect(db.engine).get_table_names()
+
+
+# ---------------------------------------------------------------- reglas copiadas del prototipo (RF-20)
+# Trasladadas de tests/unitarias/test_contrasena_propuesta.py (TestEstado, TestTipoEmision),
+# test_cartera_tesoreria.py (TestEmisionAutomatica) y test_emision_automatica.py del prototipo
+# (commit 6e6193b), sin cambiar ningún resultado esperado.
+
+@pytest.mark.parametrize("niveles, esperado", [
+    ([], "LISTA"), (["info"], "LISTA"), (["revisada"], "LISTA"), (["revisar"], "REVISAR"),
+    (["revisar", "gerente"], "ASIGNAR_GERENTE"), (["gerente", "bloqueo", "revisar"], "BLOQUEADA"),
+])
+def test_estado_por_prioridad_de_alertas(niveles, esperado):
+    assert reglas.estado([{"nivel": n} for n in niveles]) == esperado
+
+
+def test_bloqueo_de_autorizador_antiguo_cuenta_como_gerente():
+    assert reglas.nivel({"tipo": "autorizador", "nivel": "bloqueo"}) == "gerente"
+
+
+def _propuesta_emision(condiciones, estado="LISTA", ocs=("42017333",)):
+    return {"estado": estado, "encabezado": {"condiciones_ocs": [list(c) for c in condiciones]},
+            "lineas": [{"orden_compra": oc, "referencia": f"F{oc}", "verificacion": "FEL"} for oc in ocs]}
+
+
+@pytest.mark.parametrize("condicion, tipo", [
+    ("CONTADO", "MANUAL"), ("8 días", "MANUAL"), ("8 dias", "MANUAL"),
+    ("30 dias", "AUTOMATICA"), ("15 días", "AUTOMATICA"), ("30 DÍAS", "AUTOMATICA"), ("3 días", "AUTOMATICA"),
+    ("tramite de cheque", "AUTOMATICA"), ("ANTICIPO CONTADO", "AUTOMATICA"),
+])
+def test_emision_segun_condicion_de_pago_de_sap(condicion, tipo):
+    assert reglas.tipo_emision(_propuesta_emision([("42017333", condicion)]))[0] == tipo
+
+
+def test_una_oc_de_contado_hace_manual_toda_la_contrasena():
+    p = _propuesta_emision([("1", "30 dias"), ("2", "CONTADO")], ocs=("1", "2"))
+    assert reglas.tipo_emision(p) == ("MANUAL", "Condición de pago OC 2: CONTADO.")
+
+
+def test_con_alertas_la_emision_es_manual():
+    assert reglas.tipo_emision(_propuesta_emision([("42017333", "30 dias")], estado="REVISAR")) == \
+        ("MANUAL", "Tiene alertas por revisar.")
+
+
+def test_la_emision_usa_el_estado_con_las_correcciones_de_quien_valida():
+    p = _propuesta_emision([("42017333", "30 dias")], estado="REVISAR")
+    assert reglas.tipo_emision(p, estado="LISTA")[0] == "AUTOMATICA"
+
+
+def test_oc_sin_condicion_en_sap_es_manual():
+    p = _propuesta_emision([("1", "30 dias")], ocs=("1", "2"))
+    assert reglas.tipo_emision(p) == ("MANUAL", "No se encontró en SAP la condición de pago de la OC 2.")
+
+
+@pytest.mark.parametrize("verificacion, tipo", [("FEL", "AUTOMATICA"), ("SAP", "AUTOMATICA"),
+                                                ("FEL y SAP", "AUTOMATICA"), (None, "MANUAL")])
+def test_automatica_solo_con_todos_los_numeros_comprobados(verificacion, tipo):
+    p = _propuesta_emision([("1", "30 dias"), ("2", "30 dias")], ocs=("1", "2"))
+    p["lineas"][1]["verificacion"] = verificacion
+    assert reglas.tipo_emision(p)[0] == tipo
+    if tipo == "MANUAL":
+        assert "F2" in reglas.tipo_emision(p)[1]
+
+
+def test_propuesta_anterior_a_la_verificacion_pide_recalcular():
+    p = _propuesta_emision([("1", "30 dias")], ocs=("1",))
+    p["lineas"][0].pop("verificacion")
+    tipo, motivo = reglas.tipo_emision(p)
+    assert tipo == "MANUAL" and "Recalcular" in motivo and "antes" in motivo
+
+
+def test_factura_de_entrega_anterior_no_se_exige():
+    p = _propuesta_emision([("1", "30 dias")], ocs=("1",))
+    p["lineas"].append({"orden_compra": "1", "referencia": "VIEJA", "de_entrega_previa": True})
+    assert reglas.tipo_emision(p)[0] == "AUTOMATICA"
+
+
+def test_propuesta_anterior_al_cambio_no_se_marca():
+    assert reglas.tipo_emision({"estado": "LISTA", "encabezado": {}, "lineas": []})[0] is None
+
+
+def test_gerente_que_no_salio_del_panel_queda_manual():
+    p = _propuesta_emision([("1", "30 dias")], ocs=("1",))
+    p["encabezado"]["realizado_por"] = "Compras - Julissa Gomez"
+    tipo, motivo = reglas.tipo_emision(p)
+    assert tipo == "MANUAL" and "Julissa Gomez" in motivo
+    p["encabezado"].pop("realizado_por")
+    assert reglas.tipo_emision(p)[0] == "AUTOMATICA"
+
+
+def test_proveedor_sin_forma_de_pago_se_ve_bloqueada_aunque_la_propuesta_no_traiga_la_alerta():
+    p = _propuesta_emision([("42017333", "30 dias")])
+    p["encabezado"].update(codigo_proveedor="P000123", forma_pago=None)
+    p["alertas"] = []
+    assert reglas.estado_propuesta(json.dumps(p), None) == "BLOQUEADA"
+
+
+def test_no_promete_emision_automatica_si_las_alertas_solo_se_marcaron_revisadas():
+    p = _propuesta_emision([("42017333", "30 dias")], estado="REVISAR")
+    p["alertas"] = [{"nivel": "revisar", "tipo": "fecha_cheque", "referencia": None, "mensaje": "Feriado"}]
+    revisado = json.dumps({"correcciones": {"revisado": "2026-12-01T10:46:52"}})
+    tipo, motivo = reglas.tipo_emision_de(json.dumps(p), revisado)
+    assert tipo == "MANUAL" and "revisadas" in motivo
+    assert reglas.tipo_emision_de(json.dumps(_propuesta_emision([("42017333", "30 dias")])), None)[0] == "AUTOMATICA"
+
+
+def test_correcciones_de_quien_valida_cambian_el_estado_visible():
+    p = _propuesta_emision([("42017333", "30 dias")], estado="BLOQUEADA")
+    p["encabezado"]["autorizador_codigo"] = 15
+    p["alertas"] = [{"nivel": "bloqueo", "tipo": "autorizador", "referencia": None},
+                    {"nivel": "revisar", "tipo": "fecha_cheque", "referencia": None},
+                    {"nivel": "bloqueo", "tipo": "duplicado", "referencia": "F9"}]
+    correcciones = {"autorizador_codigo": 20, "fecha_cheque": "2026-12-18", "lineas_quitadas": ["F9"]}
+    assert reglas.estado_propuesta(json.dumps(p), json.dumps({"correcciones": correcciones})) == "LISTA"
+    assert reglas.tipo_emision_de(json.dumps(p), json.dumps({"correcciones": correcciones}))[0] == "MANUAL"
+
+
+@pytest.mark.parametrize("texto", [None, "", "no es json", "[1, 2"])
+def test_json_ilegible_se_lee_como_vacio(texto):
+    assert reglas.json_cargar(texto) is None
+    assert reglas.estado_propuesta(texto, None) is None and reglas.tipo_emision_de(texto, None) == (None, None)
+
+
+def test_normal_quita_tildes_y_signos():
+    assert reglas.normal("  8 días, ¡Ya!  ") == "8 DIAS YA"
+
+
+# ---------------------------------------------------------------- rango, orden y conteos (RF-4, RF-5, RF-7, RF-11)
+
+HOY = date(2026, 12, 2)
+
+
+@pytest.mark.parametrize("desde, hasta, esperado", [
+    (None, None, (HOY, HOY)),                                   # sin fechas: hoy (RF-4)
+    ("2026-11-28", "2026-12-01", (date(2026, 11, 28), date(2026, 12, 1))),
+    ("2026-12-01", "2026-11-28", (date(2026, 11, 28), date(2026, 12, 1))),   # al revés: se intercambian
+    ("no-es-fecha", "2026-02-31", (HOY, HOY)),                  # fechas inválidas, se toma hoy
+    ("2026-11-30", "", (date(2026, 11, 30), HOY)),
+])
+def test_rango_de_fechas(desde, hasta, esperado):
+    assert reglas.rango(desde, hasta, HOY) == esperado
+
+
+def test_el_rango_cubre_los_dias_completos_de_guatemala_en_utc():
+    assert reglas.limites_utc(date(2026, 12, 1), date(2026, 12, 1)) == (
+        datetime(2026, 12, 1, 6, 0), datetime(2026, 12, 2, 6, 0))
+
+
+def test_borde_de_medianoche():
+    # 05:59 UTC del 02/12 son las 23:59 del 01/12 en Guatemala: es del día 01/12.
+    inicio, fin = reglas.limites_utc(date(2026, 12, 1), date(2026, 12, 1))
+    recibido = datetime(2026, 12, 2, 5, 59)
+    assert inicio <= recibido < fin
+    assert reglas.a_hora_local(recibido) == datetime(2026, 12, 1, 23, 59)
+    assert reglas.hoy_guatemala(datetime(2026, 12, 2, 5, 59)) == date(2026, 12, 1)
+
+
+def _s(ident, recibido, estado_contrasena=None, msg_id=None, estado="Aceptada"):
+    return SimpleNamespace(id=ident, recibido=recibido, estado_contrasena=estado_contrasena,
+                           msg_id=msg_id or f"M{ident}", estado=estado)
+
+
+def test_orden_por_dia_y_las_generadas_al_final_de_cada_dia():
+    filas = [
+        _s(1, datetime(2026, 12, 1, 15, 0), "GENERADA"),
+        _s(2, datetime(2026, 12, 1, 14, 0)),
+        _s(3, datetime(2026, 12, 2, 16, 0), "GENERADA"),
+        _s(4, datetime(2026, 12, 2, 15, 0), "PENDIENTE"),
+        _s(5, datetime(2026, 12, 2, 17, 0)),
+        _s(6, datetime(2026, 12, 2, 5, 0)),   # 23:00 del 01/12 en Guatemala: es del día 01/12
+    ]
+    assert [f.id for f in reglas.ordenar(filas)] == [5, 4, 3, 6, 2, 1]
+
+
+def test_cuenta_correos_y_no_solicitudes():
+    filas = [
+        _s(1, None, msg_id="A#OC-1"), _s(2, None, msg_id="A#OC-2"),                     # aceptado
+        _s(3, None, msg_id="B", estado="Rechazada"),                                    # rechazado
+        _s(4, None, msg_id="C#OC-1", estado="Rechazada"), _s(5, None, msg_id="C#OC-2", estado="Rechazada"),
+        _s(6, None, msg_id="D#OC-1"), _s(7, None, msg_id="D#OC-2", estado="Rechazada"),  # mixto
+    ]
+    assert reglas.contar_correos(filas) == {"aceptados": 1, "rechazados": 2, "mixtos": 1}
+    assert reglas.correos_distintos(filas) == 4
+
+
+def test_sin_solicitudes_los_conteos_son_cero():
+    assert reglas.contar_correos([]) == {"aceptados": 0, "rechazados": 0, "mixtos": 0}
+    assert reglas.correos_distintos([]) == 0
+
+
+# ---------------------------------------------------------------- STOD de pruebas, solo lectura (RF-10, RF-19)
+
+CONFIG_STOD = {"CONTRASENAS_STOD_SERVIDOR": "srv-pruebas", "CONTRASENAS_STOD_BASE": "STOD_PRUEBAS",
+               "CONTRASENAS_STOD_USUARIO": "lector", "CONTRASENAS_STOD_CONTRASENA": "secreta"}
+
+
+@pytest.fixture
+def config_stod(monkeypatch):
+    for nombre, valor in CONFIG_STOD.items():
+        monkeypatch.setenv(nombre, valor)
+    return configuracion.leer()
+
+
+def test_si_falta_configuracion_de_stod_dice_cual(monkeypatch):
+    for nombre in CONFIG_STOD:
+        monkeypatch.delenv(nombre, raising=False)
+    monkeypatch.setenv("CONTRASENAS_STOD_SERVIDOR", "srv-pruebas")
+    with pytest.raises(configuracion.ConfiguracionIncompleta) as error:
+        configuracion.leer()
+    mensaje = str(error.value)
+    assert "CONTRASENAS_STOD_BASE" in mensaje and "CONTRASENAS_STOD_USUARIO" in mensaje
+    assert "CONTRASENAS_STOD_CONTRASENA" in mensaje and "CONTRASENAS_STOD_SERVIDOR" not in mensaje
+
+
+def test_la_configuracion_de_stod_tiene_valores_por_defecto_razonables(config_stod):
+    assert config_stod.timeout == 10 and config_stod.driver == "ODBC Driver 17 for SQL Server"
+    assert "secreta" not in repr(config_stod)
+
+
+class _CursorFalso:
+    def __init__(self, conexion):
+        self.conexion, self.description, self._filas = conexion, None, []
+
+    def execute(self, sql, params=()):
+        self.conexion.consultas.append((sql, tuple(params)))
+        columnas, filas = self.conexion.respuesta(sql, tuple(params))
+        self.description = [(c,) for c in columnas]
+        self._filas = filas
+
+    def fetchall(self):
+        return self._filas
+
+
+class _ConexionFalsa:
+    def __init__(self, respuesta=lambda sql, params: ([], [])):
+        self.consultas, self.respuesta, self.cerrada = [], respuesta, False
+
+    def cursor(self):
+        return _CursorFalso(self)
+
+    def close(self):
+        self.cerrada = True
+
+
+def test_stod_rechaza_todo_lo_que_no_sea_una_consulta(config_stod):
+    conexion = _ConexionFalsa()
+    stod = StodPruebas(config_stod, conectar=lambda *a, **k: conexion)
+    for sql in ("UPDATE CPRO_ContrasenasMaestro SET Estado = 'A'", "EXEC CPRO_AnularContrasena 1",
+                "SELECT 1; DELETE FROM CPRO_Autorizadores", "SELECT * INTO copia FROM CPRO_Unidades"):
+        with pytest.raises(ValueError):
+            stod._consultar(sql)
+    assert conexion.consultas == []
+
+
+def test_gerente_vigente_por_lotes_de_500(config_stod):
+    conexion = _ConexionFalsa(lambda sql, params: (
+        ["Contrasena", "Estado", "Autorizador", "AutorizadorNombre"], [(i, "P", 15, "ANA - COMPRAS") for i in params]))
+    stod = StodPruebas(config_stod, conectar=lambda *a, **k: conexion)
+    actuales = stod.contrasenas_actuales(range(1, 1201))
+    assert [len(p) for _, p in conexion.consultas] == [500, 500, 200]
+    assert len(actuales) == 1200 and actuales[7] == {"Contrasena": 7, "Estado": "P", "Autorizador": 15,
+                                                     "AutorizadorNombre": "ANA - COMPRAS"}
+    assert all("CPRO_ContrasenasMaestro" in sql for sql, _ in conexion.consultas) and conexion.cerrada
+
+
+def test_ids_vacios_o_invalidos_no_consultan_stod(config_stod):
+    conexion = _ConexionFalsa()
+    stod = StodPruebas(config_stod, conectar=lambda *a, **k: conexion)
+    assert stod.contrasenas_actuales([None, "", "abc"]) == {}
+    assert conexion.consultas == []
+
+
+def test_autorizadores_de_una_empresa(config_stod):
+    conexion = _ConexionFalsa(lambda sql, params: (["Autorizador", "Nombre"], [(15, "ANA LOPEZ - COMPRAS")]))
+    stod = StodPruebas(config_stod, conectar=lambda *a, **k: conexion)
+    assert stod.autorizadores(1) == [{"Autorizador": 15, "Nombre": "ANA LOPEZ - COMPRAS"}]
+    assert conexion.consultas[0][1] == (1,) and "CPRO_Autorizadores" in conexion.consultas[0][0]
+
+
+def test_si_stod_no_responde_el_error_es_claro_y_sin_datos_tecnicos(config_stod):
+    def falla(*a, **k):
+        raise RuntimeError("[08001] [Microsoft][ODBC Driver 17] TCP Provider: timeout, PWD=secreta")
+    stod = StodPruebas(config_stod, conectar=falla)
+    with pytest.raises(StodNoDisponible) as error:
+        stod.contrasenas_actuales([1])
+    assert str(error.value) == "No se pudo consultar STOD de pruebas."
+    assert "secreta" not in str(error.value) and "ODBC" not in str(error.value)
+
+
+# ---------------------------------------------------------------- gerente de cada solicitud (RF-9, RF-10, RF-19)
+
+class StodSimulado:
+    """Doble de FuenteStod: contraseñas vigentes y autorizadores por empresa, o caído."""
+
+    def __init__(self, contrasenas=None, autorizadores=None, caido=False):
+        self.contrasenas, self.por_empresa, self.caido = contrasenas or {}, autorizadores or {}, caido
+        self.consultas = []
+
+    def contrasenas_actuales(self, ids):
+        ids = list(ids)
+        self.consultas.append(("contrasenas", ids))
+        if self.caido:
+            raise StodNoDisponible("No se pudo consultar STOD de pruebas.")
+        return {i: self.contrasenas[i] for i in ids if i in self.contrasenas}
+
+    def autorizadores(self, id_empresa):
+        self.consultas.append(("autorizadores", id_empresa))
+        if self.caido:
+            raise StodNoDisponible("No se pudo consultar STOD de pruebas.")
+        return self.por_empresa.get(id_empresa, [])
+
+
+def _solicitud(ident, estado="Aceptada", estado_contrasena="PENDIENTE", encabezado=None, validacion=None):
+    propuesta = {"encabezado": encabezado, "alertas": [], "lineas": []} if encabezado is not None else None
+    return SimpleNamespace(id=ident, estado=estado, estado_contrasena=estado_contrasena,
+                           propuesta=json.dumps(propuesta) if propuesta else None,
+                           validacion=json.dumps(validacion) if validacion else None)
+
+
+def _generada(ident, contrasena):
+    return _solicitud(ident, estado_contrasena="GENERADA", encabezado={"autorizador_codigo": 15},
+                      validacion={"stod": {"contrasena": contrasena, "serie": "A", "numero": 1}})
+
+
+VIGENTE = {"Contrasena": 900, "Estado": "P ", "Autorizador": 20, "AutorizadorNombre": "LUIS PAZ - VENTAS"}
+
+
+def test_generada_toma_el_gerente_vigente_en_stod():
+    r = consulta.gerentes_de([_generada(1, 900)], StodSimulado({900: VIGENTE}))
+    assert r.gerentes == {1: (20, "LUIS PAZ - VENTAS")} and r.vigentes == {1: VIGENTE} and r.aviso is None
+
+
+def test_generada_anulada_en_stod_no_tiene_gerente():
+    anulada = dict(VIGENTE, Estado="A")
+    r = consulta.gerentes_de([_generada(1, 900), _generada(2, 901)], StodSimulado({900: anulada}))
+    assert r.gerentes == {} and r.vigentes == {}
+
+
+def test_pendiente_usa_el_gerente_de_la_propuesta():
+    s = _solicitud(1, encabezado={"autorizador_codigo": 15, "autorizador_nombre": " ana lopez - compras "})
+    stod = StodSimulado()
+    assert consulta.gerentes_de([s], stod).gerentes == {1: (15, "ANA LOPEZ - COMPRAS")}
+    assert stod.consultas == []
+
+
+def test_gerente_elegido_por_quien_valida_busca_su_nombre_en_stod():
+    s = _solicitud(1, encabezado={"autorizador_codigo": 15, "autorizador_nombre": "ANA", "id_empresa": 3},
+                   validacion={"correcciones": {"autorizador_codigo": 20}})
+    stod = StodSimulado(autorizadores={3: [{"Autorizador": 20, "Nombre": "Luis Paz - Ventas "}]})
+    assert consulta.gerentes_de([s], stod).gerentes == {1: (20, "LUIS PAZ - VENTAS")}
+
+
+def test_si_no_encuentra_el_nombre_queda_con_su_codigo():
+    s = _solicitud(1, encabezado={"autorizador_codigo": 15, "id_empresa": 3},
+                   validacion={"correcciones": {"autorizador_codigo": 20}})
+    assert consulta.gerentes_de([s], StodSimulado()).gerentes == {1: (20, "AUTORIZADOR 20")}
+    assert consulta.gerentes_de([s], StodSimulado(caido=True)).gerentes == {1: (20, "AUTORIZADOR 20")}
+
+
+def test_rechazadas_y_sin_propuesta_no_tienen_gerente():
+    filas = [_solicitud(1, estado="Rechazada", encabezado={"autorizador_codigo": 15}), _solicitud(2)]
+    assert consulta.gerentes_de(filas, StodSimulado()).gerentes == {}
+
+
+def test_si_stod_no_responde_las_generadas_quedan_sin_gerente_y_se_avisa():
+    pendiente = _solicitud(2, encabezado={"autorizador_codigo": 15, "autorizador_nombre": "ANA"})
+    r = consulta.gerentes_de([_generada(1, 900), pendiente], StodSimulado(caido=True))
+    assert r.gerentes == {2: (15, "ANA")} and r.vigentes == {}
+    assert r.aviso == "No se pudo leer de STOD el gerente de las contraseñas generadas."
+
+
+def test_sin_generadas_no_consulta_stod():
+    stod = StodSimulado()
+    consulta.gerentes_de([_solicitud(1, encabezado={"autorizador_codigo": 15, "autorizador_nombre": "ANA"})], stod)
+    assert stod.consultas == []
+
+
+# ---------------------------------------------------------------- armado de la lista (RF-8, RF-9, RF-10)
+
+DIA = date(2026, 12, 1)   # 06:00 UTC del 01/12 a 06:00 UTC del 02/12
+
+
+def _guardar(ident, hora=15, estado="Aceptada", estado_contrasena="PENDIENTE", gerente=None, contrasena=None,
+             msg_id=None, dia=1):
+    encabezado = {"autorizador_codigo": gerente[0], "autorizador_nombre": gerente[1]} if gerente else None
+    validacion = {"stod": {"contrasena": contrasena, "serie": "A", "numero": ident}} if contrasena else None
+    db.session.add(Solicitud(
+        id=ident, msg_id=msg_id or f"M{ident}", remitente="p@x.test", asunto=f"Trámite {ident}",
+        recibido=datetime(2026, 12, dia, hora, 0), estado=estado, estado_contrasena=estado_contrasena,
+        propuesta=json.dumps({"encabezado": encabezado, "alertas": [], "lineas": []}) if encabezado else None,
+        validacion=json.dumps(validacion) if validacion else None))
+    db.session.commit()
+
+
+ANA, LUIS = (15, "ANA - COMPRAS"), (20, "LUIS - VENTAS")
+
+
+def _pantalla(stod=None, **args):
+    args.setdefault("desde", "2026-12-01")
+    args.setdefault("hasta", "2026-12-01")
+    return consulta.pantalla(args, hoy=DIA, obtener_stod=lambda: stod or StodSimulado())
+
+
+def test_lista_del_dia_con_conteos(app):
+    _guardar(1, msg_id="A#1"), _guardar(2, msg_id="A#2", estado="Rechazada"), _guardar(3, estado="Rechazada")
+    _guardar(4, dia=2, hora=7)   # 01:00 del 02/12 en Guatemala: otro día
+    p = _pantalla()
+    assert (p.desde, p.hasta) == (DIA, DIA)
+    assert sorted(s.id for s in p.pagina.items) == [1, 2, 3]
+    assert p.conteos == {"aceptados": 0, "rechazados": 1, "mixtos": 1} and p.correos_tabla == 2
+    assert p.aviso is None
+
+
+def test_filtro_por_estado(app):
+    _guardar(1), _guardar(2, estado="Rechazada")
+    assert [s.id for s in _pantalla(estado="Rechazada").pagina.items] == [2]
+    assert [s.id for s in _pantalla(estado="Aceptada").pagina.items] == [1]
+    assert len(_pantalla(estado="Otra cosa").pagina.items) == 2   # estado desconocido: sin filtro
+    assert _pantalla(estado="Rechazada").conteos == {"aceptados": 1, "rechazados": 1, "mixtos": 0}
+
+
+def test_opciones_de_gerente_con_generadas_y_pendientes(app):
+    _guardar(1, gerente=LUIS), _guardar(2, gerente=ANA)
+    _guardar(3, estado_contrasena="GENERADA", gerente=ANA, contrasena=900)
+    _guardar(4, estado="Rechazada")
+    stod = StodSimulado({900: dict(VIGENTE, Autorizador=15, AutorizadorNombre="ANA - COMPRAS")})
+    p = _pantalla(stod)
+    assert p.opciones == [{"codigo": 15, "nombre": "ANA - COMPRAS", "generadas": 1, "pendientes": 1},
+                          {"codigo": 20, "nombre": "LUIS - VENTAS", "generadas": 0, "pendientes": 1}]
+
+
+def test_filtro_por_gerente_y_combinado_con_estado(app):
+    _guardar(1, gerente=LUIS), _guardar(2, gerente=ANA), _guardar(3, estado="Rechazada")
+    assert [s.id for s in _pantalla(gerente="15").pagina.items] == [2]
+    assert _pantalla(gerente="15").gerente["nombre"] == "ANA - COMPRAS"
+    assert _pantalla(gerente="15", estado="Rechazada").pagina.items == []
+    p = _pantalla(gerente="99")   # gerente que no está en el rango: se ignora, como en el prototipo
+    assert p.gerente is None and len(p.pagina.items) == 3
+
+
+def test_paginacion(app):
+    for i in range(1, 21):
+        _guardar(i, hora=8 + i % 12)
+    assert (len(_pantalla().pagina.items), _pantalla(pagina="2").pagina.page) == (15, 2)
+    assert len(_pantalla(pagina="2").pagina.items) == 5
+    assert _pantalla(pagina="99").pagina.page == 2
+
+
+def test_las_consultas_a_la_base_no_crecen_con_las_filas(app):
+    for i in range(1, 4):
+        _guardar(i, gerente=ANA)
+    with contar_consultas() as pocas:
+        _pantalla()
+    for i in range(4, 40):
+        _guardar(i, gerente=ANA, estado_contrasena="GENERADA", contrasena=900 + i)
+    with contar_consultas() as muchas:
+        _pantalla()
+    assert muchas[0] == pocas[0]
+
+
+def test_sin_configuracion_de_stod_avisa_cual_falta_y_no_se_conecta(app):
+    _guardar(1, estado_contrasena="GENERADA", gerente=ANA, contrasena=900)
+
+    def sin_configurar():
+        raise configuracion.ConfiguracionIncompleta("Faltan variables en .env: CONTRASENAS_STOD_BASE")
+    p = consulta.pantalla({"desde": "2026-12-01"}, hoy=DIA, obtener_stod=sin_configurar)
+    assert "CONTRASENAS_STOD_BASE" in p.aviso and p.gerentes == {}
+
+
+# ---------------------------------------------------------------- insignias (RF-6, RF-20)
+
+def _propuesta_json(alertas=(), condicion="30 dias"):
+    p = _propuesta_emision([("42017333", condicion)])
+    p["alertas"] = list(alertas)
+    p["estado"] = reglas.estado(p["alertas"])
+    return json.dumps(p)
+
+
+@pytest.mark.parametrize("estado_contrasena, texto, color", [
+    ("VALIDADA", "Validada", "green"), ("GENERADA", "Generada", "green"), ("RECHAZADA", "Rechazada", "red"),
+    ("ANULADA", "Anulada", "red"), ("ESPERANDO_OC", "Esperando OC", "yellow"),
+    ("COMPLETADA_EN_OTRO", "Completada en otro", "yellow"),
+])
+def test_insignia_de_las_contrasenas_ya_resueltas(estado_contrasena, texto, color):
+    i = reglas.insignia_contrasena(estado_contrasena, _propuesta_json(), None)
+    assert (i["texto"], i["color"], i["emision"]) == (texto, color, None)
+
+
+@pytest.mark.parametrize("alertas, texto, color", [
+    ([], "Validar", "green"),
+    ([{"nivel": "revisar", "tipo": "fecha_cheque"}], "Revisar y validar", "yellow"),
+    ([{"nivel": "bloqueo", "tipo": "autorizador"}], "Asignar gerente", "yellow"),
+    ([{"nivel": "bloqueo", "tipo": "duplicado"}], "Bloqueada", "red"),
+])
+def test_insignia_de_las_pendientes_segun_sus_alertas(alertas, texto, color):
+    i = reglas.insignia_contrasena("PENDIENTE", _propuesta_json(alertas), None)
+    assert (i["texto"], i["color"]) == (texto, color)
+
+
+def test_insignia_indica_si_la_emision_seria_automatica_o_manual():
+    automatica = reglas.insignia_contrasena("PENDIENTE", _propuesta_json(), None)["emision"]
+    manual = reglas.insignia_contrasena("PENDIENTE", _propuesta_json(condicion="CONTADO"), None)["emision"]
+    assert automatica["tipo"] == "Automática" and manual["tipo"] == "Manual" and "CONTADO" in manual["motivo"]
+
+
+def test_generada_automaticamente_se_distingue():
+    automatica = json.dumps({"emision": "AUTOMATICA", "stod": {"serie": "A", "numero": 87927}})
+    assert reglas.insignia_contrasena("GENERADA", _propuesta_json(), automatica)["emitida_automatica"]
+    assert not reglas.insignia_contrasena("GENERADA", _propuesta_json(), json.dumps({"emision": "MANUAL"}))["emitida_automatica"]
+    assert reglas.numero_contrasena(automatica) == "A-87927" and reglas.numero_contrasena(None) is None
+
+
+def test_sin_propuesta_no_hay_insignia():
+    assert reglas.insignia_contrasena(None, None, None) is None
+
+
+# ---------------------------------------------------------------- pantalla de la lista (RF-4 a RF-12, RF-18)
+
+def _eventos(app):
+    for h in logging.getLogger().handlers:
+        h.flush()
+    return buscar_logs(app.config["LOG_DIR"], modulo="contrasenas")
+
+
+@pytest.fixture
+def tesoreria(entrar_como):
+    return entrar_como(crear_usuario("tesoreria", modulos=["contrasenas"]))
+
+
+@pytest.fixture
+def stod_vista(monkeypatch):
+    stod = StodSimulado()
+    monkeypatch.setattr(views, "fuente_stod", lambda: stod)
+    return stod
+
+
+def test_la_lista_muestra_las_columnas_del_prototipo(app, tesoreria, stod_vista):
+    db.session.add(Solicitud(
+        id=1, msg_id="M1", remitente="ventas@proveedor.test", asunto="Trámite de contraseña OC 44022791",
+        recibido=datetime(2026, 12, 1, 15, 0), estado="Aceptada", estado_contrasena="PENDIENTE",
+        empresa="DISTRIBUIDORA EJEMPLO", nit="1234567-8", carpeta="Contraseñas/CANELLA/OC-44022791",
+        motivo="Falta la OC 2", notificacion="Solo log", propuesta=_propuesta_json()))
+    db.session.commit()
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    for texto in ("Fecha y hora", "Remitente", "Asunto", "Proveedor / NIT", "Estado", "Ubicación", "Contraseña STOD",
+                  "01/12/2026 09:00", "ventas@proveedor.test", "Trámite de contraseña OC 44022791",
+                  "DISTRIBUIDORA EJEMPLO", "1234567-8", "Aceptada", "Contraseñas/CANELLA/OC-44022791",
+                  "Falta la OC 2", "Solo log", "Validar", "Automática"):
+        assert texto in html, texto
+
+
+def test_rechazada_muestra_su_motivo_en_ubicacion(app, tesoreria, stod_vista):
+    _guardar(1, estado="Rechazada")
+    db.session.get(Solicitud, 1).motivo = "OC ya pagada"
+    db.session.commit()
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    assert "Motivo:" in html and "OC ya pagada" in html
+
+
+def test_la_lista_muestra_conteos_nota_de_mixtos_y_numero_de_contrasena(app, tesoreria, stod_vista):
+    _guardar(1, msg_id="A#1"), _guardar(2, msg_id="A#2", estado="Rechazada"), _guardar(3, estado="Rechazada")
+    _guardar(4, estado_contrasena="GENERADA", gerente=ANA, contrasena=900)
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    assert "Correos aceptados" in html and "Correos rechazados" in html
+    assert "1 correo con contraseñas aceptadas y rechazadas" in html
+    assert "A-4" in html
+
+
+def test_la_lista_avisa_si_stod_no_responde(app, tesoreria, monkeypatch):
+    monkeypatch.setattr(views, "fuente_stod", lambda: StodSimulado(caido=True))
+    _guardar(1, estado_contrasena="GENERADA", contrasena=900)
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    assert consulta.AVISO_STOD in html and "Traceback" not in html
+
+
+def test_un_dia_sin_solicitudes(app, tesoreria, stod_vista):
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    assert "No hay solicitudes" in html
+
+
+def test_la_lista_ofrece_el_filtro_de_gerente_con_sus_numeros(app, tesoreria, stod_vista):
+    _guardar(1, gerente=ANA)
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    assert "ANA - COMPRAS" in html and "0 generadas · 1 pendiente" in html
+
+
+def test_consultar_la_lista_queda_en_el_log(app, tesoreria, stod_vista):
+    tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&estado=Aceptada&gerente=15&pagina=2")
+    evento = next(e for e in _eventos(app) if e["evento"] == "contrasenas.lista.consultada")
+    assert evento["usuario"] == "tesoreria"
+    assert evento["datos"] == {"desde": "2026-12-01", "hasta": "2026-12-01", "estado": "Aceptada",
+                               "gerente": None, "pagina": 1}
+
+
+# ---------------------------------------------------------------- pantalla de detalle (RF-12 a RF-17)
+
+PROPUESTA_COMPLETA = {
+    "estado": "REVISAR", "total": "1,620.00",
+    "encabezado": {"empresa": "CANELLA, S.A.", "proveedor_nombre": "DISTRIBUIDORA EJEMPLO, S.A.",
+                   "proveedor_nit": "5596357-9", "autorizador_codigo": 15, "autorizador_nombre": "ANA LOPEZ - COMPRAS",
+                   "moneda": "Q", "fecha_cheque": "2026-12-11", "condiciones_ocs": [["42017333", "30 dias"]]},
+    "lineas": [{"referencia": "928661614", "orden_compra": "42017333", "total": "1,120.00", "verificacion": "FEL"},
+               {"referencia": "928661615", "orden_compra": "42017333", "total": "500.00", "verificacion": "SAP"}],
+    "alertas": [{"nivel": "revisar", "tipo": "fecha_cheque", "referencia": None,
+                 "mensaje": "La fecha de cheque cae en feriado."}],
+}
+VALIDACION_COMPLETA = {
+    "fecha": "2026-12-01T10:15:00", "modo": "GRABACION", "emision": "AUTOMATICA", "equipo": "robot", "usuario": None,
+    "correcciones": {"fecha_cheque": "2026-12-18", "lineas_quitadas": ["928661616"]},
+    "stod": {"contrasena": 91234, "serie": "A", "numero": 87927, "facturas": 2, "total": 1620.0},
+}
+
+
+def _detallada(ident=1, **cambios):
+    datos = dict(id=ident, msg_id=f"M{ident}", remitente="ventas@proveedor.test", asunto="Trámite de contraseña",
+                 recibido=datetime(2026, 12, 1, 15, 0), estado="Aceptada", estado_contrasena="GENERADA",
+                 propuesta=json.dumps(PROPUESTA_COMPLETA), validacion=json.dumps(VALIDACION_COMPLETA),
+                 notificacion="Solo log", correo_movido="Movido 2026-12-01 10:20")
+    datos.update(cambios)
+    db.session.add(Solicitud(**datos))
+    db.session.commit()
+    return f"{INICIO}solicitudes/{ident}"
+
+
+def test_el_detalle_muestra_el_correo_la_propuesta_y_la_validacion(app, tesoreria):
+    html = tesoreria.get(_detallada()).get_data(as_text=True)
+    for texto in ("ventas@proveedor.test", "Trámite de contraseña", "01/12/2026 09:00", "Aceptada",
+                  "CANELLA, S.A.", "DISTRIBUIDORA EJEMPLO, S.A.", "5596357-9", "ANA LOPEZ - COMPRAS", "11/12/2026",
+                  "928661614", "928661615", "42017333", "1,120.00", "500.00", "1,620.00",
+                  "La fecha de cheque cae en feriado.", "Revisar",
+                  "01/12/2026 10:15", "Automática", "A-87927", "robot", "sin usuario: registrado antes de ORBIT",
+                  "18/12/2026", "928661616", "Solo log", "Movido 2026-12-01 10:20"):
+        assert texto in html, texto
+
+
+def test_el_detalle_de_una_rechazada_muestra_su_motivo(app, tesoreria):
+    url = _detallada(estado="Rechazada", estado_contrasena=None, propuesta=None, validacion=None,
+                     motivo="La OC 44022791 ya fue pagada.")
+    html = tesoreria.get(url).get_data(as_text=True)
+    assert "Rechazada" in html and "La OC 44022791 ya fue pagada." in html
+
+
+def test_si_lo_guardado_no_se_puede_leer_muestra_lo_demas_y_avisa(app, tesoreria):
+    html = tesoreria.get(_detallada(propuesta="{roto", validacion="tampoco")).get_data(as_text=True)
+    assert "ventas@proveedor.test" in html
+    assert "No se pudo leer la contraseña propuesta guardada." in html
+    assert "No se pudo leer la validación guardada." in html
+
+
+def test_solicitud_inexistente_da_404(app, tesoreria):
+    assert tesoreria.get(f"{INICIO}solicitudes/999").status_code == 404
+
+
+def test_abrir_una_solicitud_queda_en_el_log(app, tesoreria):
+    tesoreria.get(_detallada(ident=7))
+    evento = next(e for e in _eventos(app) if e["evento"] == "contrasenas.solicitud.consultada")
+    assert evento["usuario"] == "tesoreria" and evento["datos"] == {"solicitud_id": 7}
+
+
+def test_volver_a_la_lista_conserva_los_filtros(app, tesoreria, stod_vista):
+    _guardar(1)
+    lista = f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&estado=Aceptada"
+    html = tesoreria.get(lista).get_data(as_text=True)
+    enlace = re.search(r'href="([^"]*/solicitudes/1[^"]*)"', html).group(1).replace("&amp;", "&")
+    detalle = tesoreria.get(enlace).get_data(as_text=True)
+    volver = re.search(r'href="([^"]+)"[^>]*>\s*<i class="ti ti-arrow-left', detalle).group(1).replace("&amp;", "&")
+    assert volver == lista
+
+
+# ---------------------------------------------------------------- candados de solo lectura (RF-3, RF-12)
+
+def test_ninguna_ruta_acepta_cambios(app, tesoreria, stod_vista):
+    url = _detallada()
+    for ruta in (INICIO, url):
+        for metodo in ("post", "put", "patch", "delete"):
+            assert getattr(tesoreria, metodo)(ruta).status_code == 405, (metodo, ruta)
+    reglas_del_modulo = [r for r in app.url_map.iter_rules() if r.endpoint.startswith("contrasenas.")]
+    assert reglas_del_modulo and all(r.methods <= {"GET", "HEAD", "OPTIONS"} for r in reglas_del_modulo)
+
+
+def test_quien_supervisa_no_ve_ningun_boton_de_accion(app, entrar_como, stod_vista):
+    c = entrar_como(crear_usuario("supervisor", modulos=["contrasenas"], nivel="supervisa"))
+    _guardar(1, gerente=ANA)
+    for html in (c.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True),
+                 c.get(_detallada(ident=2)).get_data(as_text=True)):
+        # El menú del hub tiene su propio formulario (cerrar sesión): se busca solo lo que envíe al módulo.
+        assert not re.search(r'<form[^>]*method="post"[^>]*action="/m/contrasenas', html, re.I)
+        for accion in ("Aceptar", "Anular", "Cambiar autorizador", "Recalcular", "Imprimir"):
+            assert accion not in html, accion
+
+
+@pytest.mark.parametrize("volver", [
+    "https://otro.sitio/robar", "//otro.sitio/x", "/admin/usuarios", "/m/corte_caja/", r"/m/contrasenas\..\x", "",
+])
+def test_volver_a_otro_sitio_regresa_al_inicio_del_modulo(app, tesoreria, volver):
+    html = tesoreria.get(_detallada(), query_string={"volver": volver}).get_data(as_text=True)
+    assert re.search(r'href="/m/contrasenas/"[^>]*>\s*<i class="ti ti-arrow-left', html)
+
+
+# ---------------------------------------------------------------- gerente en el detalle (RF-14, RF-15; QA de la T13)
+
+def test_el_detalle_muestra_el_mismo_gerente_que_la_lista(app, tesoreria, monkeypatch):
+    vigente = dict(VIGENTE, Contrasena=91234, Autorizador=20, AutorizadorNombre="LUIS PAZ - VENTAS")
+    monkeypatch.setattr(views, "fuente_stod", lambda: StodSimulado({91234: vigente}))
+    html = tesoreria.get(_detallada()).get_data(as_text=True)
+    assert "LUIS PAZ - VENTAS" in html and "En la propuesta: ANA LOPEZ - COMPRAS" in html
+
+
+def test_el_cambio_de_gerente_se_ve_con_su_nombre(app, tesoreria, monkeypatch):
+    stod = StodSimulado(autorizadores={1: [{"Autorizador": 30, "Nombre": "Marta Ruiz - Taller"}]})
+    monkeypatch.setattr(views, "fuente_stod", lambda: stod)
+    propuesta = dict(PROPUESTA_COMPLETA, encabezado=dict(PROPUESTA_COMPLETA["encabezado"], id_empresa=1))
+    url = _detallada(estado_contrasena="PENDIENTE", propuesta=json.dumps(propuesta),
+                     validacion=json.dumps({"correcciones": {"autorizador_codigo": 30}, "fecha": "2026-12-01T11:00:00"}))
+    html = tesoreria.get(url).get_data(as_text=True)
+    assert "Gerente cambiado a MARTA RUIZ - TALLER" in html
+    assert "En la propuesta: ANA LOPEZ - COMPRAS" in html
+
+
+def test_si_stod_no_responde_el_detalle_usa_el_gerente_de_la_propuesta_y_avisa(app, tesoreria, monkeypatch):
+    monkeypatch.setattr(views, "fuente_stod", lambda: StodSimulado(caido=True))
+    html = tesoreria.get(_detallada()).get_data(as_text=True)
+    assert "ANA LOPEZ - COMPRAS" in html and consulta.AVISO_STOD in html
+    assert "En la propuesta:" not in html
+
+
+# ---------------------------------------------------------------- tarjetas que filtran y gerente al elegirlo (RF-21, RF-22)
+
+def _enlace_tarjeta(html, titulo):
+    tarjeta = next(t for t in re.findall(r'<a [^>]*class="[^"]*tarjeta-filtro.*?</a>', html, re.S) if titulo in t)
+    return re.search(r'href="([^"]+)"', tarjeta).group(1).replace("&amp;", "&"), tarjeta
+
+
+def test_las_tarjetas_filtran_por_estado_con_las_mismas_fechas_y_sin_gerente(app, tesoreria, stod_vista):
+    _guardar(1, gerente=ANA)
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&gerente=15").get_data(as_text=True)
+    enlace, tarjeta = _enlace_tarjeta(html, "Correos aceptados")
+    assert enlace == "/m/contrasenas/?desde=2026-12-01&hasta=2026-12-01&estado=Aceptada"
+    assert 'aria-current' not in tarjeta
+    enlace, _ = _enlace_tarjeta(html, "Correos rechazados")
+    assert enlace == "/m/contrasenas/?desde=2026-12-01&hasta=2026-12-01&estado=Rechazada"
+
+
+def test_la_tarjeta_activa_se_distingue_y_al_pulsarla_quita_el_filtro(app, tesoreria, stod_vista):
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&estado=Aceptada").get_data(as_text=True)
+    enlace, tarjeta = _enlace_tarjeta(html, "Correos aceptados")
+    assert enlace == "/m/contrasenas/?desde=2026-12-01&hasta=2026-12-01"
+    assert 'aria-current="true"' in tarjeta and "ver todas" in tarjeta
+    assert 'aria-current' not in _enlace_tarjeta(html, "Correos rechazados")[1]
+
+
+def test_el_filtro_de_gerente_se_aplica_al_elegirlo_y_filtrar_sigue_funcionando(app, tesoreria, stod_vista):
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    assert re.search(r'<select[^>]*id="f-gerente"[^>]*data-enviar-al-cambiar', html)
+    assert re.search(r'<script src="/m/contrasenas/static/contrasenas\.js[^"]*"></script>', html)
+    assert "Filtrar" in html
+    assert tesoreria.get("/m/contrasenas/static/contrasenas.js").status_code == 200
