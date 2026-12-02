@@ -84,3 +84,9 @@ def fuente_stod_o_nada():
         return fuente_stod()
     except configuracion.ConfiguracionIncompleta:
         return None
+
+
+def fuente_grabador():
+    """Escritura en STOD de pruebas (cambiar autorizador y anular). Lanza ConfiguracionIncompleta si falta."""
+    from .stod_escritura import GrabadorStodPruebas
+    return GrabadorStodPruebas(configuracion.leer())

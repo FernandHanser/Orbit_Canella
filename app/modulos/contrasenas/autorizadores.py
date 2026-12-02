@@ -13,9 +13,9 @@ from app.core.logs import get_logger
 from app.core.permisos import solo_quien_administra
 from app.extensions import db
 
-from . import consulta, reglas
+from . import consulta, reglas, views
 from .models import Autorizador, Solicitud
-from .views import bp, fuente_stod_o_nada
+from .views import bp
 
 log = get_logger("contrasenas")
 
@@ -49,7 +49,7 @@ def _despues_de_guardar(stod) -> None:
 @bp.route("/autorizadores")
 @solo_quien_administra
 def autorizadores():
-    stod = fuente_stod_o_nada()
+    stod = views.fuente_stod_o_nada()
     gerentes = consulta.gerentes_stod(stod) if stod else []
     mapeo = Autorizador.query.order_by(Autorizador.gerente, Autorizador.persona).all()
     agrupados: dict[str, list] = {}
@@ -68,7 +68,7 @@ def autorizadores():
 @bp.route("/autorizadores/agregar", methods=["POST"])
 @solo_quien_administra
 def autorizador_agregar():
-    stod = fuente_stod_o_nada()
+    stod = views.fuente_stod_o_nada()
     gerentes = consulta.gerentes_stod(stod) if stod else []
     persona = " ".join((request.form.get("persona") or "").split())
     gerente = _gerente(request.form.get("gerente"), gerentes)
@@ -94,7 +94,7 @@ def autorizador_editar(mapeo_id: int):
     m = db.session.get(Autorizador, mapeo_id)
     if not m:
         return _volver()
-    stod = fuente_stod_o_nada()
+    stod = views.fuente_stod_o_nada()
     gerentes = consulta.gerentes_stod(stod) if stod else []
     persona = " ".join((request.form.get("persona") or "").split()) or m.persona
     gerente = _gerente(request.form.get("gerente"), gerentes, actual=m.gerente)
@@ -131,7 +131,7 @@ def autorizador_quitar(mapeo_id: int):
 @solo_quien_administra
 def gerente_cambiar():
     """Todas las personas de un gerente pasan a otro. Quien ya tenía también al nuevo no se duplica."""
-    stod = fuente_stod_o_nada()
+    stod = views.fuente_stod_o_nada()
     gerentes = consulta.gerentes_stod(stod) if stod else []
     anterior = request.form.get("anterior") or ""
     nuevo = _gerente(request.form.get("nuevo"), gerentes)

@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% from "_macros.html" import encabezado %}
+{% block titulo %}Cambiar autorizador · Contraseñas de pago{% endblock %}
+{% block encabezado %}{{ encabezado("Contraseñas de pago", "Automatizaciones", "Cambiar el autorizador de una contraseña en STOD de pruebas") }}{% endblock %}
+{% block contenido %}
+{% include "contrasenas/_pestanas.html" %}
+
+<div class="card mb-3">
+  <form class="card-body row g-2 align-items-end" method="get">
+    <div class="col-sm-2"><label class="form-label" for="c-serie">Serie</label>
+      <input class="form-control" id="c-serie" name="serie" value="{{ serie }}" placeholder="A" required maxlength="5"></div>
+    <div class="col-sm-3"><label class="form-label" for="c-numero">Número</label>
+      <input class="form-control" id="c-numero" name="numero" value="{{ numero }}" placeholder="87768" required inputmode="numeric"></div>
+    <div class="col-auto"><button type="submit" class="btn btn-primary"><i class="ti ti-search me-1"></i>Buscar</button></div>
+  </form>
+</div>
+
+{% if error %}<div class="alert alert-warning">{{ error }}</div>{% endif %}
+
+{% for r in resultados %}
+  <div class="card mb-3">
+    <div class="card-header"><h3 class="card-title">Contraseña {{ (r.Serie or "")|trim }}-{{ r.Numero }}</h3></div>
+    <div class="card-body">
+      {% include "contrasenas/_contrasena_stod.html" %}
+      {% if r.bloqueo %}
+        <div class="alert alert-danger mt-3 mb-0">{{ r.bloqueo }}</div>
+      {% else %}
+        <form method="post" class="mt-3"
+              data-confirmar-titulo="¿Cambiar el autorizador de {{ (r.Serie or '')|trim }}-{{ r.Numero }}?"
+              data-confirmar="Se cambia en STOD de pruebas con el procedimiento oficial. No se puede deshacer desde aquí."
+              data-confirmar-boton="Sí, cambiar">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="serie" value="{{ serie }}"><input type="hidden" name="numero" value="{{ numero }}">
+          <input type="hidden" name="contrasena_id" value="{{ r.Contrasena }}">
+          <input type="hidden" name="anterior" value="{{ r.Autorizador }} - {{ (r.AutorizadorNombre or '')|trim }}">
+          <label class="form-label" for="c-aut-{{ r.Contrasena }}">Nuevo autorizador</label>
+          <select class="form-select mb-3" id="c-aut-{{ r.Contrasena }}" name="autorizador" required>
+            <option value="">Elija…</option>
+            {% for a in r.autorizadores %}
+              <option value="{{ a.Autorizador }}"{% if a.Autorizador == r.Autorizador %} disabled{% endif %}>{{ a.Nombre }}</option>
+            {% endfor %}
+          </select>
+          {% if r.personas %}
+            <div class="mb-3">
+              <div class="form-label">Quienes hicieron sus OC: dejarlos también con este gerente en Autorizadores</div>
+              {% for p in r.personas %}
+                <label class="form-check">
+                  <input class="form-check-input" type="checkbox" name="persona" value="{{ p.usuario }}">
+                  <span class="form-check-label">{{ p.usuario }}
+                    <span class="text-secondary small">· {% if p.panel %}hoy con {{ p.panel|map(attribute="gerente")|join(", ") }}{% else %}no está en Autorizadores{% endif %}</span>
+                  </span>
+                </label>
+              {% endfor %}
+            </div>
+          {% endif %}
+          <button type="submit" class="btn btn-primary">Cambiar autorizador</button>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+{% endfor %}
+
+<div class="card">
+  <div class="card-header"><h3 class="card-title">Últimos cambios</h3></div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Fecha</th><th>Contraseña</th><th>Proveedor</th><th>Anterior</th><th>Nuevo</th><th>Quién</th></tr></thead>
+      <tbody>
+        {% for h in historial %}
+          <tr>
+            <td class="text-nowrap small">{{ h.fecha.strftime("%d/%m/%Y %H:%M") if h.fecha else "—" }}</td>
+            <td>{{ h.contrasena }}</td><td class="small">{{ h.proveedor or "—" }}</td>
+            <td class="small">{{ h.autorizador_anterior or "—" }}</td><td class="small">{{ h.autorizador_nuevo }}</td>
+            <td class="small text-secondary">{{ h.equipo or "—" }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="text-center text-secondary py-4">Todavía no hay cambios.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

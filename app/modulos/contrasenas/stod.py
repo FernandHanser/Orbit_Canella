@@ -69,6 +69,10 @@ class FuenteStod(Protocol):
 
     def reporte_diario(self, moneda: str, desde, hasta, id_empresa: int, usuario: str) -> list[dict]: ...
 
+    def contrasenas_por_numero(self, serie: str, numero) -> list[dict]: ...
+
+    def creadores_de_ocs(self, ocs, id_empresa: int) -> list[str]: ...
+
 
 def _conectar_pyodbc(cadena: str, timeout: int):
     import pyodbc
@@ -77,9 +81,9 @@ def _conectar_pyodbc(cadena: str, timeout: int):
 
 
 class StodPruebas:
-    def __init__(self, config: ConfiguracionStod, conectar: Callable[..., Any] = _conectar_pyodbc):
+    def __init__(self, config: ConfiguracionStod, conectar: Callable[..., Any] | None = None):
         self._config = config
-        self._conectar = conectar
+        self._conectar = conectar or _conectar_pyodbc
 
     def _cadena(self) -> str:
         c = self._config
@@ -138,3 +142,45 @@ class StodPruebas:
         grupo = "" if moneda == "$" else _SQL_GRUPO
         return self._consultar(_SQL_REPORTE.format(grupo=grupo),
                                (desde, hasta, *([usuario] if grupo else []), int(id_empresa), moneda))
+
+
+    def contrasenas_por_numero(self, serie: str, numero) -> list[dict]:
+        """Contraseñas con esa serie y número, con su detalle. Puede haber más de una: STOD tiene números
+        repetidos, y sus procedimientos de cambio y anulación las tocarían todas."""
+        filas = self._consultar(
+            "SELECT M.Contrasena, M.IdEmpresa, E.Nombre AS Empresa, M.Serie, M.Numero, M.Estado, M.Fecha, "
+            "M.Proveedor, M.Nombre, M.Moneda, M.Usuario, M.Autorizador, (A.Nombre + ' - ' + U.Nombre) AS AutorizadorNombre, "
+            "M.Anu_Descripcion, M.Anu_Fecha, M.Anu_Usuario "
+            "FROM CPRO_ContrasenasMaestro M WITH (NOLOCK) "
+            "LEFT JOIN CPRO_Empresa E WITH (NOLOCK) ON E.Id_Empresa = M.IdEmpresa "
+            "LEFT JOIN CPRO_Autorizadores A WITH (NOLOCK) ON A.Autorizador = M.Autorizador "
+            "LEFT JOIN CPRO_Unidades U WITH (NOLOCK) ON U.Unidad = A.Unidad "
+            "WHERE LTRIM(RTRIM(M.Serie)) = ? AND M.Numero = ? ORDER BY M.Contrasena", (str(serie).strip(), int(numero)))
+        for f in filas:
+            f["lineas"] = self._consultar(
+                "SELECT LTRIM(RTRIM(Referencia)) AS Referencia, Total, OrdenCompra, Estado "
+                "FROM CPRO_ContrasenasDetalle WITH (NOLOCK) WHERE Contrasena = ? ORDER BY IdDetalle", (f["Contrasena"],))
+        return filas
+
+    def _sap_empresa(self, id_empresa: int) -> str | None:
+        """Prefijo ``[servidor].[base].dbo`` del SAP de la empresa (servidor vinculado de STOD), o ``None``."""
+        empresa = self._consultar("SELECT Servidor, Base_Datos FROM CPRO_Empresa WHERE Id_Empresa = ?", (id_empresa,))
+        if not empresa:
+            return None
+        servidor, base = str(empresa[0]["Servidor"] or "").strip(), str(empresa[0]["Base_Datos"] or "").strip()
+        # Vienen de CPRO_Empresa y se usan como identificadores: se validan antes.
+        if not re.fullmatch(r"[\w.\-]+", servidor) or not re.fullmatch(r"[\w.\-]+", base):
+            raise ValueError(f"Servidor o base de SAP no válidos para la empresa {id_empresa}")
+        return f"[{servidor}].[{base}].dbo"
+
+    def creadores_de_ocs(self, ocs, id_empresa: int) -> list[str]:
+        """Usuarios de SAP («OC realizada por») que crearon esas OC."""
+        ocs = sorted({int(oc) for oc in ocs if re.fullmatch(r"[0-9]{1,9}", str(oc or ""))})
+        sap = self._sap_empresa(id_empresa) if ocs else None
+        if not sap:
+            return []
+        filas = self._consultar(
+            f"SELECT DISTINCT U.U_NAME FROM {sap}.OPOR O WITH (NOLOCK) "
+            f"INNER JOIN {sap}.OUSR U WITH (NOLOCK) ON U.USERID = O.UserSign "
+            f"WHERE O.DocNum IN ({','.join('?' * len(ocs))})", ocs)
+        return sorted({str(f["U_NAME"]).strip() for f in filas if str(f["U_NAME"] or "").strip()})

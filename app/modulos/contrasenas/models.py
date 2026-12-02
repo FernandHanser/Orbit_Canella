@@ -73,3 +73,40 @@ class Autorizador(db.Model):
     id = db.Column(db.Integer)
     persona = db.Column(db.Unicode(100), nullable=False)
     gerente = db.Column("autorizador_stod", db.Unicode(200), nullable=False)
+
+
+class CambioAutorizador(db.Model):
+    """Historial de los cambios de autorizador hechos desde el módulo: STOD solo guarda el último."""
+
+    __tablename__ = "CONTRASENAS_CAMBIOS_AUTORIZADOR"
+    __table_args__ = (db.PrimaryKeyConstraint("id", name="PK_CONTRASENAS_CAMBIOS_AUTORIZADOR"),)
+
+    id = db.Column(db.Integer)
+    contrasena = db.Column(db.Unicode(30), nullable=False)          # "A-87768"
+    id_contrasena = db.Column(db.Integer, nullable=False)           # id interno de STOD
+    id_empresa = db.Column(db.Integer)
+    proveedor = db.Column(db.Unicode(200))
+    autorizador_anterior = db.Column(db.Unicode(200))
+    autorizador_nuevo = db.Column(db.Unicode(200), nullable=False)
+    personas = db.Column(db.Unicode(500))                            # asignaciones de Autorizadores actualizadas
+    equipo = db.Column(db.Unicode(60))                               # usuario de ORBIT y su equipo
+    fecha = db.Column(_FECHA, default=lambda: reglas.a_hora_local(datetime.now(timezone.utc).replace(tzinfo=None)))
+
+
+class AnulacionContrasena(db.Model):
+    """Historial de las anulaciones hechas desde el módulo: STOD solo guarda la última en el maestro."""
+
+    __tablename__ = "CONTRASENAS_ANULACIONES"
+    __table_args__ = (db.PrimaryKeyConstraint("id", name="PK_CONTRASENAS_ANULACIONES"),)
+
+    id = db.Column(db.Integer)
+    contrasena = db.Column(db.Unicode(30), nullable=False)
+    id_contrasena = db.Column(db.Integer, nullable=False)
+    id_empresa = db.Column(db.Integer)
+    proveedor = db.Column(db.Unicode(200))
+    total = db.Column(db.Unicode(40))                                # "Q 2,448.67"
+    autorizador = db.Column(db.Unicode(200))
+    motivo = db.Column(db.Unicode(250), nullable=False)
+    log_id = db.Column(db.Integer)                                   # solicitud del módulo, si la generó el robot
+    equipo = db.Column(db.Unicode(60))
+    fecha = db.Column(_FECHA, default=lambda: reglas.a_hora_local(datetime.now(timezone.utc).replace(tzinfo=None)))

@@ -13,7 +13,7 @@ from app.core.registro import DefinicionModulo
 
 from . import models  # noqa: F401  (registra las tablas para las migraciones)
 from .views import bp
-from . import autorizadores, terceros  # noqa: F401,E402  (registran la configuración en el Blueprint)
+from . import acciones, autorizadores, terceros  # noqa: F401,E402  (registran sus pantallas en el Blueprint)
 
 MODULO = DefinicionModulo(
     id="contrasenas",

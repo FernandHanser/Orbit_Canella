@@ -264,3 +264,23 @@ def gerente_a_pendientes(stod: FuenteStod, mapeo) -> list[int]:
         s.validacion = json.dumps(validacion, ensure_ascii=False, default=str)
         actualizadas.append(s.id)
     return actualizadas
+
+
+def asignar_gerente(usuario_sap: str, gerente: str, mapeo) -> str:
+    """Deja a quien hizo la OC con el nuevo gerente en Autorizadores (como _asignar_gerente del prototipo). Si ya
+    está registrado se actualiza; si tiene varios gerentes, se le agrega este sin perder los otros; si no está,
+    se agrega con su nombre ("COMPRAS - Ana López" → "Ana López"). Devuelve el nombre con que quedó (sin commit)."""
+    from app.extensions import db
+    from .models import Autorizador
+    existentes = reglas.asignaciones_de(usuario_sap, mapeo)
+    if len({m.gerente for m in existentes}) > 1:
+        if not any(m.gerente == gerente for m in existentes):
+            db.session.add(Autorizador(persona=existentes[0].persona, gerente=gerente))
+        return existentes[0].persona
+    for m in existentes:
+        m.gerente = gerente
+    if existentes:
+        return ", ".join(m.persona for m in existentes)
+    persona = usuario_sap.rsplit(" - ", 1)[-1].strip() or usuario_sap.strip()
+    db.session.add(Autorizador(persona=persona, gerente=gerente))
+    return persona

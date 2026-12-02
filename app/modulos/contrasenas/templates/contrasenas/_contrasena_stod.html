@@ -1,0 +1,28 @@
+{# Datos de una contraseña de STOD (cambiar autorizador y anular). Recibe `r`. #}
+<dl class="row mb-0">
+  <dt class="col-sm-3">Empresa</dt><dd class="col-sm-9">{{ (r.Empresa or "")|trim or r.IdEmpresa }}</dd>
+  <dt class="col-sm-3">Proveedor</dt><dd class="col-sm-9">{{ r.Proveedor }} {{ r.Nombre }}</dd>
+  <dt class="col-sm-3">Autorizador</dt><dd class="col-sm-9">{{ r.Autorizador }} - {{ (r.AutorizadorNombre or "")|trim }}</dd>
+  <dt class="col-sm-3">Fecha</dt><dd class="col-sm-9">{{ r.Fecha.strftime("%d/%m/%Y") if r.Fecha else "—" }} · creada por {{ (r.Usuario or "")|trim }}</dd>
+  <dt class="col-sm-3">Estado</dt>
+  <dd class="col-sm-9">
+    {% if (r.Estado or "")|trim == "P" %}<span class="badge bg-green-lt">Vigente</span>
+    {% else %}<span class="badge bg-red-lt">Anulada</span>
+      {% if r.Anu_Descripcion %}<span class="small text-secondary ms-2">{{ r.Anu_Descripcion }}{% if r.Anu_Fecha %} · {{ r.Anu_Fecha.strftime("%d/%m/%Y") }}{% endif %}</span>{% endif %}
+    {% endif %}
+  </dd>
+</dl>
+<div class="table-responsive mt-2">
+  <table class="table table-sm table-vcenter">
+    <thead><tr><th>Factura</th><th>OC</th><th class="text-end">Total</th><th>Estado</th></tr></thead>
+    <tbody>
+      {% for l in r.lineas %}
+        <tr>
+          <td>{{ l.Referencia }}</td><td>{{ l.OrdenCompra or "—" }}</td>
+          <td class="text-end">{{ (r.Moneda or "")|trim }} {{ "{:,.2f}".format(l.Total or 0) }}</td>
+          <td>{{ {0: "Pendiente", 1: "Autorizada", 2: "Provisionada"}.get(l.Estado|int, l.Estado) }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

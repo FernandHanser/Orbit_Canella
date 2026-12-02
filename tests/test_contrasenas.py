@@ -16,12 +16,29 @@ from app.core.logs import buscar_logs
 from app.extensions import db
 from app.modulos.contrasenas import configuracion, consulta, reglas, views
 from app.modulos.contrasenas.stod import StodNoDisponible, StodPruebas
-from app.modulos.contrasenas.models import Autorizador, ProveedorTercero, Solicitud
+from app.modulos.contrasenas.models import (AnulacionContrasena, Autorizador, CambioAutorizador, ProveedorTercero,
+                                           Solicitud)
+from app.modulos.contrasenas.stod_escritura import EscrituraBloqueada
 
 from .conftest import contar_consultas, crear_usuario
 from .test_migraciones import app_vacia  # noqa: F401  (hub sin tablas: las crean las migraciones)
 
 INICIO = "/m/contrasenas/"
+
+
+@pytest.fixture(autouse=True)
+def sin_stod_real(monkeypatch):
+    """El .env se carga al iniciar el hub: sin esto, una prueba podría conectarse a STOD de pruebas con
+    credenciales reales y escribir (el 02/12/2026 una prueba anuló así la contraseña VE-3342)."""
+    import os
+    from app.modulos.contrasenas import stod as stod_mod, stod_escritura
+    for nombre in [n for n in os.environ if n.startswith("CONTRASENAS_STOD_")]:
+        monkeypatch.delenv(nombre)
+
+    def prohibido(*_a, **_k):
+        raise AssertionError("Una prueba intentó conectarse a STOD de verdad.")
+    monkeypatch.setattr(stod_mod, "_conectar_pyodbc", prohibido)
+    monkeypatch.setattr(stod_escritura, "_conectar_pyodbc", prohibido)
 TABLA = "CONTRASENAS_SOLICITUDES"
 REVISION_ANTERIOR = "c2e8b5a41f07"
 
@@ -1152,3 +1169,174 @@ def test_sin_stod_se_avisa_y_no_se_valida(app, entrar_como, monkeypatch):
     assert "No se pudo leer de STOD" in c.get(AUTORIZADORES).get_data(as_text=True)
     c.post(f"{AUTORIZADORES}/agregar", data={"persona": "X", "gerente": "CUALQUIERA"})
     assert Autorizador.query.one().gerente == "CUALQUIERA"
+
+
+# ================================================================ acciones en STOD de pruebas: cambiar autorizador y anular
+
+CAMBIAR = "/m/contrasenas/cambiar-autorizador"
+ANULAR = "/m/contrasenas/anular"
+
+
+def _contrasena_stod(ident=91234, estado="P", lineas_estado=(0, 0), autorizador=15):
+    return {"Contrasena": ident, "IdEmpresa": 1, "Empresa": "CANELLA S.A.", "Serie": "A", "Numero": 87927, "Estado": estado,
+            "Fecha": datetime(2026, 12, 1), "Proveedor": "5596357-9", "Nombre": "DISTRIBUIDORA", "Moneda": "Q",
+            "Usuario": "ROBOT_STOD", "Autorizador": autorizador, "AutorizadorNombre": "ANA LOPEZ - COMPRAS",
+            "Anu_Descripcion": None, "Anu_Fecha": None, "Anu_Usuario": None,
+            "lineas": [{"Referencia": f"F{i}", "Total": 100.0, "OrdenCompra": 42017333, "Estado": e}
+                       for i, e in enumerate(lineas_estado)]}
+
+
+class StodAcciones(StodGerentes):
+    def __init__(self, contrasenas=(), creadores=(), **kw):
+        super().__init__(**kw)
+        self.por_numero, self.creadores = list(contrasenas), list(creadores)
+
+    def contrasenas_por_numero(self, serie, numero):
+        return [dict(c, lineas=list(c["lineas"])) for c in self.por_numero]
+
+    def creadores_de_ocs(self, ocs, id_empresa):
+        return self.creadores
+
+
+class GrabadorFalso:
+    def __init__(self, error=None):
+        self.llamadas, self.error = [], error
+
+    def cambiar_autorizador(self, contrasena_id, autorizador, usuario):
+        self.llamadas.append(("cambiar", contrasena_id, autorizador, usuario))
+        if self.error:
+            raise EscrituraBloqueada(self.error)
+        return {"anterior": 15, "nuevo": autorizador, "nombre_nuevo": "LUIS PAZ - VENTAS"}
+
+    def anular_contrasena(self, contrasena_id, motivo, usuario):
+        self.llamadas.append(("anular", contrasena_id, motivo, usuario))
+        if self.error:
+            raise EscrituraBloqueada(self.error)
+        return {"contrasena": "A-87927", "fecha": datetime(2026, 12, 2)}
+
+
+@pytest.fixture
+def stod_acciones(monkeypatch):
+    estado = SimpleNamespace(stod=StodAcciones(contrasenas=[_contrasena_stod()], creadores=["COMPRAS - Julissa Gomez"]),
+                             grabador=GrabadorFalso())
+    monkeypatch.setattr(views, "fuente_stod", lambda: estado.stod)
+    monkeypatch.setattr(views, "fuente_grabador", lambda: estado.grabador)
+    return estado
+
+
+@pytest.mark.parametrize("nivel", ["supervisa", "opera"])
+def test_cambiar_y_anular_son_solo_para_quien_administra(app, entrar_como, stod_acciones, nivel):
+    c = entrar_como(_con_nivel(nivel))
+    for ruta in (CAMBIAR, ANULAR):
+        assert c.get(ruta).status_code == 403 and c.post(ruta).status_code == 403
+    assert stod_acciones.grabador.llamadas == []
+
+
+def test_buscar_una_contrasena_para_cambiar_su_autorizador(app, administra, stod_acciones):
+    html = administra.get(f"{CAMBIAR}?serie=a&numero=87927").get_data(as_text=True)
+    for texto in ("Contraseña A-87927", "DISTRIBUIDORA", "ANA LOPEZ - COMPRAS", "LUIS PAZ - VENTAS",
+                  "COMPRAS - Julissa Gomez", "no está en Autorizadores", "data-confirmar-titulo"):
+        assert texto in html, texto
+
+
+@pytest.mark.parametrize("contrasenas, aviso", [
+    ([_contrasena_stod(), _contrasena_stod(ident=2)], "está repetido en STOD"),
+    ([_contrasena_stod(estado="A")], "está anulada"),
+    ([_contrasena_stod(lineas_estado=(0, 1))], "autorizadas o provisionadas"),
+])
+def test_cambiar_autorizador_se_bloquea_como_el_prototipo(app, administra, stod_acciones, contrasenas, aviso):
+    stod_acciones.stod.por_numero = contrasenas
+    html = administra.get(f"{CAMBIAR}?serie=A&numero=87927").get_data(as_text=True)
+    assert aviso in html and 'name="autorizador"' not in html
+
+
+def test_cambiar_autorizador_graba_registra_y_actualiza_la_solicitud(app, administra, stod_acciones):
+    _detallada(ident=8)   # su validacion.stod.contrasena es 91234
+    r = administra.post(CAMBIAR, data={"serie": "A", "numero": "87927", "contrasena_id": "91234", "autorizador": "20",
+                                       "anterior": "15 - ANA", "persona": ["COMPRAS - Julissa Gomez"]},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "cambiado a LUIS PAZ - VENTAS en STOD de pruebas" in r
+    assert stod_acciones.grabador.llamadas == [("cambiar", 91234, 20, "ROBOT_STOD")]
+    h = CambioAutorizador.query.one()
+    assert (h.contrasena, h.autorizador_nuevo, h.personas) == ("A-87927", "20 - LUIS PAZ - VENTAS", "Julissa Gomez")
+    assert h.equipo.startswith("jefa_teso")
+    assert [(m.persona, m.gerente) for m in Autorizador.query.all()] == [("Julissa Gomez", "LUIS PAZ - VENTAS")]
+    v = json.loads(db.session.get(Solicitud, 8).validacion)
+    assert v["correcciones"]["autorizador_codigo"] == "20"
+    assert "contrasenas.stod.autorizador_cambiado" in {e["evento"] for e in _eventos(app)}
+
+
+def test_si_stod_rechaza_el_cambio_no_se_registra_nada(app, administra, stod_acciones):
+    stod_acciones.grabador.error = "El autorizador elegido no está activo en la empresa de la contraseña."
+    r = administra.post(CAMBIAR, data={"serie": "A", "numero": "87927", "contrasena_id": "91234", "autorizador": "20"},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "No se cambió el autorizador (no quedó nada a medias)" in r and "no está activo" in r
+    assert CambioAutorizador.query.count() == 0
+
+
+def test_anular_pide_motivo_graba_y_deja_la_solicitud_anulada(app, administra, stod_acciones, tmp_path):
+    (tmp_path / "Contrasena_STOD_A-87927.pdf").write_bytes(b"%PDF-1.4")
+    _detallada(ident=9, carpeta=str(tmp_path))
+    r = administra.post(ANULAR, data={"serie": "A", "numero": "87927", "contrasena_id": "91234", "motivo": ""},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "Escriba el motivo" in r and stod_acciones.grabador.llamadas == []
+    r = administra.post(ANULAR, data={"serie": "A", "numero": "87927", "contrasena_id": "91234", "motivo": "Factura duplicada"},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "A-87927 anulada en STOD de pruebas" in r and "#9 quedó como ANULADA" in r
+    assert stod_acciones.grabador.llamadas == [("anular", 91234, "Factura duplicada", "ROBOT_STOD")]
+    s = db.session.get(Solicitud, 9)
+    assert s.estado_contrasena == "ANULADA" and json.loads(s.validacion)["anulaciones"][0]["motivo"] == "Factura duplicada"
+    assert (tmp_path / "Contrasena_STOD_A-87927_ANULADA.pdf").exists()
+    a = AnulacionContrasena.query.one()
+    assert (a.contrasena, a.total, a.log_id) == ("A-87927", "Q 200.00", 9)
+
+
+@pytest.mark.parametrize("contrasenas, aviso", [
+    ([_contrasena_stod(estado="A")], "ya está anulada"),
+    ([_contrasena_stod(lineas_estado=(2,))], "autorizadas o provisionadas"),
+    ([_contrasena_stod(lineas_estado=())], "No tiene facturas pendientes"),
+])
+def test_anular_se_bloquea_como_el_prototipo(app, administra, stod_acciones, contrasenas, aviso):
+    stod_acciones.stod.por_numero = contrasenas
+    html = administra.get(f"{ANULAR}?serie=A&numero=87927").get_data(as_text=True)
+    assert aviso in html and 'name="motivo"' not in html
+
+
+def test_numero_mal_escrito_o_inexistente(app, administra, stod_acciones):
+    assert "Escriba la serie y el número" in administra.get(f"{ANULAR}?serie=A&numero=x").get_data(as_text=True)
+    stod_acciones.stod.por_numero = []
+    assert "No existe la contraseña A-1 en STOD" in administra.get(f"{ANULAR}?serie=A&numero=1").get_data(as_text=True)
+
+
+class _ConexionEscritura:
+    def __init__(self, servidor):
+        self.servidor, self.autocommit, self.ejecutadas, self.cerrada = servidor, True, [], False
+
+    def cursor(self):
+        conexion = self
+
+        class Cursor:
+            description = None
+
+            def execute(self, sql, params=()):
+                conexion.ejecutadas.append(sql)
+
+            def fetchone(self):
+                return conexion.servidor
+
+        return Cursor()
+
+    def close(self):
+        self.cerrada = True
+
+
+def test_el_grabador_solo_escribe_en_stod_de_pruebas(config_stod):
+    from app.modulos.contrasenas.stod_escritura import GrabadorStodPruebas
+    otro = configuracion.ConfiguracionStod(servidor="128.1.200.180", base="STOD_SAPBONE", usuario="u", contrasena="c")
+    with pytest.raises(EscrituraBloqueada, match="no es el de STOD de pruebas"):
+        GrabadorStodPruebas(otro, conectar=lambda *a: pytest.fail("no debe conectarse")).anular_contrasena(1, "x", "R")
+    pruebas = configuracion.ConfiguracionStod(servidor="128.1.200.70", base="STOD_SAPBONE", usuario="u", contrasena="c")
+    conexion = _ConexionEscritura(("SRV-PRODUCCION", "STOD_SAPBONE"))
+    with pytest.raises(EscrituraBloqueada, match="no es la base de STOD de pruebas"):
+        GrabadorStodPruebas(pruebas, conectar=lambda *a: conexion).cambiar_autorizador(1, 20, "R")
+    assert not any("EXEC" in sql for sql in conexion.ejecutadas) and conexion.cerrada
