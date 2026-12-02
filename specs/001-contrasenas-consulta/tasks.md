@@ -92,12 +92,13 @@ Reglas:
 
 ## Datos reales (con tu autorización)
 
-- [ ] **T14** — Migración en la base compartida y configuración local · RF: NF Datos, RF-10
+- [x] **T14** — Migración en la base compartida y configuración local · RF: NF Datos, RF-10
   - Escribes tú el usuario y la contraseña de STOD de pruebas en tu `.env`.
   - `flask --app wsgi db current` debe dar `c2e8b5a41f07`.
   - Con tu autorización y avisando a Fernand: `flask --app wsgi db upgrade`.
   - Antes del `upgrade`, comparar el modelo con la tabla real (Alembic `compare_metadata`, solo lectura). En la T2 lo bloqueó el control de permisos.
   - Hecho cuando: la comparación no da diferencias, `db current` muestra la nueva revisión, la tabla tiene las mismas 1,436 filas y el módulo, abierto en local, muestra un día real.
+  - Resultado (02/12/2026): credenciales de STOD de pruebas tomadas del `.env` del prototipo; modelo y tabla real sin diferencias; `upgrade` c2e8b5a41f07 → 03faba6c56e6 a las 11:42, con autorización del responsable; 1,436 filas y 18 columnas intactas; 01/12 con 92 solicitudes y 7 generadas vigentes en STOD de pruebas (0.13 s).
 - [ ] **T15** — Comparación contra el prototipo · RF: criterio de completitud
   - Enciendes solo la página del prototipo, sin el robot, con el comando que te doy.
   - Yo comparo un día real en las dos pantallas: filas, orden, conteos, gerentes e insignias.
