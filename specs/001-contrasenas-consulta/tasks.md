@@ -99,11 +99,12 @@ Reglas:
   - Antes del `upgrade`, comparar el modelo con la tabla real (Alembic `compare_metadata`, solo lectura). En la T2 lo bloqueó el control de permisos.
   - Hecho cuando: la comparación no da diferencias, `db current` muestra la nueva revisión, la tabla tiene las mismas 1,436 filas y el módulo, abierto en local, muestra un día real.
   - Resultado (02/12/2026): credenciales de STOD de pruebas tomadas del `.env` del prototipo; modelo y tabla real sin diferencias; `upgrade` c2e8b5a41f07 → 03faba6c56e6 a las 11:42, con autorización del responsable; 1,436 filas y 18 columnas intactas; 01/12 con 92 solicitudes y 7 generadas vigentes en STOD de pruebas (0.13 s).
-- [ ] **T15** — Comparación contra el prototipo · RF: criterio de completitud
+- [x] **T15** — Comparación contra el prototipo · RF: criterio de completitud
   - Enciendes solo la página del prototipo, sin el robot, con el comando que te doy.
   - Yo comparo un día real en las dos pantallas: filas, orden, conteos, gerentes e insignias.
   - Al terminar se cierra.
   - Hecho cuando: las diferencias son cero, o cada diferencia está explicada y aprobada por ti.
+  - Resultado (02/12/2026, la página la encendió Claude sin el robot y la apagó al terminar): **0 diferencias** en 1,423 solicitudes del 05/11 al 02/12 y en los días 24/11, 27/11, 30/11, 01/12 y 02/12 (filas, orden, estado, insignias, conteos, mixtos y gerentes con sus números). No se agregó ninguna solicitud. Diferencias de comportamiento fuera de los datos: en el prototipo las tarjetas filtran al hacer clic y el filtro de gerente se aplica al elegirlo; en ORBIT hace falta pulsar Filtrar.
 
 ## Publicación (cuando lo pidas)
 
