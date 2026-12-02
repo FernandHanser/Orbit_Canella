@@ -811,3 +811,30 @@ def test_quien_supervisa_no_ve_ningun_boton_de_accion(app, entrar_como, stod_vis
 def test_volver_a_otro_sitio_regresa_al_inicio_del_modulo(app, tesoreria, volver):
     html = tesoreria.get(_detallada(), query_string={"volver": volver}).get_data(as_text=True)
     assert re.search(r'href="/m/contrasenas/"[^>]*>\s*<i class="ti ti-arrow-left', html)
+
+
+# ---------------------------------------------------------------- gerente en el detalle (RF-14, RF-15; QA de la T13)
+
+def test_el_detalle_muestra_el_mismo_gerente_que_la_lista(app, tesoreria, monkeypatch):
+    vigente = dict(VIGENTE, Contrasena=91234, Autorizador=20, AutorizadorNombre="LUIS PAZ - VENTAS")
+    monkeypatch.setattr(views, "fuente_stod", lambda: StodSimulado({91234: vigente}))
+    html = tesoreria.get(_detallada()).get_data(as_text=True)
+    assert "LUIS PAZ - VENTAS" in html and "En la propuesta: ANA LOPEZ - COMPRAS" in html
+
+
+def test_el_cambio_de_gerente_se_ve_con_su_nombre(app, tesoreria, monkeypatch):
+    stod = StodSimulado(autorizadores={1: [{"Autorizador": 30, "Nombre": "Marta Ruiz - Taller"}]})
+    monkeypatch.setattr(views, "fuente_stod", lambda: stod)
+    propuesta = dict(PROPUESTA_COMPLETA, encabezado=dict(PROPUESTA_COMPLETA["encabezado"], id_empresa=1))
+    url = _detallada(estado_contrasena="PENDIENTE", propuesta=json.dumps(propuesta),
+                     validacion=json.dumps({"correcciones": {"autorizador_codigo": 30}, "fecha": "2026-12-01T11:00:00"}))
+    html = tesoreria.get(url).get_data(as_text=True)
+    assert "Gerente cambiado a MARTA RUIZ - TALLER" in html
+    assert "En la propuesta: ANA LOPEZ - COMPRAS" in html
+
+
+def test_si_stod_no_responde_el_detalle_usa_el_gerente_de_la_propuesta_y_avisa(app, tesoreria, monkeypatch):
+    monkeypatch.setattr(views, "fuente_stod", lambda: StodSimulado(caido=True))
+    html = tesoreria.get(_detallada()).get_data(as_text=True)
+    assert "ANA LOPEZ - COMPRAS" in html and consulta.AVISO_STOD in html
+    assert "En la propuesta:" not in html

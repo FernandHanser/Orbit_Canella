@@ -49,5 +49,6 @@ def detalle(solicitud_id: int):
         validacion=validacion, validacion_ilegible=bool(s.validacion) and validacion is None,
         insignia=reglas.insignia_contrasena(s.estado_contrasena, s.propuesta, s.validacion),
         numero=reglas.numero_contrasena(s.validacion), nivel_alerta=reglas.nivel_alerta,
+        gerente=consulta.gerente_del_detalle(s, fuente_stod),
         fecha=reglas.fecha_legible,
         volver=reglas.volver_seguro(request.args.get("volver"), inicio_modulo, inicio_modulo))

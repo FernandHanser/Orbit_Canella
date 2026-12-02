@@ -86,7 +86,7 @@ Reglas:
   - Sección en `docs/GLOSARIO.md`.
   - Estado en `docs/PLAN_INTEGRACION_CONTRASENAS.md`, `docs/overview.md` y `README.md`.
   - Hecho cuando: pasan `test_scripts.py` y `test_comentarios.py`, y las guías enlazan la spec.
-- [ ] **T13** — QA completo · RF: todos
+- [x] **T13** — QA completo · RF: todos
   - `python -m pytest`, e2e, revisión con el skill `qa-orbit` en escritorio y celular, en tema claro y oscuro, y `python -m graphify update .`.
   - Hecho cuando: el informe de QA no tiene hallazgos bloqueantes.
 

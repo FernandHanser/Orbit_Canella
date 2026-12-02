@@ -92,10 +92,12 @@ Es el primer paso del traslado. **Esta entrega no cambia nada:**
   - Su encabezado: empresa, proveedor, gerente, moneda y fecha de cheque.
   - Sus líneas: factura, OC y monto, con el total.
   - Sus alertas, cada una con su nivel.
+
+  El gerente del encabezado DEBERÁ ser el mismo con el que la solicitud aparece en la lista (RF-10), con su nombre. SI es distinto del que traía la propuesta, ENTONCES DEBERÁ indicar también el de la propuesta original.
 - **RF-15:** DONDE la solicitud tenga validación registrada, el sistema DEBERÁ mostrar:
   - Cuándo se validó.
   - Si la emisión fue manual o automática.
-  - Las correcciones hechas.
+  - Las correcciones hechas. Un cambio de gerente se muestra con el nombre del gerente, no solo con su código.
   - Si se generó, la serie y el número de la contraseña en STOD.
 
   En las validaciones hechas en el prototipo, en lugar de una persona DEBERÁ mostrar el equipo registrado, con la indicación «sin usuario: registrado antes de ORBIT».
@@ -108,7 +110,7 @@ Es el primer paso del traslado. **Esta entrega no cambia nada:**
   - Mientras el prototipo siga apagado, nadie más escribe en ellas.
 - **Frontera crítica:** STOD solo se consulta para leer, y únicamente para el gerente vigente y el nombre del gerente (RF-10).
 - **Rendimiento:** la lista va paginada. Con un día típico (unas 170 solicitudes) responde en menos de 3 segundos, incluida la consulta a STOD.
-- **Consistencia:** la interfaz sigue el aspecto y los patrones del hub (tablas, filtros, paginación, estados) y funciona en tema claro y oscuro.
+- **Consistencia:** la interfaz sigue el aspecto y los patrones del hub (tablas, filtros, paginación, estados). ORBIT no tiene tema oscuro.
 - **Horas:** todas las horas se ven en la hora de Guatemala.
 
 ## Casos límite
@@ -154,3 +156,5 @@ conservando todas sus validaciones.
 - P: ¿Qué pasa si STOD no responde? → R: Como el prototipo: las generadas quedan sin gerente y se avisa, en lenguaje claro (RF-19).
 - P: ¿Se registra también quién ve la lista? → R: Sí, sirve como log (RF-18).
 - P: ¿Cómo se compara contra el prototipo, que está apagado? → R: El responsable enciende solo su página, sin el robot, en su equipo y por un rato. Claude compara el mismo día en las dos pantallas.
+- P (QA, T13): ¿Qué gerente muestra el detalle? → R: El mismo que la lista, con su nombre; si cambió, también el de la propuesta original. Un cambio de gerente en las correcciones se ve con su nombre (RF-14, RF-15).
+- P (QA, T13): ¿Tema oscuro? → R: ORBIT no lo tiene; se quita del requisito de consistencia.

@@ -199,7 +199,7 @@ gerentes_de(filas, stod):
 | RF-9, RF-10 | `reglas.gerentes_de`, `stod.py`; pruebas con STOD simulado |
 | RF-11 | `reglas.contar_correos`; prueba con mixtos |
 | RF-12 | parámetro `volver`; prueba |
-| RF-13 a RF-16 | `detalle.html`; pruebas de detalle, incluido el JSON ilegible |
+| RF-13 a RF-16 | `detalle.html` y `consulta.gerente_del_detalle` (mismo gerente que la lista, agregado tras el QA de la T13); pruebas de detalle, incluido el JSON ilegible |
 | RF-17 | `views.detalle` emite el evento; prueba con `caplog` |
 | RF-18 | `views.inicio` emite `contrasenas.lista.consultada` con el rango y los filtros; prueba con `caplog` |
 | RF-19 | `stod.py` y `consulta`; prueba con STOD caído |

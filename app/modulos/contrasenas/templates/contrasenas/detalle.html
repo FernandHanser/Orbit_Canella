@@ -8,6 +8,11 @@
 {% endblock %}
 {% block contenido %}
 {% set e = (propuesta or {}).get("encabezado") or {} %}
+{% if gerente.aviso %}
+<div class="alert alert-warning" role="status">
+  <div class="d-flex"><i class="ti ti-plug-connected-x alert-icon"></i><div>{{ gerente.aviso }}</div></div>
+</div>
+{% endif %}
 <div class="row row-cards">
 
   <div class="col-lg-4">
@@ -51,7 +56,8 @@
           <dl class="row mb-0">
             <dt class="col-sm-3">Empresa</dt><dd class="col-sm-9">{{ e.empresa or "—" }}</dd>
             <dt class="col-sm-3">Proveedor</dt><dd class="col-sm-9">{{ e.proveedor_nombre or "—" }} <span class="text-secondary">{{ e.proveedor_nit or "" }}</span></dd>
-            <dt class="col-sm-3">Gerente</dt><dd class="col-sm-9">{{ e.autorizador_nombre or ("Autorizador " ~ e.autorizador_codigo if e.autorizador_codigo else "—") }}</dd>
+            <dt class="col-sm-3">Gerente</dt><dd class="col-sm-9">{{ gerente.actual[1] if gerente.actual else "—" }}
+              {% if gerente.cambio %}<div class="small text-secondary">En la propuesta: {{ gerente.propuesta[1] }}</div>{% endif %}</dd>
             <dt class="col-sm-3">Moneda</dt><dd class="col-sm-9">{{ e.moneda or "—" }}</dd>
             <dt class="col-sm-3">Fecha de cheque</dt><dd class="col-sm-9">{{ fecha(e.fecha_cheque) }}</dd>
           </dl>
@@ -111,7 +117,7 @@
             {% if c %}
               <dt class="col-sm-3">Correcciones</dt>
               <dd class="col-sm-9">
-                {% if c.autorizador_codigo %}<div>Gerente cambiado a {{ c.autorizador_codigo }}</div>{% endif %}
+                {% if c.autorizador_codigo %}<div>Gerente cambiado a {{ gerente.actual[1] if gerente.actual and gerente.actual[0]|string == c.autorizador_codigo|string else c.autorizador_codigo }}</div>{% endif %}
                 {% if c.fecha_cheque %}<div>Fecha de cheque: {{ fecha(c.fecha_cheque) }}</div>{% endif %}
                 {% if c.lineas_quitadas %}<div>Facturas quitadas: {{ c.lineas_quitadas|join(", ") }}</div>{% endif %}
                 {% if c.revisado %}<div>Alertas marcadas como revisadas el {{ fecha(c.revisado) }}</div>{% endif %}
