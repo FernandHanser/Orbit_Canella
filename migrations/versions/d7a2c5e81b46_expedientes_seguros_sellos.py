@@ -1,6 +1,6 @@
 """expedientes_seguros: sellos de aseguradora en los documentos del paquete
 
-Spec 002-sellos-documentos. Cada aseguradora puede definir un sello (rótulos y columnas) y cada
+Spec 003-sellos-documentos. Cada aseguradora puede definir un sello (rótulos y columnas) y cada
 documento del checklist dice si lo lleva. Se siembran los tres sellos de las facturas selladas a
 mano (La Ceiba, Rural y Universales) con «Factura original» marcada; si alguna de esas
 aseguradoras no existe en la base, se omite. El paquete guarda los sellos puestos como evidencia.

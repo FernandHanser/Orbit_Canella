@@ -1,4 +1,4 @@
-/* Sello de aseguradora en el visor (spec 002).
+/* Sello de aseguradora en el visor (spec 003).
  *
  * Cada página sellada guarda su sello en un campo oculto del formulario (sello_<n>, sello_factura)
  * como JSON {x, y, valores}: x e y son la esquina superior izquierda, en fracción de la hoja tal

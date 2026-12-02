@@ -1,6 +1,6 @@
-# 002 · Tareas: sellos de aseguradora
+# 003 · Tareas: sellos de aseguradora
 
-Plan: [plan.md](plan.md). Va después de la spec 001, porque su migración se encadena a la de 001.
+Plan: [plan.md](plan.md). Va después de la spec 002, porque su migración se encadena a la de 002.
 Una tarea a la vez, empezando por la prueba; se marca `[x]` cuando `python -m pytest` pasa.
 
 - [x] **T1 · Modelos y migración con datos iniciales** (RF-1, RF-2, RF-3, RF-13)

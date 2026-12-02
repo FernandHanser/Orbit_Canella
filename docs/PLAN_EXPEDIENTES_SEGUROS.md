@@ -228,7 +228,7 @@ matriz debe conciliarlo.
 
 ## Firma del correo (02/12/2026)
 
-Spec: [specs/001-firma-correo](../specs/001-firma-correo/spec.md).
+Spec: [specs/002-firma-correo](../specs/002-firma-correo/spec.md).
 
 - **Cada persona tiene su firma.** Se llena en **Mi firma**, el botón del inicio del módulo. Los
   datos son nombre, puesto, móvil (opcional), PBX, extensión (opcional), correo y dirección.
@@ -255,7 +255,7 @@ Spec: [specs/001-firma-correo](../specs/001-firma-correo/spec.md).
 
 ## Sellos de aseguradora (02/12/2026)
 
-Spec: [specs/002-sellos-documentos](../specs/002-sellos-documentos/spec.md). Reemplaza el sello
+Spec: [specs/003-sellos-documentos](../specs/003-sellos-documentos/spec.md). Reemplaza el sello
 de hule que Caja ponía a mano en la factura antes de escanearla.
 
 - **Qué es:** un recuadro con rótulos en mayúsculas y, sobre una línea, lo que Caja escribe, en

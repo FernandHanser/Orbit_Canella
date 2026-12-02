@@ -1,6 +1,6 @@
 """Firma del correo: «Mi firma» (cada usuario la suya) y el logo, único, que sube quien administra.
 
-La firma es de quien envía (spec 001): no hay ruta con el id de otro usuario, así nadie ve ni
+La firma es de quien envía (spec 002): no hay ruta con el id de otro usuario, así nadie ve ni
 cambia la firma de otra persona.
 """
 from __future__ import annotations

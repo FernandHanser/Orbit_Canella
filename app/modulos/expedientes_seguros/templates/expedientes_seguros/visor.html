@@ -57,7 +57,7 @@
   <input type="hidden" name="ceco" value="{{ ceco }}">
   <input type="hidden" name="abierto_en" value="{{ abierto_en }}">
   {% if sello %}
-    {# El sello con que se abrió el visor: vale ese aunque se cambie mientras se arma (spec 002). #}
+    {# El sello con que se abrió el visor: vale ese aunque se cambie mientras se arma (spec 003). #}
     <input type="hidden" name="sello_definicion" value="{{ sello|tojson|forceescape }}"
            data-sello-aseguradora="{{ llamada.aseguradora_nombre }}">
     <input type="hidden" name="sello_factura" value="{{ sellos_enviados.get('sello_factura', '') }}" data-sello-campo="factura">

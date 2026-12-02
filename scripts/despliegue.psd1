@@ -39,5 +39,9 @@
         CORREO_SMTP_CONTRASENA = '${EXPEDIENTES_SMTP_CONTRASENA}'
         CORREO_REMITENTE      = '"ORBIT Canella <automatizacionescaja@canella.com.gt>"'
         HUB_URL_PUBLICA       = 'https://128.1.200.70:8443'
+        # Contrasenas: STOD de pruebas, solo lectura. Usuario y contrasena van a mano en el .env del
+        # servidor (CONTRASENAS_STOD_USUARIO / _CONTRASENA): son secretos y este archivo se versiona.
+        CONTRASENAS_STOD_SERVIDOR = '128.1.200.70'
+        CONTRASENAS_STOD_BASE     = 'STOD_SAPBONE'
     }
 }

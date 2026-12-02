@@ -7,5 +7,6 @@ los principios que ninguna spec puede romper, en [docs/constitution.md](../docs/
 
 | Spec | Estado |
 |---|---|
-| [001-firma-correo](001-firma-correo/spec.md) | Implementada y validada en pruebas (02/12/2026); falta revisar el `.eml` en Outlook |
-| [002-sellos-documentos](002-sellos-documentos/spec.md) | Implementada y validada en pruebas (02/12/2026); falta que el usuario apruebe el aspecto con las tres muestras (T9) |
+| [001-contrasenas-consulta](001-contrasenas-consulta/spec.md) | Implementada (módulo Contraseñas, fase 1; ver [PLAN_INTEGRACION_CONTRASENAS.md](../docs/PLAN_INTEGRACION_CONTRASENAS.md)) |
+| [002-firma-correo](002-firma-correo/spec.md) | Implementada y validada en pruebas (02/12/2026); falta revisar el `.eml` en Outlook |
+| [003-sellos-documentos](003-sellos-documentos/spec.md) | Implementada y validada en pruebas (02/12/2026); falta que el usuario apruebe el aspecto con las tres muestras (T9) |

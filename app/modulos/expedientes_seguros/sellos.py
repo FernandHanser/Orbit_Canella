@@ -1,4 +1,4 @@
-"""Sello de aseguradora dibujado en la página del PDF (spec 002).
+"""Sello de aseguradora dibujado en la página del PDF (spec 003).
 
 Imita el sello de hule que Caja estampaba en la factura: recuadro, rótulos en mayúsculas y lo que
 se escribe en azul sobre una línea. Se dibuja con operadores PDF (texto y líneas), no como imagen:

@@ -1,10 +1,10 @@
 """expedientes_seguros: firma de correo por usuario y logo de la firma
 
-Spec 001-firma-correo. La firma es de cada persona (va la de quien envía); el logo es uno solo y
+Spec 002-firma-correo. La firma es de cada persona (va la de quien envía); el logo es uno solo y
 vive en la base para que todos los equipos que la comparten muestren el mismo.
 
 Revision ID: b1f4e7a93c20
-Revises: c2e8b5a41f07
+Revises: 03faba6c56e6
 Create Date: 2026-12-02 10:00:00
 
 """
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 revision = 'b1f4e7a93c20'
-down_revision = 'c2e8b5a41f07'
+down_revision = '03faba6c56e6'
 branch_labels = None
 depends_on = None
 

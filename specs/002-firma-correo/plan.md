@@ -1,4 +1,4 @@
-# 001 · Plan: firma de quien envía
+# 002 · Plan: firma de quien envía
 
 Spec: [spec.md](spec.md). Estado: **plan en revisión** (02/12/2026).
 

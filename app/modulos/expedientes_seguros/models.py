@@ -32,7 +32,7 @@ class Aseguradora(db.Model):
     asunto = db.Column(db.String(300), nullable=True)
     cuerpo = db.Column(db.Text, nullable=True)
     activa = db.Column(db.Boolean, nullable=False, default=True)
-    # Sello que la aseguradora pide sobre algunos documentos (spec 002): rótulos en orden, en JSON.
+    # Sello que la aseguradora pide sobre algunos documentos (spec 003): rótulos en orden, en JSON.
     # Vacío = esta aseguradora no usa sello.
     sello_campos = db.Column(db.Text, nullable=True)
     sello_columnas = db.Column(db.Integer, nullable=False, default=1, server_default=db.text("1"))

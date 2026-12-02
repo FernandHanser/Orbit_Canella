@@ -1,53 +1,43 @@
 # AGENTS.md — ORBIT Canella
 
-Contexto para cualquier agente de código (Claude Code, Codex, Cursor, opencode). Todo en español.
+## Proyecto
 
-## El proyecto
+Hub Flask de automatizaciones contables de Canella. Es un **monolito modular** con tres partes:
+- `app/core/`: el núcleo.
+- `app/integraciones/`: los sistemas externos compartidos.
+- `app/modulos/<id>/`: una carpeta por automatización.
 
-Hub Flask de automatizaciones contables de Canella, monolito modular: `app/core/` (núcleo),
-`app/integraciones/` (sistemas externos compartidos), `app/modulos/<id>/` (una carpeta por
-automatización). Resumen: [docs/overview.md](docs/overview.md).
+Mapa y documentación: [docs/overview.md](docs/overview.md).
 
-## Leer antes de cambiar algo
-
-1. [docs/constitution.md](docs/constitution.md): los 6 principios innegociables.
-2. [CLAUDE.md](CLAUDE.md): reglas operativas del repositorio (dependencias, convivencia, tablas,
-   plantillas, tareas, configuración, Git). Valen para cualquier agente, no solo Claude.
-3. [docs/MAPA.md](docs/MAPA.md) y [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
-4. La spec del cambio en `specs/NNN-nombre/` y la guía del módulo (tabla «Guías» del README).
+**Las reglas del hub están en [CLAUDE.md](CLAUDE.md). Léelo completo antes de tocar código.** Esas
+reglas son las dependencias, la convivencia entre módulos, el contrato del núcleo, las tablas, las
+plantillas, las tareas, la configuración, lo que no se versiona y el trabajo en equipo con Git.
+Este archivo no las repite; solo agrega el flujo SDD.
 
 ## Comandos
 
-```bash
-git fetch origin && git log dev..origin/dev   # primero de cada sesión
-python -m pytest                              # todas las pruebas, en segundos
-python -m pytest tests/test_arquitectura.py   # reglas de arquitectura
-python -m pytest --e2e tests/e2e              # navegador (Playwright), a propósito
-python -m tests.e2e.servidor                  # ver pantallas sin la base real (:5057)
-flask --app wsgi db migrate -m "<id>: qué cambia"   # revisar siempre el archivo generado
-python -m graphify update .                   # regenerar el grafo tras cambiar código
-```
+- **Ejecutar:**
+  - `flask --app wsgi run --debug` usa la base del `.env`.
+  - `python -m tests.e2e.servidor` levanta el sitio sin la base real, en el puerto 5057.
+- **Tests:**
+  - `python -m pytest` para todo, en segundos.
+  - `python -m pytest --e2e tests/e2e` para el navegador.
+- **Lint/format:** no aplica; el estilo de comentarios lo vigila `tests/test_comentarios.py`.
+- **Despliegue:** ver [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md). Un push a `dev` se despliega solo en el servidor de pruebas.
 
-## Flujo de trabajo: Spec-Driven Development
+## Reglas
 
-Primero se acuerda **qué y por qué** (spec), luego **cómo** (plan), se divide en tareas y solo al
-final se escribe código, validando contra la spec. La spec es la fuente de verdad.
+- Antes de tocar código, lee [docs/constitution.md](docs/constitution.md), [docs/overview.md](docs/overview.md) y la spec activa en `specs/`.
+- **Flujo SDD:** Spec → Clarificación → Plan → Tareas → Implementación → Validación. Un cambio de requisito se escribe primero en la spec y después en el código.
+- Implementa una tarea de `tasks.md` a la vez, con las pruebas primero, y detente al terminarla.
+- No edites archivos de `specs/` salvo que se pida explícitamente.
+- No agregues dependencias ni cambies modelos de datos o contratos sin actualizar antes la spec.
+- **Fronteras críticas:** STOD, SAP, SQL Server (incluida AUTOMATE_CANELLA, que es compartida), buzones, carpetas de red y APIs externas son de solo lectura, salvo que el plan lo declare y esté aprobado.
+- No tocar: `.env`, `instance/`, `contexto/`, `logs/` ni las migraciones ya aplicadas.
+- Si tienes disponibles los skills `hns-` (por ejemplo `hns-sdd-canella`) o los del proyecto (`qa-orbit`, `caddy-deploy`), úsalos según la fase.
 
-| Fase | Resultado |
-|---|---|
-| Spec | `specs/NNN-nombre/spec.md`: RF-n en notación EARS, casos límite, fuera de alcance, [NECESITA ACLARACIÓN] |
-| Clarificación | Sección «Clarificaciones» del mismo `spec.md` |
-| Plan | `specs/NNN-nombre/plan.md`: archivos (incluidos los que no se tocan), datos, decisiones con alternativa descartada, qué RF cubre cada parte |
-| Tareas | `specs/NNN-nombre/tasks.md`: T1..Tn de 20–30 min, RF que cubre y «Hecho cuando:» |
-| Implementación | Una tarea a la vez, prueba primero; `pytest` en verde para marcar `[x]` |
-| Validación | Sección «Validación» de `tasks.md`: RF por RF con su prueba, y diff contra lo declarado en el plan |
+## Verificación obligatoria al terminar
 
-Reglas:
-
-- No escribir código antes de tener spec, plan y tareas aprobados, ni pasar de fase sin aprobación.
-- Si el código real contradice la spec o el plan: parar y preguntar.
-- Un cambio de requisito actualiza primero `spec.md`; después el código.
-- Carpetas con número correlativo de 3 dígitos y nombre corto en kebab-case; los fixes llevan
-  prefijo `fix-` (`specs/004-fix-correo-duplicado/`) con una spec ligera.
-- Triaje: un fix trivial de un archivo no lleva spec. Todo lo que toque SAP, STOD, Exchange, SMTP,
-  carpetas de red o SQL Server nunca es trivial.
+1. Ejecuta `python -m pytest` y confirma que pasa.
+2. Marca la tarea en `tasks.md` e indica qué RF cubre.
+3. Confirma que no modificaste nada fuera de lo declarado en el plan.

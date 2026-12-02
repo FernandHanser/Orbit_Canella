@@ -1,4 +1,4 @@
-# 001 · Firma de quien envía en el correo del paquete
+# 002 · Firma de quien envía en el correo del paquete
 
 Módulo: `expedientes_seguros`. Estado: **spec aprobada** (02/12/2026).
 

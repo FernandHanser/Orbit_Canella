@@ -133,7 +133,7 @@ def test_downgrade_deshace_todo_y_se_puede_volver_a_aplicar(app_vacia):
 
 
 def test_expedientes_quedan_con_los_sellos_de_ceiba_rural_y_universales(app_vacia):
-    # Spec 002: el sello de cada una, tomado de las facturas selladas a mano, y «Factura original»
+    # Spec 003: el sello de cada una, tomado de las facturas selladas a mano, y «Factura original»
     # marcada «lleva sello».
     import json
     upgrade()

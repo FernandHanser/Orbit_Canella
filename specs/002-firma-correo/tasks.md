@@ -1,4 +1,4 @@
-# 001 · Tareas: firma de quien envía
+# 002 · Tareas: firma de quien envía
 
 Plan: [plan.md](plan.md). Una tarea a la vez, empezando por la prueba. Se marca `[x]` cuando
 `python -m pytest` pasa completo.

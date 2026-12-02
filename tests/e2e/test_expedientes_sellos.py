@@ -1,4 +1,4 @@
-"""Sello de aseguradora en el visor de Expedientes (spec 002, T7 y T8), en un navegador real.
+"""Sello de aseguradora en el visor de Expedientes (spec 003, T7 y T8), en un navegador real.
 
 Servidor de QA propio con SAP simulado: la llamada 51595 de La Ceiba, con un expediente de 4
 páginas en blanco y el sello de La Ceiba en «Factura original».

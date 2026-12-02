@@ -1,124 +1,276 @@
 # Plan de integración: Contraseñas de pago
 
-Estado: **propuesta, no ejecutada.** Basado en la rama `dev` de
-`RicardoCruzLemus/Automatizacion_Contrasenas` (último commit 24/09/2026). Lo común a los dos
-módulos, las acciones urgentes y las decisiones pendientes están en
+Estado: **fase 1 implementada (consulta de solicitudes, [spec 001](../specs/001-contrasenas-consulta/spec.md)), sin publicar.** Auditado el 02/12/2026. Reemplaza la versión del 24/09/2026, que se
+basaba en un prototipo mucho más chico (hoy graba en STOD, emite solo y genera el PDF oficial).
+Fuente: prototipo `AUTOMATIZACION_CONTRASEÑAS`, commit `6e6193b` (01/12/2026) más cambios sin
+commit en `ocr_service.py`, `contrasena_service.py` y sus pruebas. Lo común a los módulos está en
 [PLAN_DE_TRABAJO.md](PLAN_DE_TRABAJO.md).
 
 ---
 
 ## 1. Qué hace hoy
 
-Los proveedores envían factura y orden de compra (OC) por correo para tramitar su contraseña
-de pago. Cada 60 segundos el robot:
+Los proveedores envían factura y orden de compra (OC) por correo para tramitar su **contraseña de
+pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototipo:
 
-1. Lee por **Microsoft Graph** los correos no leídos cuyo asunto contiene el filtro configurado.
-2. Descarga los adjuntos (PDF, XML, JPG, PNG de más de 10 KB) a una carpeta temporal.
-3. Aplica **OCR** (EasyOCR + Poppler) y extrae con expresiones regulares: NIT, empresa, OC,
-   número y total de factura, condiciones de pago y autorizador (este último cruzando el texto con
-   la tabla de autorizadores).
-4. Consulta **STOD** (SQL Server) con dos procedimientos: valida el proveedor por NIT
-   (`CPRO_ValidarProveedor`) y obtiene días de crédito, forma de pago y moneda
-   (`CPRO_ObtenerDiasPagoCode`). Calcula la fecha de cheque (el viernes siguiente al vencimiento).
-5. Clasifica: **Aceptada**, **Parcial** (falta OC o factura, o el correo dice "parcial") o
-   **Rechazada** (no se leyó nada, o esa factura con esa OC ya fue aceptada antes).
-6. Archiva en `<Estado>/<Empresa>/<Año>/<DD-MM>/NIT-<nit>/<Autorizador>/OC-<oc>/`, renombra los
-   archivos a `OC-<n>.pdf` / `FAC-<n>.pdf`, omite duplicados por hash y genera el comprobante
-   `Comprobante_STOD_<oc>.pdf`.
-7. Guarda el trámite en SQLite y marca el correo como leído.
+1. **Lee el buzón de Tesorería por OWA** (Exchange Web Services, `exchangelib`) cada 60 s, en un
+   hilo dentro del mismo proceso del panel web. No lee nada anterior a `CORREO_DESDE`.
+2. **Extrae los datos de los PDF:** texto directo con PyPDF2 y, si no hay texto, OCR con EasyOCR
+   y Poppler. Obtiene NIT, empresa, OC, autorizador, facturas, totales, moneda y el número FEL.
+3. **Consulta STOD y SAP** (servidores vinculados), solo con `SELECT`. Valida el proveedor, la
+   condición de pago, los anticipos y si las facturas ya tienen contraseña.
+4. **Concilia cada OC** contra sus facturas (completa, parcial, sobremonto o duplicada) y arma
+   una **contraseña propuesta** por gerente, moneda y proveedor, con sus alertas.
+5. **Archiva** los documentos en la carpeta de red, en el árbol de empresa, fecha, NIT,
+   autorizador y OC.
+6. **Panel** (sin inicio de sesión) con estas funciones:
+   - Validar y **Aceptar**: graba P1 y P2 en STOD.
+   - Imprimir el paquete de Tesorería y el paquete del gerente.
+   - Ver el reporte por gerente.
+   - Mantener la tabla de autorizadores y la de proveedores de terceros.
+   - Anular y cambiar autorizador, con los SP oficiales.
+   - Revisar el control de correos.
+7. **Emisión automática:** graba sola, sin Aceptar, la contraseña nueva que no tiene alertas y
+   cuya condición de pago no es CONTADO ni 8 días. Tiene un tope diario.
+8. **PDF oficial** con los formatos Crystal de STOD (`.rpt`), mediante dos ejecutables .NET
+   propios (`bin/crystal_pdf`).
+9. **Correos al proveedor:** avisos de rechazo y el correo de la contraseña. Están construidos y
+   **apagados**.
 
-Panel: resumen por estado y mantenimiento de la tabla persona → autorizador (agrupada por
-jefatura).
+**Estado operativo** (según `docs/FUNCIONES_DESHABILITADAS.md` del prototipo):
 
-## 2. Problemas encontrados
-
-**Seguridad**
-
-1. **Nombres de adjuntos sin sanear.** El nombre que envía el proveedor se usa tal cual para
-   escribir en disco (`os.path.join(temp_dir, att["name"])`). Un nombre con `..\` permite escribir
-   archivos fuera de la carpeta temporal. Lo mismo aplica a carpetas armadas con texto del OCR
-   (una "empresa" leída como `..`).
-2. Conexión a STOD como `sa` (según su README) y `SECRET_KEY` con valor por defecto.
-3. El log escribe los primeros 1000 caracteres del texto de cada documento (datos de facturas).
-4. Panel sin login y formularios sin protección CSRF.
-
-**Funcionamiento**
-
-5. Lee el **buzón personal** de un desarrollador con inicio de sesión interactivo (device code +
-   MFA). No sirve para una tarea desatendida en un servidor.
-6. Marcar como leído requiere el permiso `Mail.ReadWrite`; la documentación del proyecto solo
-   pide `Mail.Read`. Si no se otorgó, el `PATCH` falla sin que el código lo note y el correo se
-   vuelve a listar en cada ciclo.
-7. Si STOD no responde, el error se registra pero el trámite **sigue y se marca como leído**; el
-   README afirma lo contrario ("no marcará el correo como leído").
-8. Si no reconoce la empresa, usa en silencio la empresa 1 (Canella) para consultar STOD.
-9. OCR sobre todo: rasteriza incluso PDF nativos, que tienen el texto exacto y se leen en
-   milisegundos. El modelo de EasyOCR se carga al importar el módulo (lento y con mucha memoria).
-10. `requirements.txt` no incluye `pyodbc` ni `fpdf2`; los binarios de Poppler (49 MB) están
-    versionados en git.
-11. El correo de rechazo al proveedor está descrito pero no implementado.
-
-**Diferencias con la guía para proveedores** (`guia_proveedores.md`)
-
-| La guía dice | El código hace |
+| Función | Estado |
 |---|---|
-| Se acepta "OC: 44021194" | Solo reconoce "Orden de compra número …" |
-| Fotos JPG/PNG se rechazan | Las acepta y las intenta procesar como PDF |
-| Solo PDF nativos | Aplica OCR como si todo fuera escaneado |
-| Un correo con varias facturas se devuelve | No se valida |
+| Grabación en STOD | Encendida, **solo contra STOD de pruebas (.70)** |
+| Emisión automática | Encendida desde el 01/12/2026, solo en pruebas |
+| Correos hacia afuera | Todos apagados |
+| Carpeta de producción | Apagada |
+| STOD de producción (.180) | Sin acceso: el login del robot no existe allí |
 
-## 3. Cómo quedaría en el hub
+**Tamaño:**
+- Unas 5,900 líneas de Python en `app/` y 17 plantillas.
+- **594 pruebas unitarias, que pasan** (corridas el 02/12/2026).
+- 26 pruebas de integración de solo lectura contra el .70, no corridas en esta auditoría.
+
+**Tablas:** ya viven en `AUTOMATE_CANELLA` (128.1.200.70) con el prefijo `CONTRASENAS_*`.
+- `SOLICITUDES`, `CORREOS_PROCESADOS` y `FACTURAS_BACKLOG`.
+- `MAPEO_AUTORIZADOR`, `CAMBIOS_AUTORIZADOR` y `ANULACIONES`.
+- `PROVEEDORES_CONFIG` y `PROVEEDORES_TERCEROS`.
+
+---
+
+## 2. Auditoría
+
+### Lo que está bien y se conserva
+
+- **El candado de STOD.**
+  - `_consultar()` solo acepta `SELECT` y rechaza palabras de escritura.
+  - La única escritura son los SP oficiales (`CPRO_InsertarContrasenasP1/P2`, `CPRO_CambiarAutorizador` y la anulación), dentro de una transacción.
+  - Después de grabar, verifica la serie, el número, la cantidad de líneas y el total.
+  - Además comprueba que la conexión real sea `SRV-DESAIT5/STOD_SAPBONE`.
+- **Contra la doble grabación:**
+  - El estado `GRABANDO` queda guardado antes de escribir en STOD.
+  - Revalida en STOD justo antes de grabar.
+  - Tiene un tope diario de emisión automática.
+- **Todo lo que sale hacia afuera está apagado por defecto,** y un interruptor general (`NOTIFICACIONES_MODO=log`) lo bloquea.
+- **Idempotencia del buzón:** por `msg_id` y por `internet_message_id`, en una tabla aparte de las solicitudes.
+- **Pruebas que no salen del equipo:** las unitarias bloquean STOD, SAP, el buzón y HTTP, y usan SQLite temporal.
+- **Reglas de negocio documentadas:** fases, funciones apagadas y casos de correo.
+- **Sin secretos en el historial de git** (verificado). El `.gitignore` excluye `.env*`, el token, las bases y los respaldos.
+
+### Hallazgos
+
+**Críticos: bloquean el paso a producción.**
+
+| # | Hallazgo | Evidencia | Qué lo resuelve |
+|---|---|---|---|
+| C1 | **El panel no tiene inicio de sesión ni CSRF, y escribe en STOD.** Cualquiera que llegue al puerto puede Aceptar (compromiso de pago), Anular o Cambiar autorizador. El "equipo" que queda en la auditoría es `X-Forwarded-For`, que se puede falsificar. | `app/views/panel_views.py`: 21 rutas sin control de acceso, POST en las líneas 90, 1172, 1382, 1491, 1589 y 1613 | El hub: sesión con usuario de STOD, niveles por módulo, CSRF y el usuario real en la auditoría |
+| C2 | **El nombre del adjunto se usa tal cual para escribir en disco.** Con `..\`, o con una ruta absoluta, el proveedor escribe fuera de la carpeta temporal. Dos adjuntos con el mismo nombre se pisan y uno se pierde sin aviso. | `app/services/email_service.py:725` `os.path.join(temp_dir, att["name"])`; `owa_service.adjuntos()` no lo sanea | Nombre saneado y único por adjunto, con una prueba de nombres maliciosos |
+| C3 | **Puede grabar dos veces la misma contraseña.** Aceptar y la emisión automática revisan `PENDIENTE` y después escriben `GRABANDO`, en dos pasos separados. Si los dos coinciden en el mismo registro, o si se arrancan dos procesos `run.py`, ambos pueden grabar en STOD. | `panel_views.py:111` → `:163`; `emision_automatica_service.py:63` → `:106` | `UPDATE … WHERE estado_contrasena = 'PENDIENTE'` que confirma una sola fila, y la ejecución exclusiva del hub |
+
+**Altos.**
+
+| # | Hallazgo | Evidencia |
+|---|---|---|
+| A1 | **El robot vive dentro del proceso web.** Un hilo que se reinicia con el panel, sin registro de ejecuciones ni exclusión entre instancias. Si alguien arranca `run.py` dos veces, hay dos lectores del buzón. | `run.py:41` |
+| A2 | **La configuración se lee al importar** (`env_config = config['default']`, o sea `DevelopmentConfig` con `DEBUG=True`) en 7 servicios. `SECRET_KEY` tiene un valor por defecto. | `email_service.py:40` y los otros 6; `config.py` |
+| A3 | **Las tablas `CONTRASENAS_*` ya existen** en la misma base que ORBIT y con el prefijo que el hub le daría al módulo `contrasenas`. Una migración del hub que las cree va a fallar. Mientras convivan el prototipo y el módulo, habrá dos escritores sobre las mismas filas. | `tools/migracion_automate/01_crear_tablas.sql` del prototipo |
+| A4 | **Dependencias pesadas.** `torch` 2.14 con EasyOCR (el venv pesa 1.2 GB). El modelo de OCR se carga **al importar** `ocr_service`, aunque el correo no lo necesite. | `ocr_service.py:13` |
+| A5 | **Binarios en git:** Poppler (~49 MB) y los dos `.exe` de Crystal, que se compilan desde `tools/crystal_pdf`. El servidor necesita además el runtime de Crystal Reports. | `git ls-files bin/` |
+| A6 | **El arranque hace cuatro cosas en silencio:** ejecuta `net use` con credenciales, crea tablas con `db.create_all()`, escribe en la base (`_recordar_correos_del_panel`) y, si la carpeta de red no responde, **guarda en una carpeta local**. | `app/__init__.py:56-100` |
+| A7 | **Funciones muy grandes:** `extract_metadata_from_documents` (702 líneas), la vista `contrasena_propuesta` (215) y `_procesar_un_correo` (192). Un cambio de forma ahí es la mayor fuente de regresiones del traslado. | `ocr_service.py`, `panel_views.py` y `email_service.py` |
+
+**Medios.**
+
+| # | Hallazgo | Evidencia |
+|---|---|---|
+| M1 | **Horas mezcladas:** columnas sin zona horaria que se llenan con hora de Guatemala con zona, y `+6 h` fijo para pasar a UTC. ORBIT guarda en UTC. | `models.py:get_guatemala_time`; `email_service.py:634` |
+| M2 | **Código sin uso:** `graph_auth_service.py` (Microsoft Graph). Ya nada lo importa desde que el buzón se lee por OWA. | `grep` sin resultados fuera del archivo |
+| M3 | **Muchos commits:** el proceso confirma en la base en varios puntos (4 en el correo, 4 en la emisión, 23 en el panel). En la emisión es a propósito (`GRABANDO` antes de STOD). En el resto, el hub pide que una tarea no confirme por su cuenta. | `grep db.session.commit` |
+| M4 | **No verificado:** que el login de STOD del prototipo no sea `sa` (lo marcaba la versión anterior de este plan) y que su repositorio de GitHub ya sea privado. | Fase 0 de [PLAN_DE_TRABAJO.md](PLAN_DE_TRABAJO.md) |
+
+**De la auditoría del 24/09/2026:**
+- **Ya resueltos:** la lectura con sesión interactiva de Graph, `pyodbc` y `fpdf2` en requirements, el texto directo antes del OCR, el respaldo cuando STOD falla y la empresa por defecto.
+- **Sigue abierto:** el nombre del adjunto, que pasa a ser C2.
+
+---
+
+## 3. Cómo queda en el hub
+
+**Criterio:** **trasladar la lógica sin reescribirla,** con sus 594 pruebas como red de seguridad.
+Solo cambia lo que el hub ya resuelve mejor: sesión, ejecuciones, configuración, migraciones y
+logs. Lo demás se corrige por separado, cada cosa con su prueba (C2, C3 y A6).
 
 ```text
 app/modulos/contrasenas/
-├── __init__.py          # MODULO: id "contrasenas", icono "file-invoice", tareas
-├── views.py             # trámites (filtros, detalle, descarga del comprobante), autorizadores
-├── models.py            # tablas CONTRASENAS_*
-├── services/
-│   ├── correo.py        # una pasada sobre el buzón (servicio de correo compartido)
-│   ├── extraccion.py    # texto directo del PDF y OCR solo como respaldo; regex de negocio
-│   ├── stod.py          # procedimientos de STOD sobre la conexión compartida (app/integraciones/stod.py)
-│   ├── clasificacion.py # Aceptada / Parcial / Rechazada, duplicados
-│   ├── archivo.py       # árbol de carpetas con nombres saneados
-│   └── comprobante.py   # PDF del comprobante (fpdf2)
+├── __init__.py        # MODULO: id "contrasenas", tareas {"procesar": …}
+├── models.py          # adopta las tablas CONTRASENAS_* existentes
+├── views.py           # trámites, detalle/Aceptar, impresión, reportes, autorizadores, terceros,
+│                      # anular, cambiar autorizador, control de correos
+├── cli.py             # interruptores visibles, revisión de configuración
+├── servicios/         # lógica trasladada: extraccion (OCR), conciliacion, propuesta,
+│                      # proceso (un correo), emision, envio, avisos
+├── adaptadores/       # Protocol + real + simulado: buzon (OWA), stod, carpeta, crystal
 └── templates/contrasenas/
 ```
 
-**Tarea** `procesar_correos` cada 1–5 minutos, con ejecución exclusiva (el OCR puede tardar más
-que el intervalo).
-
-**Tablas:**
-
-| Tabla | Reemplaza a | Notas |
+| Pieza | Decisión propuesta | Alternativa descartada |
 |---|---|---|
-| `CONTRASENAS_TRAMITES` | `email_logs` | + ejecucion_id, código de proveedor, fecha de cheque, ruta del comprobante |
-| `CONTRASENAS_AUTORIZADORES` | `authorizer_map` | Carga inicial con un comando (`flask contrasenas importar-autorizadores archivo.csv`) en lugar de `seed.py` versionado |
+| **Niveles** | *Supervisa*: ver trámites y reportes. *Opera*: validar, Aceptar, recalcular, imprimir y registrar tercero. *Administra*: autorizadores, terceros, anular y cambiar autorizador | Todo en *Opera* (anular un compromiso de pago es más delicado que crearlo) |
+| **Tarea** | `procesar` cada 2 min, con la ejecución exclusiva del núcleo, desde una tarea programada de Windows como en corte de caja. Incluye la revisión de forma de pago cada 30 min | Hilo dentro del proceso web (A1) |
+| **STOD** | Adaptador **propio del módulo**, con `CONTRASENAS_STOD_*` y el login del robot (permiso de ejecución solo sobre los SP de contraseñas) | Reusar `app/integraciones/stod.py`, que es la conexión de identidad del hub, con otro login y otro propósito; ampliarla le daría permiso de escritura a todo el hub |
+| **Buzón** | Adaptador propio con `exchangelib` (ya está en `requirements-corte_caja.txt`) | Importar el buzón de `corte_caja`: lo prohíbe la regla de convivencia. Pasarlo a `integraciones/` obligaría a tocar un módulo que ya está en producción |
+| **Candado de grabación** | La regla "solo pruebas" pasa de las constantes del código a la configuración (`CONTRASENAS_STOD_GRABAR`, `CONTRASENAS_STOD_SERVIDOR_PERMITIDO`), y se sigue verificando el servidor real antes de grabar | Quitar el candado |
+| **Tablas** | Migración que **adopta** las tablas existentes (las crea solo si no existen) y agrega `ejecucion_id`. Las horas nuevas se guardan en UTC | Tablas nuevas y copia de datos, que deja dos fuentes de verdad durante el corte |
+| **OCR** | `requirements-contrasenas.txt` con `torch` para CPU. El lector se carga la primera vez que se usa. Poppler y Crystal quedan fuera de git, con su ruta en una variable (`CONTRASENAS_POPPLER_DIR`, `CONTRASENAS_CRYSTAL_DIR`) | Dejar los binarios versionados (A5) |
+| **Interruptores** | Los mismos, renombrados `CONTRASENAS_*`, con los mismos valores por defecto (todo apagado) | — |
 
-**Mejoras incluidas en la integración**
+---
 
-- Leer primero el texto del PDF (Poppler `pdftotext` o `pypdf`) y usar OCR solo si no hay texto:
-  más rápido y exacto para los PDF nativos que pide la guía.
-- OCR cargado bajo demanda y dependencias en `requirements-contrasenas.txt`; Poppler instalado
-  en el servidor y referido por variable (`CONTRASENAS_POPPLER_PATH`), fuera de git.
-- Si STOD falla, el correo queda sin marcar y la ejecución en `error` para reintentarse.
-- Empresa no reconocida → trámite **Parcial para revisión**, no Canella por defecto.
-- Logs con NIT, OC y estado, sin el texto de los documentos.
+## 4. Plan de trabajo
 
-**Configuración** (`.env`, sin defaults): `CONTRASENAS_BUZON`, `CONTRASENAS_FILTRO_ASUNTO`,
-`CONTRASENAS_STORAGE_DIR`, `CONTRASENAS_POPPLER_PATH`. STOD usa la conexión compartida del hub
-(`STOD_*`, ver fase 1 del [plan de trabajo](PLAN_DE_TRABAJO.md)).
+Cada fase va en su propia rama `feature/contrasenas-<fase>`, se fusiona en `dev` y se sube a `dev`
+solo cuando se pide (ver [FORMA_DE_TRABAJO.md](FORMA_DE_TRABAJO.md)). **Ninguna fase escribe en
+STOD ni lee el buzón real hasta la fase 6.**
 
-## 4. Pruebas
+| Fase | Contenido | Hecho cuando | Tamaño |
+|---|---|---|---|
+| **0. Preparación** (sin código) | Confirmar las decisiones de la sección 5. Commit de los cambios pendientes del prototipo, y fijar ese commit como la versión que se traslada. Confirmar en el 70 el runtime de Crystal, el espacio para `torch` y el acceso de SYSTEM a la carpeta de contraseñas | Decisiones anotadas en [PLAN_DE_TRABAJO.md](PLAN_DE_TRABAJO.md) | S |
+| **1. Esqueleto y datos** ✅ spec 001 | Módulo, niveles, modelos que adoptan las tablas, migración y una pantalla de trámites **de solo lectura** con los datos reales del prototipo | Juego mínimo de AGREGAR_MODULO.md §9 y la migración probada en SQLite con las tablas ya creadas y sin ellas | M |
+| **2. Lógica trasladada** | `servicios/` (extracción, conciliación, propuesta, fecha de cheque, emisión), copiados con sus pruebas unitarias adaptadas a los fixtures del hub | Las ~594 pruebas pasan en ORBIT | L |
+| **3. Adaptadores** | Buzón, STOD (lectura), carpeta y Crystal, con `Protocol` y simulados. Se corrigen **C2** (nombres de adjuntos) y **A6** (sin respaldo local silencioso) | Pruebas de nombres maliciosos, de STOD caído y de carpeta no disponible | M |
+| **4. Tarea `procesar`** | Un correo de principio a fin, con la ejecución exclusiva y logs del hub, y sin commits propios salvo el de `GRABANDO` (documentado) | Pruebas de proceso de correo trasladadas y una ejecución en el tablero de ejecuciones | M |
+| **5. Panel completo** | Detalle y validación, Aceptar, impresión, paquete del gerente, reporte por gerente, autorizadores, terceros, anular, cambiar autorizador y control de correos. CSP sin JavaScript en línea, y el lápiz y el selector de hojas en archivos `.js`. Se corrige **C3** | Pruebas del panel trasladadas, prueba de doble Aceptar concurrente y e2e de Aceptar con STOD simulado | L |
+| **6. Corte en pruebas** | Apagar el robot del prototipo, crear la tarea programada en el 70 y activar los interruptores con los mismos valores que tiene hoy el prototipo. Revisar la primera hora como en corte de caja | Primera hora de correos procesados sin errores y contraseñas iguales a las que habría hecho el prototipo | S |
+| **7. Retiro del prototipo** | Retirar el robot y el panel viejos, y archivar el repositorio | Una semana sin incidentes | S |
 
-- Extracción con textos de muestra (sin OCR real): NIT excluyendo el de Canella, OC, factura FEL
-  de 10 dígitos, total sin confundir con subtotal, condiciones de pago.
-- Clasificación: aceptada, parcial por documento faltante, parcial explícita, duplicado.
-- Cálculo de fecha de cheque (vencimiento en viernes, fin de semana).
-- STOD y Graph simulados; nombres de adjuntos maliciosos (`..\x.pdf`).
+**Producción** (STOD .180, carpeta de producción y correos al proveedor) queda **fuera de este
+plan:** cada interruptor se enciende con la autorización del responsable, como hoy.
 
-## 5. Pendiente de confirmar con el área usuaria
+---
 
-- Si el correo de rechazo al proveedor debe enviarse y con qué texto.
-- Reglas de la guía que deben cumplirse de verdad (una factura por correo, rechazo de fotos).
-- Quién mantiene la tabla de autorizadores y quién ve los trámites.
-- Si la fecha de cheque siempre es viernes y cómo se tratan los feriados.
+## 5. Decisiones pendientes
+
+1. **Conexión a STOD:** ¿adaptador propio con el login del robot (recomendado) o conexión
+   compartida del hub? Ver la tabla de la sección 3.
+2. **Quién anula y cambia autorizador:** ¿*Administra* (recomendado) u *Opera*?
+3. **Intervalo de la tarea:** 2 min propuesto. Hoy es cada 60 s, pero el OCR puede tardar más.
+4. **Fecha del corte (fase 6):** se puede leer el buzón con **un solo lector a la vez**. El
+   prototipo se apaga antes de encender la tarea.
+5. **Graph:** se elimina (M2).
+
+## 6. Riesgos del traslado
+
+| Riesgo | Mitigación |
+|---|---|
+| Regresión en la lectura de documentos (A7) | Se trasladan sin reescribir y con sus pruebas; en la fase 6 se comparan los resultados contra los del prototipo |
+| Doble grabación en STOD durante el corte | Prototipo apagado antes de la tarea, `UPDATE` condicional (C3) y revalidación en STOD antes de grabar |
+| Instalación de `torch` y Crystal en el 70 bajo SYSTEM | Se verifica en la fase 0, antes de escribir código que dependa de eso |
+| Dos escritores sobre `CONTRASENAS_*` | El panel del prototipo se apaga en la fase 6 junto con el robot |
+
+---
+
+## 7. Lo apagado y las conexiones: pruebas y producción
+
+Inventario del 02/12/2026, **verificado** contra el `.env` de pruebas del prototipo (el que se usa),
+su plantilla `.env.produccion`, STOD de pruebas y el código. Aquí no van usuarios, contraseñas ni
+direcciones de correo: viven en los `.env`, que no se versionan.
+
+### 7.1 Qué puede afectar la vida real hoy
+
+| Pieza | Estado | Verificado |
+|---|---|---|
+| Robot y panel del prototipo | **Apagados** desde el 02/12/2026 a las 09:00. Nadie lee el buzón ni graba en STOD | Sin proceso ni tarea programada; puerto 5002 cerrado en el equipo y en el .70; último registro en `CONTRASENAS_SOLICITUDES` a las 09:00 |
+| Módulo `contrasenas` de ORBIT | **Solo lectura** y sin publicar (rama `feature/contrasenas-consulta`) | Ninguna ruta acepta cambios (prueba `test_ninguna_ruta_acepta_cambios`) |
+| Lo único que escribe el módulo | Sus eventos de consulta en el log central | Spec 001, RF-17 y RF-18 |
+| Al arrancar ORBIT con el módulo contra la base compartida | El núcleo lo anota en el catálogo de módulos (sin usuarios). Para quien no tenga el código aparece como «sin código»; no borra nada | `app/core/catalogo.py` |
+| Migración `03faba6c56e6` | **Sin aplicar.** La base sigue en `c2e8b5a41f07` | Tabla `alembic_version` |
+
+### 7.2 Interruptores del prototipo
+
+Todo lo que sale hacia afuera o graba está detrás de un interruptor. En ORBIT pasarán a llamarse
+`CONTRASENAS_*`, con los mismos valores por defecto (apagados).
+
+| Interruptor | Qué hace si se enciende | Pruebas (`.env` en uso) | Plantilla de producción |
+|---|---|---|---|
+| `NOTIFICACIONES_MODO` | Interruptor general de correos hacia afuera: `log` no envía nada, `prueba` desvía todo a una dirección de prueba, `produccion` envía a los destinatarios reales | `log` | `log` |
+| `NOTIFICACIONES_CORREO_PRUEBA` | Dirección a la que se desvía todo en modo `prueba` | **No está:** el modo `prueba` no tendría a quién enviar | Definida |
+| `AVISOS_PROVEEDOR` | Avisos de rechazo al proveedor (monto, NIT, duplicados…) | Vacío: ninguno | Vacío |
+| `ENVIAR_CONTRASENA_PROVEEDOR` | Correo de la contraseña al proveedor, como STOD | `false` | `false` |
+| `CORREO_MOVER_GENERADOS` | Mueve en el buzón real los correos ya generados | `false` | `false` |
+| `CORREO_MARCAR_LEIDOS` | Marca como leídos los correos en el buzón real | `false` | `false` |
+| `CORREO_DESDE` | Desde cuándo se leen correos | `2026-11-05T08:12` | `PENDIENTE_FECHA_DE_SALIDA` |
+| `STOD_GRABAR_CONTRASENAS` | Graba P1/P2 en STOD al pulsar Aceptar | `true` (STOD de pruebas) | `false` |
+| `EMISION_AUTOMATICA` y `_MAX_POR_DIA` | Graba sola, sin Aceptar, la contraseña sin alertas | `true`, 30 por día (STOD de pruebas) | `false`, 30 |
+| `STORAGE_PRODUCCION_ACTIVA` | Guarda los documentos en la carpeta de producción | `false` | `false` |
+
+### 7.3 Mapa de conexiones
+
+| Sistema | En pruebas (hoy) | En producción | Acceso | Qué toca |
+|---|---|---|---|---|
+| **Buzón de Tesorería** (OWA, `owa.canella.com.gt`) | **El buzón real** de Tesorería | El mismo (la plantilla no lo cambia). El buzón oficial de proveedores sigue pendiente | Lectura. Mover y marcar están apagados | Correos de los proveedores |
+| **SMTP** (`srv-ex2010`, remitente `stod@`) | Bloqueado por `NOTIFICACIONES_MODO=log` | El mismo | Envío | Avisos y contraseñas al proveedor |
+| **STOD** (`STOD_SAPBONE`) | **Pruebas:** SRV-DESAIT5, 128.1.200.70 | **Producción:** 128.1.200.180. El login del robot no existe allí (Login failed 18456) | Lectura y, en pruebas, escritura con 4 procedimientos | Ver 7.4 |
+| **SAP Business One** (servidores vinculados según `CPRO_Empresa` de STOD) | **SAP de producción:** CANELLA en 128.1.200.167 `SBO_CANELLA`, el mismo que usa Expedientes. TALLER, SCR y VESA en 128.1.200.74; MAQUIPOS e INVERCA en 128.1.200.85 | El que diga `CPRO_Empresa` de STOD de producción (por confirmar que sea el mismo) | **Solo lectura:** `OPOR`, `POR1`, `OVPM`, `OPCH`, `PCH1`, `OCRD`, `OCTG`, `OUSR`, `OUDP` | OC, pagos, facturas, condiciones de pago y quién hizo la OC |
+| **Formatos Crystal** (`.rpt`) | La carpeta de **STOD de producción** (servidor 128.1.200.180, sitio `STODNET`) | La misma | Solo lectura (copia el `.rpt` si cambió) | PDF oficial de la contraseña y reporte por gerente |
+| **Carpeta de documentos** | Recurso `AUTOMATIZACION_CONTRASEÑAS` del 128.1.200.70 (y su temporal `_T`) | Unidad `F$\Contraseñas` del 128.1.200.171 (apagada) | Escritura | Facturas, OC y PDF de cada trámite |
+| **AUTOMATE_CANELLA** (tablas `CONTRASENAS_*`) | 128.1.200.70, la base que comparten ORBIT y el prototipo | Servidor pendiente (`PENDIENTE_SERVIDOR_AUTOMATE_PRODUCCION`) | Lectura y escritura | Solicitudes, autorizadores, anulaciones… |
+| **Microsoft Graph** | Código sin uso (hallazgo M2) | No aplica | — | — |
+| **Módulo `contrasenas` de ORBIT** | STOD de pruebas (`CONTRASENAS_STOD_*`) y `CONTRASENAS_SOLICITUDES` | Se decide al pasar a producción | **Solo lectura** | Gerente vigente y su nombre; las solicitudes |
+
+### 7.4 Qué graba el prototipo en STOD de pruebas
+
+Leído del texto de cada procedimiento el 02/12/2026 (`OBJECT_DEFINITION`, sin ejecutarlos):
+
+| Procedimiento | Escribe en | ¿Toca SAP u otra base? |
+|---|---|---|
+| `CPRO_InsertarContrasenasP1` | `CPRO_ContrasenasMaestro`, `CPRO_Parametros` y `CONT_Parametros` (numeración) | No |
+| `CPRO_InsertarContrasenasP2` | `CPRO_ContrasenasDetalle` | No |
+| `CPRO_AnularContrasenas` | `CPRO_ContrasenasMaestro` | No |
+| `CPRO_CambiarAutorizador` | `CPRO_ContrasenasMaestro` | No |
+
+Esas cuatro tablas **no tienen disparadores**. Las 224 contraseñas que generó el prototipo existen
+solo en STOD de pruebas: no son compromisos de pago reales.
+
+### 7.5 Lo que en «pruebas» ya es producción
+
+1. **El buzón es el real de Tesorería.** Hoy solo se lee; encender `CORREO_MOVER_GENERADOS` o `CORREO_MARCAR_LEIDOS` cambia el buzón que usa la gente.
+2. **SAP es el de producción.** Solo se lee, pero las consultas cargan el SAP real.
+3. **Los formatos Crystal se leen del servidor de STOD de producción.**
+4. **`NOTIFICACIONES_MODO` es lo único que impide que salgan correos reales.** En pruebas no hay dirección de desvío definida.
+
+### 7.6 Lista para pasar a producción
+
+Cada punto requiere la autorización del responsable. Nada de esto se hace dentro de la spec 001.
+
+| # | Qué cambia | Quién |
+|---|---|---|
+| 1 | Login del robot en STOD de producción (128.1.200.180), con permiso solo de ejecución sobre los 4 procedimientos | TI/DBA |
+| 2 | Conexión a STOD de producción y candado de grabación apuntando a producción | Desarrollo, con autorización |
+| 3 | Confirmar que `CPRO_Empresa` de producción apunta a los mismos SAP | TI/DBA |
+| 4 | Buzón oficial y `CORREO_DESDE` con la fecha de salida | TI y Tesorería |
+| 5 | Correos al proveedor: `NOTIFICACIONES_MODO`, `AVISOS_PROVEEDOR`, `ENVIAR_CONTRASENA_PROVEEDOR` | Tesorería |
+| 6 | Carpeta de producción: `STORAGE_PRODUCCION_ACTIVA` y permisos de la cuenta del servicio | TI |
+| 7 | Servidor de AUTOMATE_CANELLA de producción y sus migraciones | TI/DBA |
+| 8 | Cambios de los procedimientos del reporte por gerente en STOD de producción (`tools/stod_reporte_fecha_pago/` del prototipo) | DBA |
+| 9 | Emisión automática en producción | Decisión de Tesorería |

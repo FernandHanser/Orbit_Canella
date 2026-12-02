@@ -1,4 +1,4 @@
-# 002 · Plan: sellos de aseguradora en los documentos
+# 003 · Plan: sellos de aseguradora en los documentos
 
 Spec: [spec.md](spec.md). Estado: **plan en revisión** (02/12/2026).
 
@@ -20,7 +20,7 @@ nuevo se llama **`sello_aseguradora`** (Python) y **`selloAseg`** (JS). En panta
 
 ## Datos
 
-Una migración nueva sobre la de la spec 001:
+Una migración nueva sobre la de la spec 002:
 `expedientes_seguros: sellos de aseguradora`.
 
 | Tabla | Columna nueva | Tipo | Para qué |

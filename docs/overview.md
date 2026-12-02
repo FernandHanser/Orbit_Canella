@@ -1,73 +1,68 @@
-# Visión general de ORBIT Canella
+# Overview — ORBIT Canella
 
-Resumen para ubicarse antes de escribir una spec. **No reemplaza** a los documentos que enlaza:
-si algo aquí contradice al README o a `docs/`, mandan ellos y este resumen se corrige.
+> Índice técnico del sistema tal como está hoy. Resume y enlaza; no duplica. El detalle vive en
+> las guías enlazadas.
 
-## Qué es
+## Qué hace
 
-Hub web interno de **automatizaciones contables** de Canella. Centraliza inicio de sesión (contra
-STOD), permisos por módulo, catálogo de módulos, registro de ejecuciones y logs. Cada
-automatización es un **módulo** dentro de un monolito modular Flask.
-Detalle: [README](../README.md) · [Arquitectura](ARQUITECTURA.md) · [Glosario y actores](GLOSARIO.md).
+ORBIT es el hub web de las automatizaciones contables de Canella:
+- **Quién entra:** el personal inicia sesión con su usuario de STOD.
+- **Qué ve:** solo los módulos que tiene asignados, con un nivel en cada uno (Supervisa, Opera o Administra).
+- **Qué hacen los módulos:** cada automatización es un módulo que corre tareas programadas y deja registro de sus ejecuciones y sus logs.
 
-## Capas
+## Documentación existente
 
-| Capa | Carpeta | Responsabilidad |
-|---|---|---|
-| Composición | `app/__init__.py` (`create_app`) | Conecta núcleo, integraciones y módulos |
-| Núcleo | `app/core/` | Login, sesión, autorización, roles y niveles, catálogo, ejecuciones, logs, avisos por correo, paginación |
-| Integraciones | `app/integraciones/` | Implementaciones compartidas de sistemas externos: STOD (`stod.py`), SMTP (`smtp.py`) |
-| Módulos | `app/modulos/<id>/` | Una carpeta por automatización; se descubre sola y se monta en `/m/<id>` |
-
-Dirección de dependencias: `modulos ──► core ◄── integraciones`. Diagramas de capas, arranque y
-recorrido de una petición en [MAPA.md](MAPA.md) (Mermaid, no se redibujan aquí).
+| Recurso | Ubicación |
+|---|---|
+| README (ambientes, instalación, comandos, configuración) | [README.md](../README.md) |
+| Mapa del código, con diagramas Mermaid | [MAPA.md](MAPA.md) |
+| Principios, reglas de dependencias y atomicidad | [ARQUITECTURA.md](ARQUITECTURA.md) |
+| Grafo de código (Graphify, solo AST local) | `graphify-out/` (`GRAPH_REPORT.md`, `graph.html`); se regenera con `python -m graphify update .` |
+| Vocabulario, actores y niveles | [GLOSARIO.md](GLOSARIO.md) |
+| Forma de trabajo del equipo (ramas, base compartida, push) | [FORMA_DE_TRABAJO.md](FORMA_DE_TRABAJO.md) |
+| Fases y decisiones del proyecto | [PLAN_DE_TRABAJO.md](PLAN_DE_TRABAJO.md) |
+| Resto de guías | Tabla «Guías» del [README](../README.md#guías) |
 
 ## Módulos
 
-| Módulo | Qué hace | Estado | Guía |
-|---|---|---|---|
-| `expedientes_seguros` | Arma el paquete para Cobros con las páginas del expediente en SAP y envía el correo | Implementado (correo en modo prueba fuera de producción) | [PLAN_EXPEDIENTES_SEGUROS.md](PLAN_EXPEDIENTES_SEGUROS.md) |
-| `corte_caja` | Archiva los cortes que llegan por correo y rechaza los que no cumplen | Implementado; falta el corte con el prototipo | [PLAN_INTEGRACION_CORTE_DE_CAJA.md](PLAN_INTEGRACION_CORTE_DE_CAJA.md) |
-| `ejemplo` | Plantilla técnica para crear módulos | Referencia | [AGREGAR_MODULO.md](AGREGAR_MODULO.md) |
-| `contrasenas` | Contraseñas de pago | Diseñado, sin implementar | [PLAN_INTEGRACION_CONTRASENAS.md](PLAN_INTEGRACION_CONTRASENAS.md) |
+| Carpeta | Responsabilidad | Guía |
+|---|---|---|
+| `app/core/` | **Núcleo:**<br>• Sesión, roles y niveles<br>• Catálogo de módulos<br>• Ejecuciones y logs<br>• Seguridad y CSP<br>• Paginación<br>• Avisos por correo | [MAPA.md §1–4](MAPA.md) |
+| `app/integraciones/` | Sistemas externos compartidos:<br>• `stod.py`: la identidad de las personas en STOD<br>• `smtp.py`: el envío de correo | [ARQUITECTURA.md §2](ARQUITECTURA.md) |
+| `app/modulos/corte_caja/` | Recibe por correo los cortes de caja, los archiva en la carpeta de red y arma el cuadre mensual | [PLAN_INTEGRACION_CORTE_DE_CAJA.md](PLAN_INTEGRACION_CORTE_DE_CAJA.md) |
+| `app/modulos/expedientes_seguros/` | Expedientes de seguros del Taller: datos de SAP, visor, paquete y envío por correo | [PLAN_EXPEDIENTES_SEGUROS.md](PLAN_EXPEDIENTES_SEGUROS.md) |
+| `app/modulos/ejemplo/` | Módulo de referencia para crear módulos nuevos | [AGREGAR_MODULO.md](AGREGAR_MODULO.md) |
+| `app/modulos/contrasenas/` | Contraseñas de pago: consulta de las solicitudes del prototipo, con el gerente vigente de STOD de pruebas (solo lectura). El procesamiento sigue pendiente | [PLAN_INTEGRACION_CONTRASENAS.md](PLAN_INTEGRACION_CONTRASENAS.md) |
 
 ## Flujo principal
 
-1. La persona entra con su usuario de STOD; el núcleo valida sesión, estado y permiso del módulo
-   en cada petición ([MAPA.md §3](MAPA.md)).
-2. Desde la pantalla del módulo, o por consola/tarea programada (`flask tareas …`), se lanza una
-   **tarea** con `ejecutar_tarea`; el núcleo registra la ejecución (`en_curso` → estado final),
-   impide dos corridas simultáneas del mismo módulo y confirma o revierte lo escrito
-   ([EJECUCIONES.md](EJECUCIONES.md), [ARQUITECTURA.md#atomicidad](ARQUITECTURA.md#atomicidad)).
-3. Todo queda en logs JSONL por módulo, consultables desde el hub ([LOGS.md](LOGS.md)).
+1. La persona inicia sesión con su usuario de STOD. El núcleo revisa su rol y los módulos y niveles que tiene asignados.
+2. Cada módulo se monta en `/m/<id>` y solo responde a quien lo tiene asignado.
+3. El trabajo de fondo corre como tarea programada de Windows: `flask --app wsgi tareas ejecutar <modulo> <tarea>`.
+   - La tarea corre como ejecución exclusiva por módulo.
+   - Deja registro en el tablero de ejecuciones y en los logs centrales.
+4. Ver el recorrido completo de una petición en [MAPA.md §3](MAPA.md).
 
-## Integraciones (fronteras críticas)
+## Integraciones y fronteras críticas
 
-| Sistema | Quién lo usa | Acceso | Contrato |
-|---|---|---|---|
-| SQL Server `AUTOMATE_CANELLA` (128.1.200.70) | Todo el hub | Lectura/escritura (base propia, **compartida por desarrollo y pruebas**) | SQLAlchemy + Alembic |
-| STOD (SQL Server) | Núcleo: identidad | Solo lectura | `ProveedorIdentidad` (`core/identidad.py`) |
-| SAP (SQL Server) | `expedientes_seguros` | Solo lectura | `RepositorioSap` (`sap.py`) |
-| SMTP | Núcleo (avisos) y `expedientes_seguros` | Envío de correo | `Enviador` (`core/correo.py`; el módulo tiene el suyo en `envio.py`) |
-| Exchange (EWS) | `corte_caja` | Lee, responde y mueve correos | `Buzon` (`corte_caja/buzon.py`) |
-| Carpetas de red | `corte_caja` (archivo), `expedientes_seguros` (paquetes) | Escritura de archivos | Dentro de cada módulo |
+| Sistema | Tipo | Dónde se usa |
+|---|---|---|
+| STOD (SQL Server) | Lectura | • `app/integraciones/stod.py`: inicio de sesión y validación de usuarios (producción)<br>• `contrasenas/stod.py`: gerente vigente de las contraseñas (pruebas) |
+| SAP (SQL Server) | Lectura | `expedientes_seguros` |
+| AUTOMATE_CANELLA (SQL Server, 128.1.200.70) | Lectura y escritura | Base propia del hub. La **comparten** los equipos de desarrollo y el servidor de pruebas, y las migraciones solo las aplica el responsable |
+| Exchange (EWS) | Lectura y escritura | `corte_caja`: lee el buzón, mueve correos y responde los rechazos |
+| Carpetas de red | Escritura | `corte_caja` (cortes de caja) |
+| SMTP | Envío | • `app/integraciones/smtp.py`: avisos del núcleo<br>• `expedientes_seguros/envio.py`: envíos del módulo |
 
-## Ambientes, pruebas y equipo
+## Ejecución y despliegue
 
-- Desarrollo en `:5000`; pruebas en https://128.1.200.70:8443 (cada push a `dev` se despliega
-  solo con GitHub Actions + Caddy) → [DESPLIEGUE.md](DESPLIEGUE.md).
-- Pruebas: `python -m pytest` (SQLite en memoria, STOD simulado); navegador con
-  `python -m pytest --e2e tests/e2e` → [PRUEBAS.md](PRUEBAS.md).
-- Varias personas trabajan a la vez: ramas `feature/<tema>` desde `dev` →
-  [FORMA_DE_TRABAJO.md](FORMA_DE_TRABAJO.md).
+- **Local:**
+  - `flask --app wsgi run --debug` usa la base del `.env`.
+  - `python -m tests.e2e.servidor` levanta el sitio sin la base real, en el puerto 5057.
+- **Pruebas:** servidor 128.1.200.70 con Caddy y HTTPS. Cada `git push origin dev` se despliega solo, con GitHub Actions y su runner. Ver [DESPLIEGUE.md](DESPLIEGUE.md).
+- **Producción:** todavía no existe; está planeada con IIS. Ver [DESPLIEGUE.md](DESPLIEGUE.md).
 
-## Grafo del código
+## Historial de specs
 
-`graphify-out/` (Graphify, AST local): [GRAPH_REPORT.md](../graphify-out/GRAPH_REPORT.md) y
-`graph.html`. Consultar con `python -m graphify query|explain|path|affected`; regenerar con
-`python -m graphify update .` tras cambiar código.
-
-## Pendientes conocidos
-
-Ver «Decisiones pendientes» del [README](../README.md#decisiones-pendientes) y
-[PLAN_DE_TRABAJO.md](PLAN_DE_TRABAJO.md).
+Ver [specs/](../specs/). Última: [`001-contrasenas-consulta`](../specs/001-contrasenas-consulta/spec.md). SDD se adopta el 02/12/2026. Lo anterior a esa
+fecha está documentado en las guías de cada módulo.
