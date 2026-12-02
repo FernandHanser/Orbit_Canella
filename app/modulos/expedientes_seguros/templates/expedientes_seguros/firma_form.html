@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_macros.html" import encabezado, campo %}
+{% block titulo %}Mi firma{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('expedientes_seguros.static', filename='correos.css') }}">{% endblock %}
+{% block encabezado %}
+  {% call encabezado("Mi firma", "Expedientes de Seguros", "Va al final de los correos que envías o descargas desde este módulo.") %}
+    <a class="btn" href="{{ url_for('expedientes_seguros.inicio') }}"><i class="ti ti-arrow-left me-2"></i>Volver</a>
+  {% endcall %}
+{% endblock %}
+{% block contenido %}
+{% if nueva %}
+  <div class="alert alert-info"><i class="ti ti-info-circle me-2"></i>Todavía no tienes firma. Revisa los datos propuestos y guárdala.</div>
+{% endif %}
+<div class="row row-cards">
+  <div class="col-lg-5">
+    <form class="card" method="post" novalidate data-cargando="Guardando…" id="form-firma">
+      {{ form.hidden_tag() }}
+      <div class="card-body">
+        <h3 class="card-title mb-3"><i class="ti ti-user me-2 text-secondary"></i>Quién eres</h3>
+        {{ campo(form.nombre, autocomplete="name") }}
+        {{ campo(form.puesto, "Como lo quieres en la firma, p. ej. Facturación.") }}
+        <h3 class="card-title mt-4 mb-3"><i class="ti ti-address-book me-2 text-secondary"></i>Cómo contactarte</h3>
+        <div class="row">
+          <div class="col-7">{{ campo(form.pbx) }}</div>
+          <div class="col-5">{{ campo(form.extension, "Opcional.") }}</div>
+        </div>
+        {{ campo(form.movil, "Opcional. Si lo dejas vacío no aparece.", autocomplete="tel") }}
+        {{ campo(form.correo, autocomplete="email") }}
+        {{ campo(form.direccion) }}
+      </div>
+      <div class="card-footer text-end">
+        <a class="btn btn-link" href="{{ url_for('expedientes_seguros.inicio') }}">Cancelar</a>
+        <button type="submit" class="btn btn-primary"><i class="ti ti-device-floppy me-2"></i>Guardar firma</button>
+      </div>
+    </form>
+  </div>
+  <div class="col-lg-7">
+    <div class="vista-previa-correo">
+      <div class="vista-previa-encabezado">
+        <i class="ti ti-mail-opened me-2"></i><strong>Así se verá en el correo</strong>
+        <span class="ms-auto small opacity-75">Se actualiza al escribir</span>
+      </div>
+      <div class="firma-papel firma-papel-previa" data-vista-firma>
+        <p class="firma-cuerpo-ejemplo">Adjunto documentos y factura Serie: E4C46263 Número: 3713157398</p>
+        {{ vista|safe }}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('expedientes_seguros.static', filename='firma.js') }}"></script>{% endblock %}

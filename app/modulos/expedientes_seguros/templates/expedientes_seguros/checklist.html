@@ -40,6 +40,13 @@
         <input class="form-check-input" type="checkbox" name="separado-{{ f.clave }}" value="1"{% if f.separado %} checked{% endif %}>
       </label>
     </td>
+    {% if aseguradora.sello %}
+    <td class="text-center">
+      <label class="form-check form-switch m-0 d-inline-block" title="Lleva sello (en el visor se le puede poner el sello de la aseguradora)">
+        <input class="form-check-input" type="checkbox" name="lleva_sello-{{ f.clave }}" value="1"{% if f.lleva_sello %} checked{% endif %}>
+      </label>
+    </td>
+    {% elif f.lleva_sello %}<input type="hidden" name="lleva_sello-{{ f.clave }}" value="1">{% endif %}
     <td class="text-center">
       <label class="btn btn-sm btn-icon btn-ghost-danger m-0" title="Quitar al guardar">
         <input class="d-none" type="checkbox" name="quitar-{{ f.clave }}" value="1" data-quitar{% if f.quitar %} checked{% endif %}>
@@ -60,18 +67,19 @@
     <strong>Obligatorio</strong> apagado = «si aplica» (se muestra, pero no se exige). <strong>Activo</strong> apagado = deja
     de aparecer en el visor sin borrarse. <strong>Archivo aparte</strong> encendido = este documento sale en su propio
     PDF en vez de ir unido al expediente principal (así se usa hoy para la factura de MAPFRE o El Roble, pero aplica a
-    cualquier documento). «Factura original» se cumple al adjuntar la factura.
+    cualquier documento). «Factura original» se cumple al adjuntar la factura.{% if aseguradora.sello %}
+    <strong>Lleva sello</strong> encendido = en el visor, Caja puede ponerle a sus páginas el sello de {{ aseguradora.nombre }}.{% endif %}
   </div>
   <div class="table-responsive">
     <table class="table table-vcenter card-table">
       <thead><tr><th>Orden</th><th>Documento</th><th class="text-center">Obligatorio</th><th class="text-center">Activo</th>
-        <th class="text-center">Archivo aparte</th><th class="text-center">Quitar</th></tr></thead>
+        <th class="text-center">Archivo aparte</th>{% if aseguradora.sello %}<th class="text-center">Lleva sello</th>{% endif %}<th class="text-center">Quitar</th></tr></thead>
       <tbody id="filas-checklist">
         {% for f in filas %}{{ fila(f) }}{% endfor %}
       </tbody>
     </table>
   </div>
-  <template id="plantilla-fila">{{ fila({"clave": "__CLAVE__", "nombre": "", "obligatorio": True, "activo": True, "separado": False, "quitar": False}) }}</template>
+  <template id="plantilla-fila">{{ fila({"clave": "__CLAVE__", "nombre": "", "obligatorio": True, "activo": True, "separado": False, "lleva_sello": False, "quitar": False}) }}</template>
   <div class="card-footer d-flex gap-2">
     <button type="button" class="btn" id="agregar-documento"><i class="ti ti-plus me-2"></i>Agregar documento</button>
     <a class="btn btn-link ms-auto" href="{{ url_for('expedientes_seguros.aseguradoras') }}">Cancelar</a>

@@ -130,3 +130,23 @@ def test_downgrade_deshace_todo_y_se_puede_volver_a_aplicar(app_vacia):
     assert _tablas() == set(), "downgrade dejó tablas sin borrar"
     upgrade()
     assert _tablas() == set(db.metadata.tables)
+
+
+def test_expedientes_quedan_con_los_sellos_de_ceiba_rural_y_universales(app_vacia):
+    # Spec 003: el sello de cada una, tomado de las facturas selladas a mano, y «Factura original»
+    # marcada «lleva sello».
+    import json
+    upgrade()
+    with db.engine.connect() as conexion:
+        sellos = {n: (json.loads(c), col) for n, c, col in conexion.execute(text(
+            'SELECT nombre, sello_campos, sello_columnas FROM "EXPEDIENTES_SEGUROS_ASEGURADORAS" '
+            "WHERE sello_campos IS NOT NULL"))}
+        con_sello = {n for (n,) in conexion.execute(text(
+            'SELECT a.nombre FROM "EXPEDIENTES_SEGUROS_DOCUMENTOS" d JOIN "EXPEDIENTES_SEGUROS_ASEGURADORAS" a '
+            "ON a.id = d.aseguradora_id WHERE d.lleva_sello = 1 AND d.nombre = 'Factura original'"))}
+    assert sellos == {
+        "CEIBA": (["Tipo / Veh.", "Modelo", "Marca y Línea", "No. Póliza", "Reclamo", "No. Agente", "Placa", "Unidad"], 2),
+        "RURAL": (["Marca y Línea", "Placa", "Reclamo", "No. Póliza"], 1),
+        "UNIVERSALES": (["Nombre", "Placa", "Reclamo"], 1),
+    }
+    assert con_sello == {"CEIBA", "RURAL", "UNIVERSALES"}

@@ -5,6 +5,7 @@ datos personales.
 """
 import email
 import io
+import json
 import os
 from datetime import date, timedelta
 from email import policy
@@ -13,7 +14,7 @@ import pytest
 from pypdf import PdfReader, PdfWriter
 
 from app.extensions import db
-from app.modulos.expedientes_seguros import reglas, servicios
+from app.modulos.expedientes_seguros import documentos, reglas, servicios
 from app.modulos.expedientes_seguros.models import Aseguradora, CodigoAseguradora, Documento, Paquete, Parametro
 from app.modulos.expedientes_seguros import configuracion
 from app.modulos.expedientes_seguros.sap import Anexo, Factura, Llamada, Pendiente, SapNoDisponible
@@ -1016,3 +1017,472 @@ def test_configuracion_del_correo(monkeypatch):
     monkeypatch.setenv("EXPEDIENTES_SMTP_USUARIO", "robot")
     with pytest.raises(configuracion.ConfiguracionIncompleta, match="van juntas"):
         configuracion.correo()
+
+
+# ========================================================================== firma
+
+FIRMA = reglas.DatosFirma(
+    nombre="Henry Tecú", puesto="Facturación", movil="", pbx="2223-8000", extension="8007",
+    correo="cajamauto2@canella.com.gt", direccion="10 avenida 26-70 zona 13, colonia Santa Fe",
+)
+LOGO_PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+            b"\x00\x00\x00\rIDATx\x9cc\xf8\xff\xff?\x00\x05\xfe\x02\xfe\xa7\x35\x81\x84\x00\x00\x00\x00IEND\xaeB`\x82")
+
+
+def test_firma_en_texto_omite_los_datos_vacios():
+    texto = reglas.firma_texto(FIRMA)
+    assert texto.splitlines() == ["Henry Tecú", "Facturación", "PBX: 2223-8000 ext. 8007",
+                                  "cajamauto2@canella.com.gt", "10 avenida 26-70 zona 13, colonia Santa Fe"]
+    sin_ext = reglas.firma_texto(reglas.DatosFirma(**{**FIRMA.__dict__, "extension": "", "movil": "5555-1234"}))
+    assert "Móvil: 5555-1234" in sin_ext and "ext." not in sin_ext
+
+
+def test_firma_html_escapa_y_enlaza():
+    rara = reglas.DatosFirma(**{**FIRMA.__dict__, "nombre": "<script>alert(1)</script> & Cía"})
+    html = reglas.firma_html(rara, logo_src="cid:logo")
+    assert "<script>" not in html and "&lt;script&gt;" in html and "&amp; Cía" in html
+    assert 'href="mailto:cajamauto2@canella.com.gt"' in html and 'href="tel:+50222238000,8007"' in html
+    assert "Móvil" not in html and 'src="cid:logo"' in html
+    assert "<img" not in reglas.firma_html(FIRMA, logo_src=None)
+
+
+def test_cuerpo_html_conserva_saltos_y_sangria():
+    html = reglas.cuerpo_html("Hola <equipo>,\n\n  Adjunto & saludos")
+    assert html == "Hola &lt;equipo&gt;,<br>\n<br>\n&nbsp;&nbsp;Adjunto &amp; saludos"
+
+
+def test_correo_con_firma_lleva_texto_html_logo_y_adjuntos():
+    firma = reglas.FirmaCorreo(FIRMA, LOGO_PNG, "image/png")
+    crudo = reglas.correo_eml("a@x.com", "", "Asunto", "Cuerpo\nlínea 2", [reglas.Adjunto("51595_X.pdf", b"%PDF-1")],
+                              firma=firma)
+    m = email.message_from_bytes(crudo, policy=policy.default)
+    texto = m.get_body(preferencelist=("plain",)).get_content()
+    html = m.get_body(preferencelist=("html",)).get_content()
+    assert "Cuerpo\nlínea 2" in texto and "Henry Tecú" in texto
+    assert "Cuerpo<br>" in html and "Henry Tecú" in html
+    logo = next(p for p in m.walk() if p.get_content_type() == "image/png")
+    assert f'src="cid:{logo["Content-ID"].strip("<>")}"' in html
+    assert logo.get_content_disposition() == "inline"
+    assert [a.get_filename() for a in m.iter_attachments()] == ["51595_X.pdf"]
+
+
+def test_correo_sin_firma_queda_como_antes():
+    crudo = reglas.correo_eml("a@x.com", "", "Asunto", "Cuerpo", [reglas.Adjunto("51595_X.pdf", b"%PDF-1")])
+    m = email.message_from_bytes(crudo, policy=policy.default)
+    assert m.get_body(preferencelist=("html",)) is None or m.get_body().get_content_type() == "text/plain"
+    assert m.get_body(preferencelist=("plain",)).get_content().strip() == "Cuerpo"
+    sin_logo = reglas.correo_eml("a@x.com", "", "A", "C", [], firma=reglas.FirmaCorreo(FIRMA, None, None))
+    m = email.message_from_bytes(sin_logo, policy=policy.default)
+    assert "Henry Tecú" in m.get_body(preferencelist=("html",)).get_content()
+    assert not any(p.get_content_maintype() == "image" for p in m.walk())
+
+def _guardar_firma(usuario, **cambios):
+    datos = {**FIRMA.__dict__, **cambios}
+    servicios.guardar_firma(usuario.id, reglas.DatosFirma(**datos))
+
+
+def test_el_correo_lleva_la_firma_de_quien_envia_no_de_quien_armo(entorno, entrar_como, smtp):
+    servicios.guardar_modo_envio(servicios.MODO_PRODUCCION, servicios.DESTINO_PRUEBA)
+    servicios.guardar_logo(LOGO_PNG, "image/png", usuario_id=None)
+    arma = crear_usuario("arma", modulos=["expedientes_seguros"])
+    envia = crear_usuario("envia", modulos=["expedientes_seguros"])
+    _guardar_firma(arma, nombre="Quien Arma")
+    _guardar_firma(envia, nombre="Quien Envía")
+
+    entrar_como(arma).post("/m/expedientes_seguros/llamadas/51595/paquetes", data=datos_formulario())
+    p = Paquete.query.one()
+    entrar_como(arma).post("/salir")
+    c = entrar_como(envia)
+    eml = email.message_from_bytes(c.get(f"/m/expedientes_seguros/paquetes/{p.id}/correo.eml").data, policy=policy.default)
+    assert "Quien Envía" in eml.get_body(("html",)).get_content()
+    c.post(f"/m/expedientes_seguros/paquetes/{p.id}/enviar")
+    (m,) = smtp.enviados
+    html = m.get_body(("html",)).get_content()
+    assert "Quien Envía" in html and "Quien Arma" not in html
+    assert any(parte.get_content_type() == "image/png" for parte in m.walk())
+    assert [a.get_filename() for a in m.iter_attachments()] == [p.nombre_archivo]
+
+
+def test_en_modo_prueba_tambien_va_la_firma(entorno, cajero, smtp):
+    from app.core.models import Usuario
+    _guardar_firma(Usuario.query.filter_by(usuario_stod="cajero").one())
+    cajero.post("/m/expedientes_seguros/llamadas/51595/paquetes", data=datos_formulario())
+    p = Paquete.query.one()
+    cajero.post(f"/m/expedientes_seguros/paquetes/{p.id}/enviar")
+    (m,) = smtp.enviados
+    assert m["Subject"].startswith("[PRUEBA]")
+    assert "CORREO DE PRUEBA" in m.get_body(("plain",)).get_content()
+    assert "Henry Tecú" in m.get_body(("html",)).get_content()
+
+
+def test_sin_firma_el_correo_sale_igual(entorno, cajero, smtp):
+    servicios.guardar_modo_envio(servicios.MODO_PRODUCCION, servicios.DESTINO_PRUEBA)
+    cajero.post("/m/expedientes_seguros/llamadas/51595/paquetes", data=datos_formulario())
+    p = Paquete.query.one()
+    r = cajero.post(f"/m/expedientes_seguros/paquetes/{p.id}/enviar", follow_redirects=True)
+    assert "Correo enviado" in r.get_data(as_text=True)
+    (m,) = smtp.enviados
+    assert m.get_body(("plain",)).get_content().strip() == "Adjunto"
+
+
+def test_guardar_firma_reemplaza_la_anterior(entorno):
+    u = crear_usuario("alguien", modulos=["expedientes_seguros"])
+    _guardar_firma(u, puesto="Caja")
+    _guardar_firma(u, puesto="Facturación", movil="5555-1234")
+    datos = servicios.firma_de(u.id)
+    assert (datos.puesto, datos.movil) == ("Facturación", "5555-1234")
+    assert servicios.firma_de(u.id + 999) is None
+
+# ------------------------------------------------------------------- pantallas de la firma
+
+def _datos_firma(**cambios):
+    datos = {k: v for k, v in FIRMA.__dict__.items()}
+    datos.update(cambios)
+    return datos
+
+
+def test_mi_firma_propone_nombre_y_correo_de_la_cuenta(entorno, cajero):
+    html = cajero.get("/m/expedientes_seguros/mi-firma").get_data(as_text=True)
+    assert 'value="cajero@canella.test"' in html
+    assert f'value="{servicios.PBX_PROPUESTO}"' in html and servicios.DIRECCION_PROPUESTA in html
+    assert "firma.js" in html and 'data-firma="nombre"' in html     # vista previa en vivo
+
+
+def test_mi_firma_se_guarda_y_es_solo_mia(entorno, cajero):
+    from app.core.models import Usuario
+    r = cajero.post("/m/expedientes_seguros/mi-firma", data=_datos_firma(movil="5555-1234"), follow_redirects=True)
+    assert "Firma guardada" in r.get_data(as_text=True)
+    yo = Usuario.query.filter_by(usuario_stod="cajero").one()
+    assert servicios.firma_de(yo.id).movil == "5555-1234"
+    html = cajero.get("/m/expedientes_seguros/mi-firma").get_data(as_text=True)
+    assert 'value="5555-1234"' in html and "Henry Tecú" in html
+
+
+@pytest.mark.parametrize("cambios, mensaje", [
+    ({"nombre": ""}, "Indica tu nombre"),
+    ({"correo": "no-es-correo"}, "no es un correo válido"),
+    ({"pbx": ""}, "Indica el PBX"),
+])
+def test_mi_firma_valida(entorno, cajero, cambios, mensaje):
+    r = cajero.post("/m/expedientes_seguros/mi-firma", data=_datos_firma(**cambios))
+    assert r.status_code == 200 and mensaje in r.get_data(as_text=True)
+
+
+def test_mi_firma_requiere_el_modulo(entorno, entrar_como):
+    c = entrar_como(crear_usuario("otro"))
+    assert c.get("/m/expedientes_seguros/mi-firma").status_code == 403
+
+
+def _png(ancho=40, alto=20, formato="PNG"):
+    from PIL import Image
+    salida = io.BytesIO()
+    Image.new("RGB", (ancho, alto), "white").save(salida, formato)
+    return salida.getvalue()
+
+
+def test_logo_de_la_firma_solo_quien_administra(entorno, cajero):
+    assert cajero.get("/m/expedientes_seguros/logo-firma").status_code == 403
+
+
+def test_logo_de_la_firma_valida_y_guarda(entorno, entrar_como):
+    from app.core.models import Usuario
+    c = entrar_como(crear_usuario("jefe", rol=Usuario.ROL_ADMIN, modulos=["expedientes_seguros"]))
+    url = "/m/expedientes_seguros/logo-firma"
+    r = c.post(url, data={"logo": (io.BytesIO(b"no soy imagen"), "logo.png")}, content_type="multipart/form-data")
+    assert "no es una imagen PNG o JPG" in r.get_data(as_text=True)
+    r = c.post(url, data={"logo": (io.BytesIO(_png(formato="GIF")), "logo.gif")}, content_type="multipart/form-data")
+    assert "no es una imagen PNG o JPG" in r.get_data(as_text=True)
+    grande = b"\x89PNG" + b"0" * (1024 * 1024 + 1)
+    r = c.post(url, data={"logo": (io.BytesIO(grande), "logo.png")}, content_type="multipart/form-data")
+    assert "supera 1 MB" in r.get_data(as_text=True)
+    assert servicios.logo_firma() is None
+
+    r = c.post(url, data={"logo": (io.BytesIO(_png()), "logo.png")}, content_type="multipart/form-data",
+               follow_redirects=True)
+    assert "Logo actualizado" in r.get_data(as_text=True)
+    assert servicios.logo_firma()[1] == "image/png"
+    assert "data:image/png;base64," in c.get(url).get_data(as_text=True)
+
+def test_visor_y_paquete_muestran_la_firma_de_quien_mira(entorno, cajero, smtp):
+    from app.core.models import Usuario
+    visor = cajero.get("/m/expedientes_seguros/llamadas/51595?ceco=1602").get_data(as_text=True)
+    assert "No tienes firma" in visor and "/m/expedientes_seguros/mi-firma" in visor
+    cajero.post("/m/expedientes_seguros/llamadas/51595/paquetes", data=datos_formulario())
+    p = Paquete.query.one()
+    detalle = cajero.get(f"/m/expedientes_seguros/paquetes/{p.id}").get_data(as_text=True)
+    assert "No tienes firma" in detalle and "Enviar correo" in detalle    # sin firma se puede enviar igual
+
+    _guardar_firma(Usuario.query.filter_by(usuario_stod="cajero").one())
+    for url in ("/m/expedientes_seguros/llamadas/51595?ceco=1602", f"/m/expedientes_seguros/paquetes/{p.id}"):
+        html = cajero.get(url).get_data(as_text=True)
+        assert "Henry Tecú" in html and "No tienes firma" not in html
+
+
+def test_enlaces_a_mi_firma_y_al_logo(entorno, cajero, entrar_como):
+    from app.core.models import Usuario
+    assert "/m/expedientes_seguros/mi-firma" in cajero.get("/m/expedientes_seguros/").get_data(as_text=True)
+    cajero.post("/salir")
+    jefe = entrar_como(crear_usuario("jefe", rol=Usuario.ROL_ADMIN, modulos=["expedientes_seguros"]))
+    assert "/m/expedientes_seguros/logo-firma" in jefe.get("/m/expedientes_seguros/aseguradoras").get_data(as_text=True)
+
+def test_el_cuerpo_conserva_sus_saltos_de_linea_sin_duplicarlos(entorno, cajero):
+    """El formulario manda CRLF; guardado como texto en Windows quedaba CR CR LF y cada salto se
+    leía doble (correos con el doble de líneas en blanco)."""
+    cajero.post("/m/expedientes_seguros/llamadas/51595/paquetes", data=datos_formulario(cuerpo="Hola,\r\n\r\nAdjunto."))
+    p = Paquete.query.one()
+    eml = email.message_from_bytes(cajero.get(f"/m/expedientes_seguros/paquetes/{p.id}/correo.eml").data, policy=policy.default)
+    assert eml.get_body(("plain",)).get_content().replace("\r\n", "\n").rstrip("\n") == "Hola,\n\nAdjunto."
+
+# ========================================================================== sellos
+
+CAMPOS_CEIBA = ["Tipo / Veh.", "Modelo", "Marca y Línea", "No. Póliza", "Reclamo", "No. Agente", "Placa", "Unidad"]
+
+
+def _pagina_sellada(datos, pagina=1, **kw):
+    from app.modulos.expedientes_seguros import sellos
+    sello = sellos.Sello(x=kw.get("x", 0.08), y=kw.get("y", 0.34), valores=kw.get("valores", ["Pick-Up", "2024"]))
+    return sellos.estampar(datos, {pagina: (kw.get("campos", ["Tipo / Veh.", "Modelo"]), kw.get("columnas", 1), sello)})
+
+
+def test_el_sello_deja_rotulos_y_valores_en_la_pagina():
+    original = pdf(2)
+    resultado = _pagina_sellada(original, campos=CAMPOS_CEIBA, columnas=2,
+                                valores=["Pick-Up", "2024", "Isuzu D-Max RG", "0221076934-2", "0202607997", "387", "P-765KQB", "4"])
+    texto = PdfReader(io.BytesIO(resultado)).pages[0].extract_text()
+    for esperado in ("TIPO / VEH.", "MARCA Y LÍNEA", "NO. PÓLIZA", "Pick-Up", "0221076934-2", "P-765KQB"):
+        assert esperado in texto
+    assert PdfReader(io.BytesIO(resultado)).pages[1].extract_text().strip() == ""     # solo la página pedida
+    assert original == pdf(2)                                                          # la entrada no cambia
+
+
+def test_el_sello_escribe_tildes_y_enes():
+    resultado = _pagina_sellada(pdf(1), campos=["Nombre"], valores=["José Peña Ávila"])
+    assert "José Peña Ávila" in PdfReader(io.BytesIO(resultado)).pages[0].extract_text()
+
+
+def test_un_valor_largo_se_achica_y_no_se_sale_de_su_casilla():
+    from app.modulos.expedientes_seguros import sellos
+    texto, tamano = sellos.ajustar("X" * 80, ancho=120)
+    assert sellos.ancho_texto(texto, tamano) <= 120 and tamano >= sellos.LETRA_MINIMA
+    assert texto.endswith("…")
+    corto, tamano = sellos.ajustar("P-765KQB", ancho=120)
+    assert (corto, tamano) == ("P-765KQB", sellos.LETRA_VALOR)
+
+
+def test_en_una_pagina_girada_el_sello_queda_derecho_como_se_ve():
+    w = PdfWriter()
+    w.add_blank_page(612, 792)
+    w.pages[0].rotate(90)
+    salida = io.BytesIO()
+    w.write(salida)
+    resultado = _pagina_sellada(salida.getvalue(), campos=["Placa"], valores=["P-290KNG"])
+    hoja = PdfReader(io.BytesIO(resultado)).pages[0]
+    assert hoja.rotation == 0
+    assert (round(float(hoja.mediabox.width)), round(float(hoja.mediabox.height))) == (792, 612)
+    assert "P-290KNG" in hoja.extract_text()
+
+def test_sello_valido_acepta_lo_bien_formado_y_rechaza_lo_demas():
+    from app.modulos.expedientes_seguros import reglas
+    bueno = json.dumps({"x": 0.08, "y": 0.34, "valores": ["Pick-Up", " 2024 "]})
+    assert reglas.sello_valido(bueno, 2) == (0.08, 0.34, ["Pick-Up", "2024"])
+    for malo in ("{roto", "[]", json.dumps({"x": 1.2, "y": 0.3, "valores": ["a", "b"]}),
+                 json.dumps({"x": "a", "y": 0.3, "valores": ["a", "b"]}),
+                 json.dumps({"x": 0.1, "y": 0.3, "valores": ["a"]}),
+                 json.dumps({"x": 0.1, "y": 0.3, "valores": ["a", "x" * 61]}),
+                 json.dumps({"x": 0.1, "y": 0.3, "valores": ["a", 5]}), ""):
+        assert reglas.sello_valido(malo, 2) is None, malo
+
+
+def test_solo_se_sellan_paginas_elegidas_con_documento_que_lleva_sello():
+    from app.modulos.expedientes_seguros import reglas
+    pedidos = {1: "s1", 2: "s2", 3: "s3", 9: "s9"}
+    asignaciones = {1: [10, 11], 2: [12], 3: [10], 9: [10]}
+    validos, ignorados = reglas.sellos_por_pagina(pedidos, asignaciones, paginas=[1, 2, 3], con_sello={10, 11})
+    # La página 1 tiene dos documentos con sello: un solo sello (es una hoja física).
+    assert validos == {1: "s1", 3: "s3"}
+    assert ignorados == [2, 9]
+
+
+def test_advierte_el_documento_con_sello_que_no_quedo_sellado():
+    from app.modulos.expedientes_seguros import reglas
+    documentos = [{"id": 10, "nombre": "Factura original", "lleva_sello": True},
+                  {"id": 11, "nombre": "Orden", "lleva_sello": True},
+                  {"id": 12, "nombre": "DPI", "lleva_sello": False},
+                  {"id": 13, "nombre": "Carta", "lleva_sello": True}]
+    asignaciones = {1: [10], 2: [11], 3: [11, 12]}
+    assert reglas.documentos_sin_sello(documentos, asignaciones, paginas=[1, 2, 3], selladas={3}) == ["Factura original"]
+    # La factura adjunta sellada cuenta para «Factura original».
+    assert reglas.documentos_sin_sello(documentos, asignaciones, [1, 2, 3], {3}, factura_sellada=True) == []
+
+def _solicitud_con_sellos(**cambios):
+    from app.modulos.expedientes_seguros import sellos
+    datos = dict(paginas=[2, 4, 5], serie="E4C46263", numero="3713157398", para="gestrada@canella.com.gt", cc="",
+                 asunto="A", cuerpo="C", factura=None, factura_separada=False, abierto_en=None,
+                 asignaciones={4: [10]}, documentos_con_sello={10: "Factura original"},
+                 definicion_sello=(("Placa", "Reclamo"), 1), sellos={4: sellos.Sello(0.1, 0.3, ["P-765KQB", "R-1"])})
+    datos.update(cambios)
+    return servicios.Solicitud(**datos)
+
+
+def _texto_paginas(datos):
+    return [h.extract_text() for h in PdfReader(io.BytesIO(datos)).pages]
+
+
+def test_la_pagina_sellada_sale_sellada_y_el_original_no_cambia(entorno):
+    ruta = entorno.llamadas[51595].anexos[0].ruta
+    antes = documentos.sha256(open(ruta, "rb").read())
+    p = servicios.armar_paquete(entorno.llamadas[51595], _solicitud_con_sellos(), usuario_id=1)
+    textos = _texto_paginas((servicios.carpeta_paquete(p.id) / p.nombre_archivo).read_bytes())
+    assert "P-765KQB" not in textos[0] and "P-765KQB" in textos[1] and "PLACA" in textos[1]
+    assert documentos.sha256(open(ruta, "rb").read()) == antes == p.anexo_sha256
+    assert json.loads(p.sellos) == [{"pagina": 4, "documento": "Factura original", "x": 0.1, "y": 0.3,
+                                     "valores": {"Placa": "P-765KQB", "Reclamo": "R-1"}}]
+
+
+def test_el_documento_aparte_sale_sellado_en_su_propio_pdf(entorno):
+    solicitud = _solicitud_con_sellos(asignaciones={4: [11]}, documentos_aparte={11: "Finiquito"},
+                                      documentos_con_sello={11: "Finiquito"})
+    p = servicios.armar_paquete(entorno.llamadas[51595], solicitud, usuario_id=1)
+    aparte = next(a for a in servicios.adjuntos_de(p) if a.nombre != p.nombre_archivo)
+    assert "P-765KQB" in _texto_paginas(aparte.contenido)[0]
+    assert all("P-765KQB" not in t for t in _texto_paginas(servicios.adjuntos_de(p)[0].contenido))
+
+
+@pytest.mark.parametrize("separada", [False, True])
+def test_la_factura_adjunta_sale_sellada_unida_o_separada(entorno, separada):
+    from app.modulos.expedientes_seguros import sellos
+    factura = pdf(1, ancho=500)
+    huella = documentos.sha256(factura)
+    solicitud = _solicitud_con_sellos(sellos={}, factura=factura, factura_separada=separada,
+                                      sello_factura=sellos.Sello(0.1, 0.3, ["P-290KNG", ""]))
+    p = servicios.armar_paquete(entorno.llamadas[51595], solicitud, usuario_id=1)
+    adjuntos = servicios.adjuntos_de(p)
+    con_factura = adjuntos[1].contenido if separada else adjuntos[0].contenido
+    assert "P-290KNG" in _texto_paginas(con_factura)[0]
+    assert documentos.sha256(factura) == huella
+    assert json.loads(p.sellos)[0]["pagina"] == "factura"
+
+@pytest.fixture
+def jefe(entorno, entrar_como):
+    from app.core.models import Usuario
+    return entrar_como(crear_usuario("jefe", rol=Usuario.ROL_ADMIN, modulos=["expedientes_seguros"]))
+
+
+def _aseguradora_formulario(**cambios):
+    datos = {"nombre": "CEIBA", "codigos": "C000078", "activa": "y", "sello_campos": "", "sello_columnas": "1"}
+    datos.update(cambios)
+    return datos
+
+
+def test_admin_define_el_sello_de_la_aseguradora(jefe):
+    jefe.post("/m/expedientes_seguros/aseguradoras/nueva", data=_aseguradora_formulario(
+        sello_campos="Placa\r\n  Reclamo  \r\n\r\nNo. Póliza", sello_columnas="2"))
+    ceiba = Aseguradora.query.one()
+    assert (ceiba.sello, ceiba.sello_columnas) == (["Placa", "Reclamo", "No. Póliza"], 2)
+    html = jefe.get(f"/m/expedientes_seguros/aseguradoras/{ceiba.id}").get_data(as_text=True)
+    assert "Placa\nReclamo\nNo. Póliza</textarea>" in html
+
+    jefe.post(f"/m/expedientes_seguros/aseguradoras/{ceiba.id}", data=_aseguradora_formulario(sello_campos=" "))
+    assert Aseguradora.query.one().sello == [] and Aseguradora.query.one().sello_campos is None
+
+
+@pytest.mark.parametrize("campos, mensaje", [
+    ("\n".join(f"Campo {i}" for i in range(13)), "hasta 12 campos"),
+    ("X" * 41, "hasta 40 caracteres"),
+    ("Placa\nplaca", "«placa» está repetido"),
+])
+def test_el_sello_valida_sus_campos(jefe, campos, mensaje):
+    r = jefe.post("/m/expedientes_seguros/aseguradoras/nueva", data=_aseguradora_formulario(sello_campos=campos))
+    assert mensaje in r.get_data(as_text=True) and Aseguradora.query.count() == 0
+
+
+def test_lleva_sello_en_el_checklist_solo_si_la_aseguradora_tiene_sello(ceiba_con_checklist, jefe):
+    ceiba = Aseguradora.query.filter_by(nombre="CEIBA").one()
+    url = f"/m/expedientes_seguros/aseguradoras/{ceiba.id}/checklist"
+    assert "Lleva sello" not in jefe.get(url).get_data(as_text=True)
+    ceiba.sello_campos = json.dumps(["Placa"])
+    db.session.commit()
+    assert "Lleva sello" in jefe.get(url).get_data(as_text=True)
+
+    factura = ceiba_con_checklist["Factura original"]
+    datos = {"orden": [str(i) for i in ceiba_con_checklist.values()]}
+    for nombre, i in ceiba_con_checklist.items():
+        datos.update({f"nombre-{i}": nombre, f"obligatorio-{i}": "1", f"activo-{i}": "1"})
+    datos[f"lleva_sello-{factura}"] = "1"
+    jefe.post(url, data=datos)
+    assert {d.nombre for d in Documento.query.filter_by(lleva_sello=True)} == {"Factura original"}
+
+
+def test_quien_opera_no_configura_el_sello(ceiba_con_checklist, cajero):
+    ceiba = Aseguradora.query.filter_by(nombre="CEIBA").one()
+    assert cajero.get(f"/m/expedientes_seguros/aseguradoras/{ceiba.id}/checklist").status_code == 403
+    assert cajero.post(f"/m/expedientes_seguros/aseguradoras/{ceiba.id}",
+                       data=_aseguradora_formulario(sello_campos="Placa")).status_code == 403
+
+@pytest.fixture
+def ceiba_con_sello(ceiba_con_checklist):
+    ceiba = Aseguradora.query.filter_by(nombre="CEIBA").one()
+    ceiba.sello_campos, ceiba.sello_columnas = json.dumps(["Placa", "Reclamo"]), 1
+    db.session.get(Documento, ceiba_con_checklist["Factura original"]).lleva_sello = True
+    db.session.commit()
+    return ceiba_con_checklist
+
+
+def _con_sello(factura_id, **cambios):
+    definicion = json.dumps({"campos": ["Placa", "Reclamo"], "columnas": 1})
+    datos = datos_formulario(paginas=["2", "3"], doc_3=str(factura_id), sello_definicion=definicion,
+                             sello_3=json.dumps({"x": 0.1, "y": 0.3, "valores": ["P-765KQB", "R-9"]}))
+    datos.update(cambios)
+    return datos
+
+
+def test_el_visor_trae_el_sello_solo_si_la_aseguradora_lo_tiene(ceiba_con_checklist, cajero):
+    url = "/m/expedientes_seguros/llamadas/51595?ceco=1602"
+    assert "data-sello-aseguradora" not in cajero.get(url).get_data(as_text=True)
+    ceiba = Aseguradora.query.filter_by(nombre="CEIBA").one()
+    ceiba.sello_campos = json.dumps(["Placa", "No. Póliza"])
+    db.session.commit()
+    html = cajero.get(url).get_data(as_text=True)
+    assert "data-sello-aseguradora" in html and "NO. PÓLIZA" in html and "sellos.js" in html
+
+
+def test_generar_con_sello_deja_la_pagina_sellada(ceiba_con_sello, cajero):
+    cajero.post("/m/expedientes_seguros/llamadas/51595/paquetes", data=_con_sello(ceiba_con_sello["Factura original"]))
+    p = Paquete.query.one()
+    textos = _texto_paginas(servicios.adjuntos_de(p)[0].contenido)
+    assert "P-765KQB" not in textos[0] and "P-765KQB" in textos[1]
+    assert json.loads(p.sellos)[0]["valores"] == {"Placa": "P-765KQB", "Reclamo": "R-9"}
+
+
+def test_vale_el_sello_con_que_se_abrio_el_visor(ceiba_con_sello, cajero):
+    ceiba = Aseguradora.query.filter_by(nombre="CEIBA").one()
+    ceiba.sello_campos = json.dumps(["Nombre"])      # se cambia mientras Caja arma el paquete
+    db.session.commit()
+    cajero.post("/m/expedientes_seguros/llamadas/51595/paquetes", data=_con_sello(ceiba_con_sello["Factura original"]))
+    assert "PLACA" in _texto_paginas(servicios.adjuntos_de(Paquete.query.one())[0].contenido)[1]
+
+
+def test_sello_ignorado_o_documento_sin_sellar_se_avisa_sin_impedir(ceiba_con_sello, cajero):
+    factura = ceiba_con_sello["Factura original"]
+    finiquito = ceiba_con_sello["Finiquito (asegurado/tercero)"]
+    r = cajero.post("/m/expedientes_seguros/llamadas/51595/paquetes", follow_redirects=True,
+                    data=_con_sello(factura, sello_3="", doc_2=str(finiquito),
+                                    sello_2=json.dumps({"x": 0.1, "y": 0.3, "valores": ["A", "B"]})))
+    html = r.get_data(as_text=True)
+    assert Paquete.query.one().sellos is None
+    assert "página 2" in html and "Factura original" in html and "sin sello" in html
+
+
+def test_vista_de_la_factura_adjunta(ceiba_con_sello, cajero):
+    url = "/m/expedientes_seguros/llamadas/51595/factura/vista"
+    r = cajero.post(url, data={"factura": (io.BytesIO(pdf(1)), "f.pdf")}, content_type="multipart/form-data")
+    assert r.status_code == 200 and r.mimetype == "image/jpeg" and r.data[:3] == b"\xff\xd8\xff"
+    r = cajero.post(url, data={"factura": (io.BytesIO(b"no es pdf"), "f.pdf")}, content_type="multipart/form-data")
+    assert r.status_code == 422
+    trabajo = servicios.directorio_trabajo()
+    assert not trabajo.exists() or not [a for a in trabajo.rglob("*") if a.is_file()]
+
+def test_el_detalle_del_paquete_muestra_los_sellos(ceiba_con_sello, cajero):
+    cajero.post("/m/expedientes_seguros/llamadas/51595/paquetes", data=_con_sello(ceiba_con_sello["Factura original"]))
+    html = cajero.get(f"/m/expedientes_seguros/paquetes/{Paquete.query.one().id}").get_data(as_text=True)
+    assert "Sellos puestos" in html and "Pág. 3" in html and "P-765KQB" in html and "sellos.css" in html

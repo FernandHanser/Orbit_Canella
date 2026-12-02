@@ -1,0 +1,40 @@
+{# Sello de aseguradora en pantalla. Mismas proporciones que el que se estampa (sellos.py), así lo
+   que Caja ve es lo que sale en el PDF. El visor lo clona desde un <template> y llena los valores. #}
+{% macro sello(campos, columnas, valores=None) %}
+<div class="sello-aseg{% if columnas == 2 %} sello-aseg-dos{% endif %}" data-sello-aseg>
+  {% for c in campos %}
+  <div class="sello-aseg-campo">
+    <span class="sello-aseg-rotulo">{{ c|upper }}</span>
+    <span class="sello-aseg-valor" data-sello-valor="{{ loop.index0 }}">{{ valores[loop.index0] if valores else "" }}</span>
+  </div>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{# Panel con un campo por dato del sello. Reemplaza al checklist del costado mientras se edita. #}
+{% macro panel(sello, aseguradora, sufijo) %}
+<aside class="modal-checklist border-start panel-sello" data-panel-sello="{{ sufijo }}" aria-label="Datos del sello" hidden>
+  <div class="p-3 border-bottom">
+    <h4 class="mb-1"><i class="ti ti-rubber-stamp me-1" aria-hidden="true"></i>Sello de {{ aseguradora }}</h4>
+    <div class="text-secondary small">
+      Escribe los datos: el sello cambia al momento. Arrástralo para moverlo; con el sello enfocado, las flechas lo
+      mueven de a poco.
+    </div>
+  </div>
+  <div class="p-3">
+    {% for c in sello.campos %}
+      <label class="form-label" for="sello-{{ sufijo }}-{{ loop.index0 }}">{{ c }}</label>
+      <input class="form-control mb-2" id="sello-{{ sufijo }}-{{ loop.index0 }}" maxlength="60" autocomplete="off"
+             data-sello-entrada="{{ loop.index0 }}">
+    {% endfor %}
+  </div>
+  <div class="p-3 border-top d-flex gap-2">
+    <button type="button" class="btn btn-ghost-danger" data-sello-quitar><i class="ti ti-trash me-2"></i>Quitar sello</button>
+    <button type="button" class="btn btn-primary ms-auto" data-sello-listo><i class="ti ti-check me-2"></i>Listo</button>
+  </div>
+</aside>
+{% endmacro %}
+
+{% macro estilos() %}
+<link rel="stylesheet" href="{{ url_for('expedientes_seguros.static', filename='sellos.css') }}">
+{% endmacro %}
