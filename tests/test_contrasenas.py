@@ -11,7 +11,8 @@ from flask_migrate import downgrade, upgrade
 from sqlalchemy import inspect, text
 
 from app.extensions import db
-from app.modulos.contrasenas import reglas
+from app.modulos.contrasenas import configuracion, reglas
+from app.modulos.contrasenas.stod import StodNoDisponible, StodPruebas
 from app.modulos.contrasenas.models import Solicitud
 
 from .conftest import crear_usuario
@@ -298,3 +299,102 @@ def test_cuenta_correos_y_no_solicitudes():
 def test_sin_solicitudes_los_conteos_son_cero():
     assert reglas.contar_correos([]) == {"aceptados": 0, "rechazados": 0, "mixtos": 0}
     assert reglas.correos_distintos([]) == 0
+
+
+# ---------------------------------------------------------------- STOD de pruebas, solo lectura (RF-10, RF-19)
+
+CONFIG_STOD = {"CONTRASENAS_STOD_SERVIDOR": "srv-pruebas", "CONTRASENAS_STOD_BASE": "STOD_PRUEBAS",
+               "CONTRASENAS_STOD_USUARIO": "lector", "CONTRASENAS_STOD_CONTRASENA": "secreta"}
+
+
+@pytest.fixture
+def config_stod(monkeypatch):
+    for nombre, valor in CONFIG_STOD.items():
+        monkeypatch.setenv(nombre, valor)
+    return configuracion.leer()
+
+
+def test_si_falta_configuracion_de_stod_dice_cual(monkeypatch):
+    for nombre in CONFIG_STOD:
+        monkeypatch.delenv(nombre, raising=False)
+    monkeypatch.setenv("CONTRASENAS_STOD_SERVIDOR", "srv-pruebas")
+    with pytest.raises(configuracion.ConfiguracionIncompleta) as error:
+        configuracion.leer()
+    mensaje = str(error.value)
+    assert "CONTRASENAS_STOD_BASE" in mensaje and "CONTRASENAS_STOD_USUARIO" in mensaje
+    assert "CONTRASENAS_STOD_CONTRASENA" in mensaje and "CONTRASENAS_STOD_SERVIDOR" not in mensaje
+
+
+def test_la_configuracion_de_stod_tiene_valores_por_defecto_razonables(config_stod):
+    assert config_stod.timeout == 10 and config_stod.driver == "ODBC Driver 17 for SQL Server"
+    assert "secreta" not in repr(config_stod)
+
+
+class _CursorFalso:
+    def __init__(self, conexion):
+        self.conexion, self.description, self._filas = conexion, None, []
+
+    def execute(self, sql, params=()):
+        self.conexion.consultas.append((sql, tuple(params)))
+        columnas, filas = self.conexion.respuesta(sql, tuple(params))
+        self.description = [(c,) for c in columnas]
+        self._filas = filas
+
+    def fetchall(self):
+        return self._filas
+
+
+class _ConexionFalsa:
+    def __init__(self, respuesta=lambda sql, params: ([], [])):
+        self.consultas, self.respuesta, self.cerrada = [], respuesta, False
+
+    def cursor(self):
+        return _CursorFalso(self)
+
+    def close(self):
+        self.cerrada = True
+
+
+def test_stod_rechaza_todo_lo_que_no_sea_una_consulta(config_stod):
+    conexion = _ConexionFalsa()
+    stod = StodPruebas(config_stod, conectar=lambda *a, **k: conexion)
+    for sql in ("UPDATE CPRO_ContrasenasMaestro SET Estado = 'A'", "EXEC CPRO_AnularContrasena 1",
+                "SELECT 1; DELETE FROM CPRO_Autorizadores", "SELECT * INTO copia FROM CPRO_Unidades"):
+        with pytest.raises(ValueError):
+            stod._consultar(sql)
+    assert conexion.consultas == []
+
+
+def test_gerente_vigente_por_lotes_de_500(config_stod):
+    conexion = _ConexionFalsa(lambda sql, params: (
+        ["Contrasena", "Estado", "Autorizador", "AutorizadorNombre"], [(i, "P", 15, "ANA - COMPRAS") for i in params]))
+    stod = StodPruebas(config_stod, conectar=lambda *a, **k: conexion)
+    actuales = stod.contrasenas_actuales(range(1, 1201))
+    assert [len(p) for _, p in conexion.consultas] == [500, 500, 200]
+    assert len(actuales) == 1200 and actuales[7] == {"Contrasena": 7, "Estado": "P", "Autorizador": 15,
+                                                     "AutorizadorNombre": "ANA - COMPRAS"}
+    assert all("CPRO_ContrasenasMaestro" in sql for sql, _ in conexion.consultas) and conexion.cerrada
+
+
+def test_ids_vacios_o_invalidos_no_consultan_stod(config_stod):
+    conexion = _ConexionFalsa()
+    stod = StodPruebas(config_stod, conectar=lambda *a, **k: conexion)
+    assert stod.contrasenas_actuales([None, "", "abc"]) == {}
+    assert conexion.consultas == []
+
+
+def test_autorizadores_de_una_empresa(config_stod):
+    conexion = _ConexionFalsa(lambda sql, params: (["Autorizador", "Nombre"], [(15, "ANA LOPEZ - COMPRAS")]))
+    stod = StodPruebas(config_stod, conectar=lambda *a, **k: conexion)
+    assert stod.autorizadores(1) == [{"Autorizador": 15, "Nombre": "ANA LOPEZ - COMPRAS"}]
+    assert conexion.consultas[0][1] == (1,) and "CPRO_Autorizadores" in conexion.consultas[0][0]
+
+
+def test_si_stod_no_responde_el_error_es_claro_y_sin_datos_tecnicos(config_stod):
+    def falla(*a, **k):
+        raise RuntimeError("[08001] [Microsoft][ODBC Driver 17] TCP Provider: timeout, PWD=secreta")
+    stod = StodPruebas(config_stod, conectar=falla)
+    with pytest.raises(StodNoDisponible) as error:
+        stod.contrasenas_actuales([1])
+    assert str(error.value) == "No se pudo consultar STOD de pruebas."
+    assert "secreta" not in str(error.value) and "ODBC" not in str(error.value)

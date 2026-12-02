@@ -43,7 +43,7 @@ Reglas:
 
 ## STOD (solo lectura)
 
-- [ ] **T5** — Configuración y adaptador de STOD de pruebas · RF: RF-10, RF-19
+- [x] **T5** — Configuración y adaptador de STOD de pruebas · RF: RF-10, RF-19
   - `configuracion.py` (`CONTRASENAS_STOD_*`) y `stod.py`, con el contrato `FuenteStod`, el adaptador `StodPruebas` y un simulado para las pruebas.
   - Hecho cuando hay pruebas de:
     - Una variable que falta se nombra en el error.
