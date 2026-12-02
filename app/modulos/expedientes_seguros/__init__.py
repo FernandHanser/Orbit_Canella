@@ -12,7 +12,8 @@ el correo con la plantilla de la aseguradora desde el buzón del hub, o lo deja 
 * ``envio.py``         → contrato ``Enviador`` y envío por SMTP (Exchange, como CODA Reports).
 * ``servicios.py``     → casos de uso, cachés y registro de paquetes.
 * ``views.py``         → buscar, visor, generar, descargar y enviar; ``aseguradoras.py`` →
-  configuración del correo (administradores); ``cli.py`` → ``probar-correo``.
+  configuración del correo (administradores); ``firmas.py`` → «Mi firma» y el logo;
+  ``cli.py`` → ``probar-correo``.
 
 Requerimiento: contexto/ y docs/PLAN_EXPEDIENTES_SEGUROS.md.
 """
@@ -20,6 +21,7 @@ from app.core.registro import DefinicionModulo
 
 from . import aseguradoras  # noqa: F401  (registra las pantallas de configuración en el Blueprint)
 from . import cli  # noqa: F401  (registra los comandos del módulo en el Blueprint)
+from . import firmas  # noqa: F401  (registra «Mi firma» y el logo de la firma en el Blueprint)
 from . import models  # noqa: F401  (registra las tablas para las migraciones)
 from .views import bp
 

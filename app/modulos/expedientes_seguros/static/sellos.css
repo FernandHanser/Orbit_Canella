@@ -1,0 +1,90 @@
+/* Sello de aseguradora. Las medidas salen de sellos.py, expresadas como fracción del ancho de una
+   hoja carta (612 pt): 1cqw = 6.12 pt. Así el sello en pantalla y el estampado coinciden. */
+
+.sello-aseg-hoja {
+  container-type: inline-size;
+  position: relative;
+  background: #fff;
+  border: 1px solid var(--tblr-border-color);
+  border-radius: 4px;
+  max-width: 640px;
+  padding: 3cqw;
+}
+
+.sello-aseg {
+  --sello-tinta: #262626;
+  box-sizing: border-box;
+  width: 46cqw;
+  padding: 1.14cqw;
+  border: max(1px, .16cqw) solid var(--sello-tinta);
+  background: transparent;
+  display: grid;
+  grid-template-columns: 1fr;
+  font-family: Helvetica, Arial, sans-serif;
+  line-height: 1;
+}
+
+.sello-aseg-dos { width: 62cqw; grid-template-columns: 1fr 1fr; }
+
+.sello-aseg-campo {
+  display: flex;
+  align-items: flex-end;
+  gap: .65cqw;
+  height: 3.92cqw;
+  padding-bottom: .65cqw;
+  padding-right: .98cqw;
+  min-width: 0;
+}
+
+.sello-aseg-rotulo {
+  font-size: 1.31cqw;
+  color: var(--sello-tinta);
+  white-space: nowrap;
+}
+
+.sello-aseg-valor {
+  flex: 1;
+  min-width: 0;
+  font-size: 1.8cqw;
+  color: #0033b3;
+  border-bottom: max(1px, .08cqw) solid var(--sello-tinta);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 2.2cqw;
+}
+
+/* Sobre la página del visor: una capa del tamaño de la hoja es el contenedor (la hoja se ajusta
+   a la imagen y no puede serlo). Solo el sello recibe el mouse; la página se sigue leyendo. */
+.sello-aseg-capa {
+  position: absolute;
+  inset: 0;
+  container-type: inline-size;
+  pointer-events: none;
+  text-align: left;
+}
+
+.sello-aseg-capa .sello-aseg {
+  position: absolute;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.sello-aseg-capa .sello-aseg:focus-visible,
+.sello-aseg-capa .sello-aseg.editando {
+  outline: 2px dashed var(--tblr-primary);
+  outline-offset: 3px;
+}
+
+.sello-aseg-capa .sello-aseg.arrastrando { cursor: grabbing; outline-style: solid; }
+
+/* Marca en la miniatura y junto al botón de la factura. */
+.sello-aseg-marca {
+  display: inline-flex;
+  align-items: center;
+  gap: .2rem;
+  color: #0033b3;
+  font-weight: 600;
+}

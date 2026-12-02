@@ -366,6 +366,20 @@ Desde el 02/12/2026, los cambios nuevos se trabajan con SDD (Spec-Driven Develop
 
 ---
 
+## Documentación de desarrollo
+
+Los cambios se trabajan con **Spec-Driven Development**: primero se acuerda la especificación,
+luego el plan y las tareas, y al final el código, validado contra la spec.
+
+| Documento | Para qué |
+|---|---|
+| [AGENTS.md](AGENTS.md) | Contexto y flujo SDD para cualquier agente de código (Claude Code lo carga desde `CLAUDE.md`) |
+| [docs/constitution.md](docs/constitution.md) | Los 6 principios innegociables del proyecto |
+| [docs/overview.md](docs/overview.md) | Resumen del sistema: capas, módulos, flujo e integraciones, con enlaces a las guías |
+| [specs/](specs/) | Una carpeta por cambio (`NNN-nombre/`): `spec.md` (qué y por qué), `plan.md` (cómo), `tasks.md` (tareas y validación) |
+
+---
+
 ## Comandos
 
 Todos con el entorno activado (`source .venv/Scripts/activate`):
