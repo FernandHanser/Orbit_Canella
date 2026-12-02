@@ -20,9 +20,9 @@ Reglas:
 - [x] **T1** — Esqueleto del módulo y acceso · RF: RF-1, RF-2
   - `__init__.py` con `MODULO` (`admite_supervision=True`, sin tareas), `views.py` con `inicio` vacío y una plantilla mínima.
   - Hecho cuando: `tests/test_contrasenas.py` prueba que sin sesión no entra, que sin el módulo da 403 y que con Supervisa, Opera y Administra da 200. También pasan `test_arquitectura.py` y `test_contrato_modulos.py`.
-- [ ] **T2** — Modelo `Solicitud` y migración que adopta la tabla · RF: NF Datos
+- [x] **T2** — Modelo `Solicitud` y migración que adopta la tabla · RF: NF Datos
   - Atributos en español sobre las columnas existentes.
-  - La migración crea la tabla solo si no existe, y su `downgrade` no la borra.
+  - La migración crea la tabla solo si no existe, y su `downgrade` la borra solo si está vacía (decidido en esta tarea).
   - Hecho cuando hay pruebas de que:
     - En SQLite la migración crea la tabla.
     - Con la tabla ya creada, no la toca.
@@ -96,7 +96,8 @@ Reglas:
   - Escribes tú el usuario y la contraseña de STOD de pruebas en tu `.env`.
   - `flask --app wsgi db current` debe dar `c2e8b5a41f07`.
   - Con tu autorización y avisando a Fernand: `flask --app wsgi db upgrade`.
-  - Hecho cuando: `db current` muestra la nueva revisión, la tabla tiene las mismas 1,436 filas y el módulo, abierto en local, muestra un día real.
+  - Antes del `upgrade`, comparar el modelo con la tabla real (Alembic `compare_metadata`, solo lectura). En la T2 lo bloqueó el control de permisos.
+  - Hecho cuando: la comparación no da diferencias, `db current` muestra la nueva revisión, la tabla tiene las mismas 1,436 filas y el módulo, abierto en local, muestra un día real.
 - [ ] **T15** — Comparación contra el prototipo · RF: criterio de completitud
   - Enciendes solo la página del prototipo, sin el robot, con el comando que te doy.
   - Yo comparo un día real en las dos pantallas: filas, orden, conteos, gerentes e insignias.

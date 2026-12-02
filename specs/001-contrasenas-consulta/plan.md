@@ -38,7 +38,7 @@
 | `app/modulos/contrasenas/consulta.py` | Nuevo. Arma la pantalla: registros del rango, gerentes, conteos, filtros, orden y página | RF-4 a RF-12, RF-19 |
 | `app/modulos/contrasenas/views.py` | Nuevo: `inicio` (lista) y `detalle/<id>`, ambos GET; registro de los eventos de consulta | RF-1 a RF-3, RF-12, RF-13, RF-17, RF-18 |
 | `app/modulos/contrasenas/templates/contrasenas/inicio.html`, `detalle.html` | Nuevos: extienden la base del hub, con las macros de tabla, filtro y paginación; sin JavaScript | RF-6, RF-11, RF-13 a RF-16, RF-20 |
-| `migrations/versions/<rev>_contrasenas_adopta_solicitudes.py` | Nuevo: crea la tabla solo si no existe; `downgrade` no la borra | NF Datos |
+| `migrations/versions/<rev>_contrasenas_adopta_solicitudes.py` | Nuevo: crea la tabla solo si no existe; `downgrade` la borra **solo si está vacía** | NF Datos |
 | `tests/test_contrasenas.py` | Nuevo: juego mínimo de AGREGAR_MODULO §9 más cada RF | todos |
 | `.env.example` | Agregar `CONTRASENAS_STOD_SERVIDOR`, `_BASE`, `_USUARIO`, `_CONTRASENA` y `_TIMEOUT`, sin valores reales | RF-10 |
 | `scripts/despliegue.psd1` | En `Env`, servidor y base de STOD de pruebas, que no son secretos | RF-10 |
@@ -137,7 +137,7 @@ gerentes_de(filas, stod):
 |---|---|---|
 | Conexión **propia** del módulo a STOD de pruebas (`CONTRASENAS_STOD_*`), solo SELECT | Reusar `app/integraciones/stod.py` | Ese módulo apunta a STOD de **producción**, y las contraseñas del prototipo están en pruebas: se leería el gerente en la base equivocada. Tampoco se toca la identidad del hub (constitución 3 y 5) |
 | Adoptar la tabla existente, con atributos en español mapeados a sus columnas | Renombrar las columnas o crear una tabla nueva | Sin cambios en la base compartida ni copia de datos (clarificación 10) |
-| Migración que crea la tabla solo si no existe, y `downgrade` que no la borra | `create_table` normal | En la base compartida la tabla ya existe; en SQLite de pruebas hay que crearla |
+| Migración que crea la tabla solo si no existe, y `downgrade` que la borra **solo si está vacía** (decidido el 02/12/2026 en la T2) | `create_table` normal; `downgrade` que nunca la borra | En la base compartida la tabla ya existe y tiene datos que no se pueden perder; en SQLite de pruebas hay que crearla. `tests/test_migraciones.py` exige que deshacer todo deje la base vacía, y borrar solo una tabla vacía cumple las dos cosas |
 | Registro de consultas en el **log central** | Tabla `CONTRASENAS_CONSULTAS` | Ya guarda usuario, fecha y datos y se consulta en Administración → Logs, sin esquema nuevo. Costo: se conserva 90 a 180 días según el ambiente |
 | Filtrar y ordenar en memoria las filas del rango y paginar con `PaginaLista` | Paginar en SQL | El orden y el filtro por gerente dependen de STOD y de los JSON, como en el prototipo. Un día típico son unas 170 filas |
 | Filtros que viajan en la URL (`volver`) | Guardarlos en la sesión, como el prototipo | Se pueden compartir y no se mezclan entre pestañas: es el patrón del hub |

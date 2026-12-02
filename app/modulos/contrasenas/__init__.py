@@ -4,12 +4,14 @@ Traslado al hub del prototipo ``AUTOMATIZACION_CONTRASEÑAS`` (commit ``6e6193b`
 solicitudes de los proveedores, arma la contraseña propuesta y la graba en STOD. Esta primera
 entrega solo consulta las solicitudes que el prototipo ya registró.
 
-* ``views.py`` → lista y detalle de las solicitudes (solo lectura).
+* ``models.py`` → la tabla de solicitudes del prototipo, adoptada sin cambios.
+* ``views.py``  → lista y detalle de las solicitudes (solo lectura).
 
 Spec: specs/001-contrasenas-consulta. Plan del traslado: docs/PLAN_INTEGRACION_CONTRASENAS.md.
 """
 from app.core.registro import DefinicionModulo
 
+from . import models  # noqa: F401  (registra las tablas para las migraciones)
 from .views import bp
 
 MODULO = DefinicionModulo(
