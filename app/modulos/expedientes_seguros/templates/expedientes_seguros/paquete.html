@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 {% from "_macros.html" import encabezado %}
+{% from "expedientes_seguros/_firma.html" import vista_firma %}
+{% from "expedientes_seguros/_sello.html" import estilos as estilos_sello %}
 {% block titulo %}Paquete {{ paquete.call_id }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('expedientes_seguros.static', filename='correos.css') }}">
+{% if sellos %}{{ estilos_sello() }}{% endif %}{% endblock %}
 {% block encabezado %}
   {% call encabezado("Paquete de la llamada " ~ paquete.call_id, "Expedientes de Seguros") %}
     <a class="btn" href="{{ url_for('expedientes_seguros.inicio') }}"><i class="ti ti-arrow-left me-2"></i>Volver</a>
@@ -37,8 +41,7 @@
           <a class="btn w-100 mb-2" href="{{ url_for('expedientes_seguros.correo', paquete_id=paquete.id) }}">
             <i class="ti ti-mail-forward me-2"></i>Abrir en Outlook (.eml)
           </a>
-          <div class="text-secondary small mb-3">Alternativa: se abre como correo nuevo desde tu cuenta para enviarlo desde Outlook.</div>
-          <div class="list-group list-group-flush">
+          <div class="text-secondary small mb-3">Alternativa: se abre como correo nuevo desde tu cuenta para enviarlo desde Outlook.</div>          <div class="list-group list-group-flush">
             {% for a in archivos %}
               <a class="list-group-item list-group-item-action d-flex align-items-center"
                  href="{{ url_for('expedientes_seguros.descargar', paquete_id=paquete.id, nombre=a.nombre) }}">
@@ -83,12 +86,34 @@
             </table>
           </div>
         {% endif %}
+        {% if sellos %}
+          <div class="hr-text">Sellos puestos</div>
+          <div class="table-responsive">
+            <table class="table table-sm mb-3">
+              <tbody>
+                {% for s in sellos %}
+                  <tr>
+                    <td class="w-1"><i class="ti ti-rubber-stamp sello-aseg-marca" aria-hidden="true"></i></td>
+                    <td class="small text-nowrap">{% if s.pagina == "factura" %}Factura adjunta{% else %}Pág. {{ s.pagina }}{% endif %}</td>
+                    <td class="small">
+                      {% if s.documento and s.pagina != "factura" %}<div class="text-secondary">{{ s.documento }}</div>{% endif %}
+                      {% for rotulo, valor in s.valores.items() %}
+                        <span class="text-nowrap me-2"><span class="text-secondary">{{ rotulo }}:</span> {{ valor or "—" }}</span>
+                      {% endfor %}
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% endif %}
         <div class="hr-text">Correo</div>
         <dl class="row mb-0 small">
           <dt class="col-2">Para</dt><dd class="col-10 text-break">{{ paquete.para }}</dd>
           {% if paquete.cc %}<dt class="col-2">CC</dt><dd class="col-10 text-break">{{ paquete.cc }}</dd>{% endif %}
           <dt class="col-2">Asunto</dt><dd class="col-10 text-break">{{ paquete.asunto }}</dd>
         </dl>
+        {% if not vencido and not paquete.enviado_en %}{{ vista_firma(firma) }}{% endif %}
       </div>
     </div>
   </div>

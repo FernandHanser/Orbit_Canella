@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% from "_macros.html" import encabezado %}
+{% block titulo %}Logo de la firma{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('expedientes_seguros.static', filename='correos.css') }}">{% endblock %}
+{% block encabezado %}
+  {% call encabezado("Logo de la firma", "Expedientes de Seguros · Aseguradoras") %}
+    <a class="btn" href="{{ url_for('expedientes_seguros.aseguradoras') }}"><i class="ti ti-arrow-left me-2"></i>Volver</a>
+  {% endcall %}
+{% endblock %}
+{% block contenido %}
+<form class="card" method="post" enctype="multipart/form-data" novalidate data-cargando="Subiendo…">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="card-body">
+    <p class="text-secondary">Es la imagen que va a la derecha de la firma de todos. Recórtala sin espacio en blanco alrededor:
+      se muestra a 260 px de ancho. PNG o JPG, hasta 1 MB.</p>
+    <div class="row g-4 align-items-center">
+      <div class="col-md-5">
+        <label class="form-label" for="logo">Imagen</label>
+        <input class="form-control{% if error %} is-invalid{% endif %}" type="file" id="logo" name="logo" accept="image/png,image/jpeg">
+        {% if error %}<div class="invalid-feedback d-block">{{ error }}</div>{% endif %}
+      </div>
+      <div class="col-md-7">
+        <div class="small fw-bold text-secondary mb-2">{{ "Logo actual" if logo else "Sin logo: la firma sale solo con texto" }}</div>
+        {% if logo %}<div class="firma-papel"><img src="{{ logo }}" alt="Logo actual de la firma" width="260"></div>{% endif %}
+      </div>
+    </div>
+  </div>
+  <div class="card-footer text-end">
+    <a class="btn btn-link" href="{{ url_for('expedientes_seguros.aseguradoras') }}">Cancelar</a>
+    <button type="submit" class="btn btn-primary"><i class="ti ti-upload me-2"></i>{{ "Reemplazar logo" if logo else "Subir logo" }}</button>
+  </div>
+</form>
+{% endblock %}

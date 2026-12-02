@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% from "_macros.html" import encabezado, campo, interruptor %}
 {% from "expedientes_seguros/_correo.html" import barra_datos, vista_previa, estilos, script %}
+{% from "expedientes_seguros/_sello.html" import sello, estilos as estilos_sello %}
 {% set titulo = "Editar " ~ aseguradora.nombre if aseguradora else "Nueva aseguradora" %}
 {% block titulo %}{{ titulo }}{% endblock %}
-{% block head %}{{ estilos() }}{% endblock %}
+{% block head %}{{ estilos() }}{{ estilos_sello() }}{% endblock %}
 {% block encabezado %}
   {% call encabezado(titulo, "Expedientes de Seguros · Aseguradoras") %}
     <a class="btn" href="{{ url_for('expedientes_seguros.aseguradoras') }}"><i class="ti ti-arrow-left me-2"></i>Volver</a>
@@ -59,6 +60,35 @@
       {{ campo(form.asunto) }}
       {{ campo(form.cuerpo, rows=7) }}
       {{ vista_previa(defectos=parametros) }}
+    </div>
+  </div>
+
+  {# ------------------------------------------------------------ sello (opcional) #}
+  <div class="card mt-3">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title"><i class="ti ti-rubber-stamp me-2"></i>Sello <span class="badge bg-secondary-lt ms-1">Opcional</span></h3>
+        <div class="card-subtitle mt-1">
+          El que esta aseguradora pide sobre algunos documentos, como la factura. En el visor, Caja lo pone en la página y
+          escribe los datos. Qué documentos lo llevan se marca en el checklist.
+        </div>
+      </div>
+    </div>
+    <div class="card-body">
+      <div class="row">
+        <div class="col-lg-5">
+          {{ campo(form.sello_campos, "Un campo por línea, en el orden del sello. Vacío = esta aseguradora no usa sello.", rows=8) }}
+          {{ campo(form.sello_columnas, "Con dos columnas, los campos se reparten de izquierda a derecha.") }}
+        </div>
+        <div class="col-lg-7">
+          {% if aseguradora and aseguradora.sello %}
+            <div class="form-label">Así se ve el sello guardado</div>
+            <div class="sello-aseg-hoja">{{ sello(aseguradora.sello, aseguradora.sello_columnas) }}</div>
+          {% else %}
+            <p class="text-secondary small mb-0">Al guardar los campos, aquí se ve el sello.</p>
+          {% endif %}
+        </div>
+      </div>
     </div>
   </div>
 

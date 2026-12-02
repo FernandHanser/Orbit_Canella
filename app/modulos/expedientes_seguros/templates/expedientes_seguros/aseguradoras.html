@@ -6,6 +6,7 @@
 {% block encabezado %}
   {% call encabezado("Aseguradoras y correo", "Expedientes de Seguros") %}
     <a class="btn" href="{{ url_for('expedientes_seguros.inicio') }}"><i class="ti ti-arrow-left me-2"></i>Volver</a>
+    {% if puede_editar %}<a class="btn" href="{{ url_for('expedientes_seguros.logo_firma') }}"><i class="ti ti-photo me-2"></i>Logo de la firma</a>{% endif %}
     {% if puede_editar %}<a class="btn btn-primary" href="{{ url_for('expedientes_seguros.aseguradora_nueva') }}"><i class="ti ti-plus me-2"></i>Nueva aseguradora</a>{% endif %}
   {% endcall %}
 {% endblock %}
