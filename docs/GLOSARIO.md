@@ -82,6 +82,35 @@ persona en el núcleo, no dentro del módulo.
 
 ---
 
+## Contraseñas de pago (`contrasenas`)
+
+Primera entrega (spec 001, 02/12/2026): **solo consulta** de las solicitudes que registró el
+prototipo `AUTOMATIZACION_CONTRASEÑAS`. El procesamiento de correos y la grabación en STOD siguen
+pendientes ([PLAN_INTEGRACION_CONTRASENAS.md](PLAN_INTEGRACION_CONTRASENAS.md)).
+
+### Actores
+
+| Actor | Quién es | Entra al hub | Puede |
+|---|---|---|---|
+| **Proveedor** | Empresa que envía factura y orden de compra por correo para tramitar su contraseña | No | Enviar el correo; recibe la contraseña y los avisos (hoy apagados) |
+| **Persona de Tesorería** | Persona con el módulo asignado | Sí (*Supervisa*, *Opera* o *Administra*: en esta entrega ven lo mismo, porque todo es consulta) | Ver las solicitudes de **todas** las empresas y gerentes, filtrarlas y abrir su detalle. Cada consulta queda en el log |
+| **Gerente autorizador** | Quien autoriza el gasto en STOD (`CPRO_Autorizadores`) | No | Aparece como filtro; su gerente vigente se lee de STOD de pruebas |
+
+### Términos
+
+| Término | Significado |
+|---|---|
+| **Contraseña de pago** | Compromiso de pago con fecha de cheque que registra STOD para las facturas de un proveedor |
+| **Solicitud** | Una contraseña propuesta a partir de un correo. Un correo con varias OC o gerentes genera varias (`<id del correo>#OC-…`) |
+| **Contraseña propuesta** | Encabezado (empresa, proveedor, gerente, moneda, fecha de cheque), facturas y alertas que armó el robot |
+| **Alerta** | Motivo para revisar: *Bloquea*, *Falta gerente*, *Revisar*, *Revisada* o *Información* |
+| **Estado de la contraseña** | Validar, Revisar y validar, Asignar gerente, Bloqueada (pendientes); Validada, Generada, Anulada, Rechazada, Esperando OC, Completada en otro |
+| **Emisión automática / manual** | Si el robot la habría grabado solo (sin alertas, condición de pago distinta de CONTADO u 8 días y números de factura comprobados) o con el botón Aceptar |
+| **Gerente vigente** | El autorizador que tiene hoy la contraseña en STOD, aunque se haya cambiado después de grabarla |
+| **Correo mixto** | Correo con solicitudes aceptadas y rechazadas: no cuenta en ninguna tarjeta |
+
+---
+
 ## Expedientes de Seguros (Taller) (`expedientes_seguros`)
 
 ### Actores
