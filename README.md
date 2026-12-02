@@ -351,6 +351,21 @@ submódulos; no lo son (la regla real la verifica `test_sin_ciclos_de_importacio
 
 ---
 
+## Documentación de desarrollo
+
+Desde el 02/12/2026, los cambios nuevos se trabajan con SDD (Spec-Driven Development).
+
+| Necesitas… | Ve a |
+|---|---|
+| Entender el sistema (módulos, flujos, integraciones) | [docs/overview.md](docs/overview.md) |
+| Conocer las reglas que no se rompen | [docs/constitution.md](docs/constitution.md) |
+| Ver por qué se hizo un cambio o un fix | [specs/](specs/) (una carpeta por cambio, numerada) |
+| Trabajar con un agente de IA (Claude, Codex, Cursor) | [AGENTS.md](AGENTS.md) y [CLAUDE.md](CLAUDE.md) |
+
+**Para hacer un cambio o un fix:** primero se escribe la spec en `specs/NNN-nombre/` y después el código.
+
+---
+
 ## Comandos
 
 Todos con el entorno activado (`source .venv/Scripts/activate`):
