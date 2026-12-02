@@ -17,7 +17,7 @@ Reglas:
 
 ## Base del módulo
 
-- [ ] **T1** — Esqueleto del módulo y acceso · RF: RF-1, RF-2
+- [x] **T1** — Esqueleto del módulo y acceso · RF: RF-1, RF-2
   - `__init__.py` con `MODULO` (`admite_supervision=True`, sin tareas), `views.py` con `inicio` vacío y una plantilla mínima.
   - Hecho cuando: `tests/test_contrasenas.py` prueba que sin sesión no entra, que sin el módulo da 403 y que con Supervisa, Opera y Administra da 200. También pasan `test_arquitectura.py` y `test_contrato_modulos.py`.
 - [ ] **T2** — Modelo `Solicitud` y migración que adopta la tabla · RF: NF Datos
