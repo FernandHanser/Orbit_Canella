@@ -69,7 +69,7 @@ Reglas:
     - JSON ilegible, que muestra el resto y avisa.
     - Solicitud inexistente: 404.
     - Evento `contrasenas.solicitud.consultada` con el id.
-- [ ] **T10** — Candados de solo lectura · RF: RF-3, RF-12
+- [x] **T10** — Candados de solo lectura · RF: RF-3, RF-12
   - Hecho cuando hay pruebas de que:
     - Ninguna ruta acepta POST (405).
     - Con Supervisa no aparece ningún botón de acción.

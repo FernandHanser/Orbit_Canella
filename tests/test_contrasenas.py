@@ -781,3 +781,33 @@ def test_volver_a_la_lista_conserva_los_filtros(app, tesoreria, stod_vista):
     detalle = tesoreria.get(enlace).get_data(as_text=True)
     volver = re.search(r'href="([^"]+)"[^>]*>\s*<i class="ti ti-arrow-left', detalle).group(1).replace("&amp;", "&")
     assert volver == lista
+
+
+# ---------------------------------------------------------------- candados de solo lectura (RF-3, RF-12)
+
+def test_ninguna_ruta_acepta_cambios(app, tesoreria, stod_vista):
+    url = _detallada()
+    for ruta in (INICIO, url):
+        for metodo in ("post", "put", "patch", "delete"):
+            assert getattr(tesoreria, metodo)(ruta).status_code == 405, (metodo, ruta)
+    reglas_del_modulo = [r for r in app.url_map.iter_rules() if r.endpoint.startswith("contrasenas.")]
+    assert reglas_del_modulo and all(r.methods <= {"GET", "HEAD", "OPTIONS"} for r in reglas_del_modulo)
+
+
+def test_quien_supervisa_no_ve_ningun_boton_de_accion(app, entrar_como, stod_vista):
+    c = entrar_como(crear_usuario("supervisor", modulos=["contrasenas"], nivel="supervisa"))
+    _guardar(1, gerente=ANA)
+    for html in (c.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True),
+                 c.get(_detallada(ident=2)).get_data(as_text=True)):
+        # El menú del hub tiene su propio formulario (cerrar sesión): se busca solo lo que envíe al módulo.
+        assert not re.search(r'<form[^>]*method="post"[^>]*action="/m/contrasenas', html, re.I)
+        for accion in ("Aceptar", "Anular", "Cambiar autorizador", "Recalcular", "Imprimir"):
+            assert accion not in html, accion
+
+
+@pytest.mark.parametrize("volver", [
+    "https://otro.sitio/robar", "//otro.sitio/x", "/admin/usuarios", "/m/corte_caja/", r"/m/contrasenas\..\x", "",
+])
+def test_volver_a_otro_sitio_regresa_al_inicio_del_modulo(app, tesoreria, volver):
+    html = tesoreria.get(_detallada(), query_string={"volver": volver}).get_data(as_text=True)
+    assert re.search(r'href="/m/contrasenas/"[^>]*>\s*<i class="ti ti-arrow-left', html)
