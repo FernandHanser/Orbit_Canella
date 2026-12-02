@@ -1,6 +1,6 @@
 # Spec 001 — Contraseñas de pago en ORBIT: consulta de solicitudes
 
-**Estado:** Clarificada
+**Estado:** Implementada
 **Fecha:** 2026-12-02
 **Relacionada con:** [docs/PLAN_INTEGRACION_CONTRASENAS.md](../../docs/PLAN_INTEGRACION_CONTRASENAS.md),
 fase 1 del plan de trabajo. Corrige el hallazgo C1 en lo que toca a la consulta.
