@@ -76,3 +76,11 @@ def _usuario_robot() -> str:
         return configuracion.leer().usuario_robot.upper()
     except configuracion.ConfiguracionIncompleta:
         return "ROBOT_STOD"
+
+
+def fuente_stod_o_nada():
+    """STOD de pruebas, o ``None`` si falta su configuración (las pantallas siguen funcionando sin él)."""
+    try:
+        return fuente_stod()
+    except configuracion.ConfiguracionIncompleta:
+        return None

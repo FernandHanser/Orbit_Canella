@@ -344,3 +344,95 @@ def control_mes(solicitudes, anio: int, mes: int, hoy: date, dia: int | None, es
         "dia": dia, "fecha_dia": date(anio, mes, dia), "total": len(correos_dia), "resumen": resumen,
         "estado": estado, "correos_dia": [c for c in correos_dia if not estado or c["estado"] == estado],
     }
+
+
+# ---------------------------------------------------------------- autorizadores
+# Como _normal_nombre, _nombre_empleado, _persona_sin_gerente, _empleados_nuevos y _gerente_valido de
+# panel_views.py del prototipo.
+
+def normal_nombre(texto) -> str:
+    """Minúsculas sin tildes ni signos y con espacios a los lados: así un nombre se busca dentro de otro texto
+    como palabra completa ("ana lopez" está en "compras ana lopez", pero no "ana" en "mariana")."""
+    texto = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode().lower()
+    return " " + re.sub(r"[^a-z0-9]+", " ", texto).strip() + " "
+
+
+def nombre_empleado(texto: str) -> str:
+    """Nombre para registrar a partir de "OC realizada por", sin correo ni área:
+    "SER - CORP - Julissa Gomez - kgomez @canella .com .gt" → "Julissa Gomez". Si lo último es una sola palabra
+    se deja todo, porque un nombre suelto se confundiría con el de otra persona."""
+    limpio = re.split(r"\s*-?\s*[\w.]+\s*@", texto)[0].strip(" -")
+    limpio = re.sub(r"(\s+\d[\d-]*[kK]?)+$", "", limpio).strip(" -")
+    partes = [p.strip() for p in re.split(r"\s+-\s*|\s*-\s+", limpio) if p.strip()]
+    if partes and len(partes[-1].split()) >= 2:
+        return partes[-1]
+    return limpio or texto.strip()
+
+
+def asignaciones_de(texto: str, mapeo) -> list:
+    """Personas del mapeo que el robot reconocería en "OC realizada por: <texto>": su nombre aparece en el texto."""
+    buscado = normal_nombre(texto)
+    return [m for m in mapeo if normal_nombre(m.persona).strip() and normal_nombre(m.persona) in buscado]
+
+
+def persona_sin_gerente(propuesta_texto, mapeo) -> str | None:
+    """Quién hizo la OC cuando todavía no tiene gerente en Autorizadores, o ``None``."""
+    e = (json_cargar(propuesta_texto) or {}).get("encabezado") or {}
+    # Propuestas anteriores no guardaban "realizado_por": sin código, el nombre es el de "OC realizada por"
+    persona = (e.get("realizado_por") or ("" if e.get("autorizador_codigo") else e.get("autorizador_nombre")) or "").strip()
+    if not persona:
+        return None
+    texto = normal_nombre(persona)
+    for m in mapeo:
+        if persona.lower() in (m.persona.strip().lower(), m.gerente.strip().lower()):
+            return None
+        if normal_nombre(m.persona).strip() and normal_nombre(m.persona) in texto:
+            return None
+    return persona
+
+
+def empleados_nuevos(solicitudes, mapeo) -> list[dict]:
+    """Quienes hicieron las OC de solicitudes pendientes y no están en Autorizadores, agrupados por nombre, con el
+    gerente que sugirió el historial de STOD o su unidad. Junta las variantes de la misma persona."""
+    from collections import Counter
+    cartera = {normal(m.gerente) for m in mapeo}
+    grupos: dict[str, dict] = {}
+    for s in solicitudes:
+        persona = persona_sin_gerente(s.propuesta, mapeo)
+        if not persona:
+            continue
+        e = (json_cargar(s.propuesta) or {}).get("encabezado") or {}
+        nombre = nombre_empleado(persona)
+        g = grupos.setdefault(normal_nombre(nombre), {"nombre": nombre, "variantes": [], "registros": [],
+                                                      "sugeridos": Counter(), "textos": set()})
+        g["registros"].append(s.id)
+        if persona not in g["variantes"]:
+            g["variantes"].append(persona)
+        g["textos"].add(normal_nombre(persona))
+        if e.get("autorizador_codigo") and e.get("autorizador_nombre"):
+            g["sugeridos"][e["autorizador_nombre"].strip()] += 1
+    # El nombre más corto aparece dentro de las variantes largas: registrado así, el robot reconoce todas. Con
+    # menos de 3 palabras no se une, porque "YAMAHA TALLER" es un área y juntaría a todas sus personas.
+    for clave in sorted(grupos, key=len):
+        if clave not in grupos or len(clave.split()) < 3:
+            continue
+        for otra in [o for o in grupos if o != clave and any(clave in t for t in grupos[o]["textos"])]:
+            o = grupos.pop(otra)
+            grupos[clave]["registros"] = sorted(grupos[clave]["registros"] + o["registros"])
+            grupos[clave]["textos"] |= o["textos"]
+            grupos[clave]["variantes"] += [v for v in o["variantes"] if v not in grupos[clave]["variantes"]]
+            grupos[clave]["sugeridos"] += o["sugeridos"]
+    salida = []
+    for g in grupos.values():
+        g.pop("textos")
+        sugerido = g.pop("sugeridos").most_common(1)
+        g["sugerido"] = sugerido[0][0] if sugerido else None
+        g["sugerido_en_cartera"] = bool(sugerido) and normal(sugerido[0][0]) in cartera
+        salida.append(g)
+    return sorted(salida, key=lambda g: (-len(g["registros"]), g["nombre"].lower()))
+
+
+def gerente_valido(nombre: str, gerentes) -> str | None:
+    """El nombre exacto de STOD si ``nombre`` es un autorizador activo, sin importar mayúsculas, tildes ni espacios."""
+    buscado = normal(nombre)
+    return next((n for _, nombres in gerentes for n in nombres if normal(n) == buscado), None)

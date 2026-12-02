@@ -58,3 +58,18 @@ class ProveedorTercero(db.Model):
     nombre = db.Column("nombre_proveedor", db.Unicode(200))
     motivo = db.Column(db.Unicode(255))
     creado_en = db.Column("created_at", _FECHA, default=lambda: reglas.a_hora_local(datetime.now(timezone.utc).replace(tzinfo=None)))
+
+
+class Autorizador(db.Model):
+    """Persona (como aparece en «OC realizada por») y su gerente autorizador de STOD. Una persona puede tener
+    varios gerentes; lo que no se repite es la pareja. La tabla es la del prototipo, adoptada sin cambios."""
+
+    __tablename__ = "CONTRASENAS_MAPEO_AUTORIZADOR"
+    __table_args__ = (
+        db.PrimaryKeyConstraint("id", name="PK_CONTRASENAS_MAPEO_AUTORIZADOR"),
+        db.UniqueConstraint("persona", "autorizador_stod", name="UQ_CONTRASENAS_MAPEO_AUTORIZADOR_persona_gerente"),
+    )
+
+    id = db.Column(db.Integer)
+    persona = db.Column(db.Unicode(100), nullable=False)
+    gerente = db.Column("autorizador_stod", db.Unicode(200), nullable=False)

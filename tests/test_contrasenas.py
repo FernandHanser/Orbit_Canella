@@ -16,7 +16,7 @@ from app.core.logs import buscar_logs
 from app.extensions import db
 from app.modulos.contrasenas import configuracion, consulta, reglas, views
 from app.modulos.contrasenas.stod import StodNoDisponible, StodPruebas
-from app.modulos.contrasenas.models import ProveedorTercero, Solicitud
+from app.modulos.contrasenas.models import Autorizador, ProveedorTercero, Solicitud
 
 from .conftest import contar_consultas, crear_usuario
 from .test_migraciones import app_vacia  # noqa: F401  (hub sin tablas: las crean las migraciones)
@@ -1043,3 +1043,112 @@ def test_quitar_pide_confirmacion(app, entrar_como):
     db.session.commit()
     html = entrar_como(_con_nivel("administra")).get(TERCEROS).get_data(as_text=True)
     assert "data-confirmar-titulo=\"¿Quitar a 5596357-9 de la lista?\"" in html
+
+
+# ================================================================ configuración: autorizadores
+
+AUTORIZADORES = "/m/contrasenas/autorizadores"
+
+
+class StodGerentes(StodReporte):
+    def __init__(self, **kw):
+        super().__init__(autorizadores={1: [{"Autorizador": 15, "Nombre": "ANA LOPEZ - COMPRAS"},
+                                            {"Autorizador": 20, "Nombre": "LUIS PAZ - VENTAS"}]}, **kw)
+
+
+@pytest.fixture
+def administra(entrar_como, monkeypatch):
+    monkeypatch.setattr(views, "fuente_stod", lambda: StodGerentes())
+    return entrar_como(_con_nivel("administra", "jefa_teso"))
+
+
+@pytest.mark.parametrize("nivel", ["supervisa", "opera"])
+def test_autorizadores_es_solo_para_quien_administra(app, entrar_como, nivel):
+    c = entrar_como(_con_nivel(nivel))
+    assert c.get(AUTORIZADORES).status_code == 403
+    for ruta in ("/agregar", "/1/editar", "/1/quitar", "/gerente/cambiar", "/gerente/quitar"):
+        assert c.post(AUTORIZADORES + ruta).status_code == 403, ruta
+    assert "Autorizadores" not in c.get(INICIO).get_data(as_text=True)
+
+
+def test_agregar_valida_el_gerente_contra_stod_y_guarda_su_nombre_exacto(app, administra):
+    r = administra.post(f"{AUTORIZADORES}/agregar", data={"persona": "  Julissa   Gomez ", "gerente": "ana lopez - compras"},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "Julissa Gomez quedó asignada a ANA LOPEZ - COMPRAS" in r
+    assert [(m.persona, m.gerente) for m in Autorizador.query.all()] == [("Julissa Gomez", "ANA LOPEZ - COMPRAS")]
+    r = administra.post(f"{AUTORIZADORES}/agregar", data={"persona": "Otra", "gerente": "NO EXISTE"},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "no es un autorizador activo en STOD" in r and Autorizador.query.count() == 1
+    r = administra.post(f"{AUTORIZADORES}/agregar", data={"persona": "Julissa Gomez", "gerente": "ANA LOPEZ - COMPRAS"},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "ya está asignada" in r and Autorizador.query.count() == 1
+
+
+def test_una_persona_puede_tener_varios_gerentes(app, administra):
+    for g in ("ANA LOPEZ - COMPRAS", "LUIS PAZ - VENTAS"):
+        administra.post(f"{AUTORIZADORES}/agregar", data={"persona": "Ingrid", "gerente": g})
+    assert Autorizador.query.count() == 2
+
+
+def test_cambiar_un_gerente_mueve_a_sus_personas_sin_duplicar(app, administra):
+    db.session.add_all([Autorizador(persona="A", gerente="ANA LOPEZ - COMPRAS"), Autorizador(persona="B", gerente="ANA LOPEZ - COMPRAS"),
+                        Autorizador(persona="B", gerente="LUIS PAZ - VENTAS")])
+    db.session.commit()
+    administra.post(f"{AUTORIZADORES}/gerente/cambiar", data={"anterior": "ANA LOPEZ - COMPRAS", "nuevo": "luis paz - ventas"})
+    assert sorted((m.persona, m.gerente) for m in Autorizador.query.all()) == [("A", "LUIS PAZ - VENTAS"), ("B", "LUIS PAZ - VENTAS")]
+    administra.post(f"{AUTORIZADORES}/gerente/quitar", data={"gerente": "LUIS PAZ - VENTAS"})
+    assert Autorizador.query.count() == 0
+    assert {"contrasenas.gerente.reemplazado", "contrasenas.gerente.quitado"} <= {e["evento"] for e in _eventos(app)}
+
+
+def test_editar_y_quitar_una_persona(app, administra):
+    db.session.add(Autorizador(persona="A", gerente="GERENTE YA DADO DE BAJA"))
+    db.session.commit()
+    m = Autorizador.query.one()
+    administra.post(f"{AUTORIZADORES}/{m.id}/editar", data={"persona": "A Pérez", "gerente": "GERENTE YA DADO DE BAJA"})
+    assert db.session.get(Autorizador, m.id).persona == "A Pérez"   # conservar su gerente actual está permitido
+    administra.post(f"{AUTORIZADORES}/{m.id}/quitar")
+    assert Autorizador.query.count() == 0
+
+
+def test_al_asignar_un_gerente_las_solicitudes_que_lo_esperaban_lo_reciben(app, administra):
+    propuesta = {"encabezado": {"id_empresa": 1, "realizado_por": "COMPRAS - Julissa Gomez - jgomez@canella.com.gt"},
+                 "alertas": [{"nivel": "gerente", "tipo": "autorizador"}], "lineas": []}
+    _detallada(ident=5, estado_contrasena="PENDIENTE", propuesta=json.dumps(propuesta), validacion=None)
+    r = administra.post(f"{AUTORIZADORES}/agregar", data={"persona": "Julissa Gomez", "gerente": "LUIS PAZ - VENTAS"},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "#5" in r
+    assert json.loads(db.session.get(Solicitud, 5).validacion)["correcciones"]["autorizador_codigo"] == "20"
+
+
+def test_empleados_nuevos_agrupa_variantes_y_sugiere_gerente(app, administra):
+    def pendiente(ident, realizado_por, sugerido=None):
+        e = {"id_empresa": 1, "realizado_por": realizado_por}
+        if sugerido:
+            e.update(autorizador_codigo=15, autorizador_nombre=sugerido)
+        _detallada(ident=ident, estado_contrasena="PENDIENTE", validacion=None,
+                   propuesta=json.dumps({"encabezado": e, "alertas": [], "lineas": []}))
+    pendiente(1, "CAJA 2 LUBE SHOP MOTUL", "ANA LOPEZ - COMPRAS")
+    pendiente(2, "CAJA 2 LUBE SHOP MOTUL SAN CRISTOBAL - ventas")
+    pendiente(3, "SER - CORP - Julissa Gomez - kgomez @canella .com .gt")
+    db.session.add(Autorizador(persona="Otra", gerente="ANA LOPEZ - COMPRAS"))
+    db.session.commit()
+    html = administra.get(f"{AUTORIZADORES}?pestana=nuevos").get_data(as_text=True)
+    assert "CAJA 2 LUBE SHOP MOTUL" in html and "Julissa Gomez" in html and "#1" in html and "#2" in html
+    nuevos = reglas.empleados_nuevos(Solicitud.query.order_by(Solicitud.id).all(), Autorizador.query.all())
+    assert [(n["nombre"], n["registros"], n["sugerido"], n["sugerido_en_cartera"]) for n in nuevos] == [
+        ("CAJA 2 LUBE SHOP MOTUL", [1, 2], "ANA LOPEZ - COMPRAS", True), ("Julissa Gomez", [3], None, False)]
+
+
+def test_nombre_del_empleado_sin_correo_ni_area():
+    assert reglas.nombre_empleado("SER - CORP - Julissa Gomez - kgomez @canella .com .gt") == "Julissa Gomez"
+    assert reglas.nombre_empleado("YAMAHA TALLER - Daniel") == "YAMAHA TALLER - Daniel"
+    assert reglas.nombre_empleado("Daniel Pérez 32561-9") == "Daniel Pérez"
+
+
+def test_sin_stod_se_avisa_y_no_se_valida(app, entrar_como, monkeypatch):
+    monkeypatch.setattr(views, "fuente_stod", lambda: StodGerentes(caido=True))
+    c = entrar_como(_con_nivel("administra", "jefa_sin_stod"))
+    assert "No se pudo leer de STOD" in c.get(AUTORIZADORES).get_data(as_text=True)
+    c.post(f"{AUTORIZADORES}/agregar", data={"persona": "X", "gerente": "CUALQUIERA"})
+    assert Autorizador.query.one().gerente == "CUALQUIERA"

@@ -214,3 +214,53 @@ def reporte(args: Mapping[str, str], hoy: date, obtener_stod: Callable[[], Fuent
     r["total"] = sum(g["total"] for g in r["gerentes"])
     r["facturas"] = sum(len(c["facturas"]) for g in r["gerentes"] for c in g["contrasenas"].values())
     return r
+
+
+def gerentes_stod(stod: FuenteStod) -> list[tuple[str, list[str]]]:
+    """Autorizadores activos de STOD por empresa: ``[(empresa, [nombres])]``. Lista vacía si STOD no responde
+    (entonces no se valida el gerente, como en el prototipo)."""
+    try:
+        datos = []
+        for emp in stod.empresas_activas():
+            nombres = sorted({a["Nombre"].strip() for a in stod.autorizadores(emp["Id_Empresa"]) if a.get("Nombre")})
+            if nombres:
+                datos.append((emp["Nombre"], nombres))
+        return datos
+    except StodNoDisponible:
+        return []
+
+
+def gerente_a_pendientes(stod: FuenteStod, mapeo) -> list[int]:
+    """Solicitudes pendientes que esperaban gerente: si quien hizo la OC ya tiene un único gerente en
+    Autorizadores, se le deja como corrección, igual que si lo eligiera quien valida. No toca STOD.
+    Devuelve los ids actualizados (sin commit)."""
+    import json
+    autorizadores: dict[int, list[dict]] = {}
+    actualizadas = []
+    for s in Solicitud.query.filter(Solicitud.estado_contrasena.in_(("PENDIENTE", "ERROR"))).all():
+        p = reglas.json_cargar(s.propuesta) or {}
+        e = p.get("encabezado") or {}
+        validacion = reglas.json_cargar(s.validacion) or {}
+        correcciones = validacion.get("correcciones") or {}
+        sin_gerente = e.get("realizado_por") or any(
+            a.get("tipo") == "autorizador" and a.get("nivel") in ("bloqueo", "gerente") for a in p.get("alertas") or [])
+        if correcciones.get("autorizador_codigo") or not e.get("id_empresa") or not sin_gerente:
+            continue
+        persona = e.get("realizado_por") or ("" if e.get("autorizador_codigo") else e.get("autorizador_nombre"))
+        gerentes = {m.gerente for m in reglas.asignaciones_de(persona, mapeo)} if persona else set()
+        if len(gerentes) != 1:
+            continue   # sin gerente en Autorizadores, o con varios: lo elige quien valida
+        if e["id_empresa"] not in autorizadores:
+            try:
+                autorizadores[e["id_empresa"]] = stod.autorizadores(e["id_empresa"])
+            except StodNoDisponible:
+                autorizadores[e["id_empresa"]] = []
+        buscado = reglas.normal(next(iter(gerentes)))
+        codigo = next((a["Autorizador"] for a in autorizadores[e["id_empresa"]] if reglas.normal(a["Nombre"]) == buscado), None)
+        if not codigo:
+            continue
+        correcciones["autorizador_codigo"] = str(codigo)
+        validacion["correcciones"] = correcciones
+        s.validacion = json.dumps(validacion, ensure_ascii=False, default=str)
+        actualizadas.append(s.id)
+    return actualizadas
