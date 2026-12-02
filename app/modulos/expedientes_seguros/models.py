@@ -32,6 +32,10 @@ class Aseguradora(db.Model):
     asunto = db.Column(db.String(300), nullable=True)
     cuerpo = db.Column(db.Text, nullable=True)
     activa = db.Column(db.Boolean, nullable=False, default=True)
+    # Sello que la aseguradora pide sobre algunos documentos (spec 002): rótulos en orden, en JSON.
+    # Vacío = esta aseguradora no usa sello.
+    sello_campos = db.Column(db.Text, nullable=True)
+    sello_columnas = db.Column(db.Integer, nullable=False, default=1, server_default=db.text("1"))
 
     codigos = db.relationship("CodigoAseguradora", back_populates="aseguradora", cascade="all, delete-orphan",
                               order_by="CodigoAseguradora.codigo")
@@ -41,6 +45,17 @@ class Aseguradora(db.Model):
     @property
     def lista_codigos(self) -> str:
         return ", ".join(c.codigo for c in self.codigos)
+
+    @property
+    def sello(self) -> list[str]:
+        """Rótulos del sello; lista vacía si la aseguradora no lo usa."""
+        import json
+
+        try:
+            campos = json.loads(self.sello_campos) if self.sello_campos else []
+        except ValueError:
+            return []
+        return [str(c) for c in campos] if isinstance(campos, list) else []
 
     @property
     def factura_separada(self) -> bool:
@@ -79,6 +94,8 @@ class Documento(db.Model):
     # Sí: este documento sale como su propio PDF, aparte del expediente principal (p. ej. la
     # factura para MAPFRE o El Roble). No (por defecto): sus páginas van unidas en el único PDF.
     separado = db.Column(db.Boolean, nullable=False, default=False, server_default=db.text("0"))
+    # Sí: al armar el paquete, sus páginas admiten el sello de la aseguradora.
+    lleva_sello = db.Column(db.Boolean, nullable=False, default=False, server_default=db.text("0"))
     aseguradora = db.relationship("Aseguradora", back_populates="documentos")
 
 
@@ -119,6 +136,9 @@ class Paquete(db.Model):
     # Checklist al generar (JSON): documento, obligatorio, páginas donde está, si estaba presente.
     # Se guardan los nombres, no los ids: editar el checklist después no altera la evidencia.
     checklist = db.Column(db.Text, nullable=True)
+    # Sellos puestos al generar (JSON): página, documento y lo que se escribió. Evidencia, igual que
+    # el checklist: no cambia si después se edita el sello de la aseguradora.
+    sellos = db.Column(db.Text, nullable=True)
     # Tiempo desde que se abrió el visor hasta generar: para comparar con el proceso actual
     # (la ficha exige medir antes de reemplazar el escaneo directo a correo).
     segundos_armado = db.Column(db.Integer, nullable=True)

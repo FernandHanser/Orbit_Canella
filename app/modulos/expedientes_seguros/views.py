@@ -19,6 +19,7 @@ from app.core.permisos import puede_administrar
 from app.extensions import db
 
 from . import configuracion, documentos, reglas, servicios
+from . import sellos as sellos_pdf
 from .envio import CorreoNoEnviado
 from .models import Paquete
 from .sap import SapNoDisponible
@@ -124,12 +125,14 @@ def visor(call_id: int):
         return respuesta
     llamada, secciones, total = cargado
     sugerido = servicios.correo_sugerido(llamada)
+    aseguradora = servicios.aseguradora_de(llamada.aseguradora_codigo)
     return render_template(
         "expedientes_seguros/visor.html", llamada=llamada, secciones=secciones, total=total, ceco=ceco,
         correo=sugerido, seleccion=set(), errores=[], abierto_en=int(time.time()),
-        documentos=servicios.checklist(servicios.aseguradora_de(llamada.aseguradora_codigo)), asignaciones={},
+        documentos=servicios.checklist(aseguradora), asignaciones={},
         nombre_sugerido=reglas.nombre_paquete(llamada.call_id, llamada.aseguradora_nombre, date.today()),
         firma=servicios.vista_firma(current_user.id),
+        sello=servicios.definicion_sello(aseguradora), sellos_enviados={},
     )
 
 
@@ -145,6 +148,68 @@ def imagen_pagina(call_id: int, linea: int, pagina: int):
         abort(404)
     except (SapNoDisponible, FileNotFoundError, configuracion.ConfiguracionIncompleta):
         abort(503)
+
+
+def _sellos_enviados(formulario, total: int) -> dict[str, str]:
+    """Los sellos tal como llegaron, para devolverlos al visor si hay que corregir algo."""
+    enviados = {f"sello_{n}": formulario.get(f"sello_{n}") for n in range(1, total + 1)}
+    enviados["sello_factura"] = formulario.get("sello_factura")
+    enviados["sello_definicion"] = formulario.get("sello_definicion")
+    return {k: v for k, v in enviados.items() if v}
+
+
+def _leer_sellos(formulario, total: int, paginas: list[int], asignaciones: dict, checklist: list[dict],
+                 hay_factura: bool) -> tuple[dict, sellos_pdf.Sello | None, tuple | None, list[str]]:
+    """Sellos que se pueden poner y los avisos de los que no. Un sello mal formado o en una página
+    que no corresponde se ignora: no impide generar, igual que un id de documento ajeno."""
+    definicion = reglas.definicion_sello_valida(formulario.get("sello_definicion"))
+    pedidos = {n: formulario.get(f"sello_{n}") for n in range(1, total + 1) if formulario.get(f"sello_{n}")}
+    pedido_factura = formulario.get("sello_factura")
+    if definicion is None:
+        return {}, None, None, (["Se ignoraron los sellos: no se reconoció el sello de la aseguradora."]
+                                if pedidos or pedido_factura else [])
+    campos = definicion[0]
+    con_sello = {d["id"] for d in checklist if d["lleva_sello"]}
+    avisos, leidos = [], {}
+    for pagina, texto in pedidos.items():
+        dato = reglas.sello_valido(texto, len(campos))
+        if dato:
+            leidos[pagina] = sellos_pdf.Sello(*dato)
+        else:
+            avisos.append(f"Se ignoró el sello de la página {pagina}: sus datos no son válidos.")
+    validos, ignorados = reglas.sellos_por_pagina(leidos, asignaciones, paginas, con_sello)
+    avisos += [f"Se ignoró el sello de la página {p}: la página no va en el paquete o su documento no lleva sello."
+               for p in ignorados]
+    sello_factura = None
+    if pedido_factura:
+        dato = reglas.sello_valido(pedido_factura, len(campos))
+        factura_con_sello = any(d["es_factura"] and d["lleva_sello"] for d in checklist)
+        if dato and hay_factura and factura_con_sello:
+            sello_factura = sellos_pdf.Sello(*dato)
+        else:
+            avisos.append("Se ignoró el sello de la factura adjunta.")
+    avisos += [f"«{nombre}» tiene páginas en el paquete pero quedó sin sello."
+               for nombre in reglas.documentos_sin_sello(checklist, asignaciones, paginas, set(validos),
+                                                         factura_sellada=sello_factura is not None)]
+    return validos, sello_factura, definicion, avisos
+
+
+@bp.route("/llamadas/<int:call_id>/factura/vista", methods=["POST"])
+def vista_factura(call_id: int):
+    """Imagen de la primera página de la factura que Caja va a adjuntar, para ponerle el sello
+    encima. No se guarda: se lee, se dibuja y se descarta."""
+    archivo = request.files.get("factura")
+    if not archivo or not archivo.filename:
+        abort(400)
+    datos = archivo.read(MAX_FACTURA_BYTES + 1)
+    if len(datos) > MAX_FACTURA_BYTES:
+        abort(413)
+    try:
+        documentos.contar_paginas(datos)
+        imagen = documentos.imagen_pagina(datos, 1, documentos.ANCHO_AMPLIADA)
+    except (documentos.PdfInvalido, IndexError):
+        return Response("La factura no es un PDF válido.", status=422, mimetype="text/plain")
+    return Response(imagen, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @bp.route("/llamadas/<int:call_id>/paquetes", methods=["POST"])
@@ -196,22 +261,32 @@ def generar(call_id: int):
                 errores.append("La factura adjunta no es un PDF válido.")
 
     if errores:
+        definicion = reglas.definicion_sello_valida(f.get("sello_definicion"))
         return render_template(
             "expedientes_seguros/visor.html", llamada=llamada, secciones=secciones, total=total, ceco=ceco,
             correo=correo, seleccion=set(paginas), errores=errores, abierto_en=_entero(f.get("abierto_en")) or int(time.time()),
             documentos=checklist, asignaciones=asignaciones,
             nombre_sugerido=reglas.nombre_paquete(llamada.call_id, llamada.aseguradora_nombre, date.today()),
             firma=servicios.vista_firma(current_user.id),
+            sello=({"campos": list(definicion[0]), "columnas": definicion[1]} if definicion
+                   else servicios.definicion_sello(aseguradora)),
+            sellos_enviados=_sellos_enviados(f, total),
         ), 422
 
+    sellos, sello_factura, definicion, avisos = _leer_sellos(f, total, paginas, asignaciones, checklist,
+                                                             factura is not None)
     documentos_aparte = {d["id"]: d["nombre"] for d in checklist if d["separado"]}
     paquete = servicios.armar_paquete(llamada, servicios.Solicitud(
         paginas=paginas, serie=correo["serie"], numero=correo["numero"], para=correo["para"], cc=correo["cc"],
         asunto=correo["asunto"], cuerpo=correo["cuerpo"], factura=factura, factura_separada=correo["factura_separada"],
         abierto_en=_entero(f.get("abierto_en")), asignaciones=asignaciones, documentos_aparte=documentos_aparte,
         checklist=reglas.evaluar_checklist(checklist, asignaciones, paginas, factura is not None) if checklist else None,
+        sellos=sellos, sello_factura=sello_factura, definicion_sello=definicion,
+        documentos_con_sello={d["id"]: d["nombre"] for d in checklist if d["lleva_sello"]},
     ), usuario_id=current_user.id)
     flash(f"Paquete {paquete.nombre_archivo} generado con {paquete.cantidad_paginas} páginas.", "success")
+    for aviso in avisos:
+        flash(aviso, "warning")
     return redirect(url_for("expedientes_seguros.paquete", paquete_id=paquete.id))
 
 
@@ -220,7 +295,7 @@ def paquete(paquete_id: int):
     fila = db.session.get(Paquete, paquete_id) or abort(404)
     archivos = servicios.adjuntos_de(fila)
     return render_template("expedientes_seguros/paquete.html", paquete=fila, archivos=archivos,
-                           checklist=servicios.checklist_de(fila),
+                           checklist=servicios.checklist_de(fila), sellos=servicios.sellos_de(fila),
                            vencido=not archivos, retencion=configuracion.retencion_dias(),
                            firma=servicios.vista_firma(current_user.id))
 

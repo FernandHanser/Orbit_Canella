@@ -13,7 +13,7 @@ import hashlib
 import io
 import threading
 from pathlib import Path
-from typing import Sequence
+from typing import Mapping, Sequence
 
 ANCHO_MINIATURA = 180
 ANCHO_AMPLIADA = 1400   # legible: se revisa cada documento antes de asignarlo
@@ -67,10 +67,14 @@ def imagen_pagina(datos: bytes, pagina: int, ancho: int = ANCHO_MINIATURA) -> by
     return salida.getvalue()
 
 
-def armar(datos: bytes, paginas: Sequence[int], anteponer: bytes | None = None) -> bytes:
+def armar(datos: bytes, paginas: Sequence[int], anteponer: bytes | None = None,
+          sellos: Mapping[int, tuple] | None = None) -> bytes:
     """PDF nuevo con las ``paginas`` (1-based, en ese orden) del original. Con ``anteponer``
-    (la factura, cuando va unida), sus páginas van primero."""
+    (la factura, cuando va unida), sus páginas van primero. ``sellos``: número de página del
+    original → ``(campos, columnas, Sello)``; se estampa en la copia, nunca en ``datos``."""
     from pypdf import PdfReader, PdfWriter
+
+    from .sellos import estampar_hoja
 
     escritor = PdfWriter()
     if anteponer:
@@ -81,7 +85,9 @@ def armar(datos: bytes, paginas: Sequence[int], anteponer: bytes | None = None) 
     for numero in paginas:
         if not 1 <= numero <= total:
             raise IndexError(f"La página {numero} no existe (el expediente tiene {total}).")
-        escritor.add_page(lector.pages[numero - 1])
+        copia = escritor.add_page(lector.pages[numero - 1])
+        if sellos and numero in sellos:
+            estampar_hoja(copia, *sellos[numero])
     escritor.add_metadata({"/Producer": "ORBIT Canella", "/Creator": "Expedientes de Seguros (Taller)"})
     salida = io.BytesIO()
     escritor.write(salida)

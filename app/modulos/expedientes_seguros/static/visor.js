@@ -111,6 +111,7 @@
     var avisos = [];
     if (faltan.length) avisos.push("Faltan documentos obligatorios: " + faltan.join(", ") + ".");
     if (!conFactura) avisos.push("No adjuntaste el PDF de la factura: el correo dirá «Adjunto documentos y factura».");
+    if (window.selloAseg) avisos = avisos.concat(window.selloAseg.avisos());
     if (avisos.length) {
       advertencias.setAttribute("data-hay", "");
       form.setAttribute("data-confirmar", avisos.join(" ") + " ¿Generar el paquete de todos modos?");
@@ -304,6 +305,8 @@
         ? "Asignar «" + anteriores.map(function (id) { return nombres[id]; }).join(" · ") + "» (A)"
         : "La página anterior no tiene documento asignado";
     }
+    // sellos.js: muestra el sello de esta página y si se le puede poner.
+    document.dispatchEvent(new CustomEvent("visor:pagina", { detail: { pagina: actual + 1 } }));
   }
 
   var igual = document.getElementById("modal-pagina-igual");
@@ -349,6 +352,7 @@
   var cancelar = Array.prototype.slice.call(document.querySelectorAll("[data-cancelar-armado]"));
   function cancelarTodo() {
     casillas.forEach(function (c, i) { c.checked = false; if (entradasDoc[i]) fijar(i, []); etiquetar(i); });
+    document.dispatchEvent(new CustomEvent("visor:cancelar"));
     actualizarContador();
     try { localStorage.removeItem(claveBorrador); } catch (e) { /* nada */ }
     if (modal && Modal) Modal.getOrCreateInstance(modal).hide();
@@ -480,6 +484,10 @@
     CAMPOS.forEach(function (n) { var e = form.elements[n]; if (e) datos.campos[n] = e.value; });
     var separada = form.elements["factura_separada"];
     if (separada) datos.campos.factura_separada = separada.checked;
+    datos.sellos = {};
+    form.querySelectorAll("[data-sello-campo]").forEach(function (e) {
+      if (e.value) datos.sellos[e.getAttribute("data-sello-campo")] = e.value;
+    });
     try { localStorage.setItem(claveBorrador, JSON.stringify(datos)); } catch (e) { /* sin espacio o privado */ }
   }
 
@@ -498,6 +506,9 @@
     CAMPOS.forEach(function (n) { var e = form.elements[n]; if (e && n in datos.campos) e.value = datos.campos[n]; });
     var separada = form.elements["factura_separada"];
     if (separada && "factura_separada" in datos.campos) separada.checked = datos.campos.factura_separada;
+    form.querySelectorAll("[data-sello-campo]").forEach(function (e) {
+      e.value = (datos.sellos || {})[e.getAttribute("data-sello-campo")] || "";
+    });
     var aviso = document.getElementById("aviso-borrador");
     aviso.querySelector("[data-borrador-detalle]").textContent =
       datos.paginas.length + " páginas marcadas y el correo, guardados " + new Date(datos.t).toLocaleString("es-GT") + ".";
@@ -527,5 +538,6 @@
     window.addEventListener("pagehide", guardarBorrador);
   }
 
+  document.addEventListener("sello:cambio", actualizarContador);
   actualizarContador();
 })();

@@ -28,7 +28,8 @@ from flask import current_app
 from app.core.logs import get_logger
 from app.extensions import db
 
-from . import configuracion, documentos, reglas
+from . import configuracion, documentos, reglas, sellos
+from .sellos import Sello
 from .envio import CorreoNoEnviado, Enviador, EnviadorSmtp
 from .models import ArchivoConfiguracion, Aseguradora, CodigoAseguradora, Firma, Paquete, Parametro
 from .sap import Anexo, Llamada, Pendiente, RepositorioSap, SapSql
@@ -205,8 +206,17 @@ def checklist(aseguradora: Aseguradora | None) -> list[dict]:
     """Documentos que Créditos pide a esa aseguradora, en su orden (vacío si no está configurada)."""
     if aseguradora is None:
         return []
+    con_sello = bool(aseguradora.sello)
     return [{"id": d.id, "nombre": d.nombre, "obligatorio": d.obligatorio, "es_factura": reglas.es_factura(d.nombre),
-             "separado": d.separado} for d in aseguradora.documentos if d.activo]
+             "separado": d.separado, "lleva_sello": con_sello and d.lleva_sello}
+            for d in aseguradora.documentos if d.activo]
+
+
+def definicion_sello(aseguradora: Aseguradora | None) -> dict | None:
+    """El sello de la aseguradora para el visor, o ``None`` si no usa."""
+    if aseguradora is None or not aseguradora.sello:
+        return None
+    return {"campos": aseguradora.sello, "columnas": 2 if aseguradora.sello_columnas == 2 else 1}
 
 
 def datos_plantilla(llamada: Llamada, serie: str, numero: str) -> dict[str, str]:
@@ -254,6 +264,12 @@ class Solicitud:
     asignaciones: Mapping[int, object] = field(default_factory=dict)
     documentos_aparte: Mapping[int, str] = field(default_factory=dict)
     checklist: list | None = None  # resultado de reglas.evaluar_checklist, para el registro
+    # Sellos ya validados (página combinada → Sello) y el de la factura adjunta, con el sello de la
+    # aseguradora tal como estaba al abrir el visor: (campos, columnas).
+    sellos: Mapping[int, Sello] = field(default_factory=dict)
+    sello_factura: Sello | None = None
+    definicion_sello: tuple | None = None
+    documentos_con_sello: Mapping[int, str] = field(default_factory=dict)   # id → nombre
 
 
 def carpeta_paquete(paquete_id: int) -> Path:
@@ -261,16 +277,38 @@ def carpeta_paquete(paquete_id: int) -> Path:
 
 
 def _armar_combinado(fuentes: dict[int, bytes], mapa: dict[int, tuple[int, int]], bloques: list[Anexo],
-                      paginas: list[int], anteponer: bytes | None = None) -> bytes:
+                      paginas: list[int], anteponer: bytes | None = None,
+                      sellos: Mapping[int, tuple] | None = None) -> bytes:
     """Arma un PDF con ``paginas`` (combinadas) tomando cada una de su anexo de origen, en el orden
-    de ``bloques`` (expediente antes que DPI); ``anteponer`` (la factura unida) va primero."""
+    de ``bloques`` (expediente antes que DPI); ``anteponer`` (la factura unida) va primero.
+    ``sellos`` va por página combinada, igual que ``paginas``."""
     por_linea = reglas.paginas_por_linea(paginas, mapa)
     piezas = [anteponer] if anteponer else []
     for a in bloques:
         locales = por_linea.get(a.linea)
         if locales:
-            piezas.append(documentos.armar(fuentes[a.linea], locales))
+            propios = {mapa[p][1]: s for p, s in (sellos or {}).items() if mapa[p][0] == a.linea}
+            piezas.append(documentos.armar(fuentes[a.linea], locales, sellos=propios))
     return documentos.concatenar(piezas)
+
+
+def _evidencia_sellos(solicitud: Solicitud) -> list[dict]:
+    """Qué se selló y con qué datos (RF-13), con los rótulos de ese momento."""
+    if not solicitud.definicion_sello:
+        return []
+    campos = solicitud.definicion_sello[0]
+    filas = []
+    for pagina, sello in sorted(solicitud.sellos.items()):
+        ids = solicitud.asignaciones.get(pagina, ())
+        ids = ids if isinstance(ids, (list, tuple, set)) else (ids,)
+        nombres = [solicitud.documentos_con_sello[i] for i in ids if i in solicitud.documentos_con_sello]
+        filas.append({"pagina": pagina, "documento": ", ".join(nombres), "x": sello.x, "y": sello.y,
+                      "valores": dict(zip(campos, sello.valores))})
+    if solicitud.sello_factura:
+        s = solicitud.sello_factura
+        filas.append({"pagina": "factura", "documento": "Factura adjunta", "x": s.x, "y": s.y,
+                      "valores": dict(zip(campos, s.valores))})
+    return filas
 
 
 def armar_paquete(llamada: Llamada, solicitud: Solicitud, usuario_id: int) -> Paquete:
@@ -289,8 +327,16 @@ def armar_paquete(llamada: Llamada, solicitud: Solicitud, usuario_id: int) -> Pa
 
     principal, por_documento = reglas.separar_por_documento(
         solicitud.paginas, solicitud.asignaciones, solicitud.documentos_aparte)
-    unida = solicitud.factura if solicitud.factura and not solicitud.factura_separada else None
-    pdf = _armar_combinado(fuentes, mapa, bloques, principal, anteponer=unida)
+    sellos_pdf = {}
+    factura = solicitud.factura
+    if solicitud.definicion_sello:
+        campos, columnas = solicitud.definicion_sello
+        sellos_pdf = {p: (campos, columnas, s) for p, s in solicitud.sellos.items()}
+        if factura and solicitud.sello_factura:
+            factura = sellos.estampar(factura, {1: (campos, columnas, solicitud.sello_factura)})
+    unida = factura if factura and not solicitud.factura_separada else None
+    pdf = _armar_combinado(fuentes, mapa, bloques, principal, anteponer=unida, sellos=sellos_pdf)
+    evidencia = _evidencia_sellos(solicitud)
     nombre = reglas.nombre_paquete(llamada.call_id, llamada.aseguradora_nombre, date.today())
 
     principal_anexo, dpi_anexo = bloques[0], (bloques[1] if len(bloques) > 1 else None)
@@ -307,6 +353,7 @@ def armar_paquete(llamada: Llamada, solicitud: Solicitud, usuario_id: int) -> Pa
         para=solicitud.para[:1000], cc=solicitud.cc[:1000], asunto=solicitud.asunto[:300],
         segundos_armado=int(time.time() - solicitud.abierto_en) if solicitud.abierto_en else None,
         checklist=json.dumps(solicitud.checklist, ensure_ascii=False) if solicitud.checklist else None,
+        sellos=json.dumps(evidencia, ensure_ascii=False) if evidencia else None,
         usuario_id=usuario_id,
     )
     db.session.add(paquete)
@@ -316,10 +363,10 @@ def armar_paquete(llamada: Llamada, solicitud: Solicitud, usuario_id: int) -> Pa
     try:
         carpeta.mkdir(parents=True, exist_ok=True)
         (carpeta / nombre).write_bytes(pdf)
-        if solicitud.factura and solicitud.factura_separada:
-            (carpeta / reglas.nombre_factura(llamada.call_id, llamada.aseguradora_nombre)).write_bytes(solicitud.factura)
+        if factura and solicitud.factura_separada:
+            (carpeta / reglas.nombre_factura(llamada.call_id, llamada.aseguradora_nombre)).write_bytes(factura)
         for doc_id, paginas_doc in por_documento.items():
-            archivo_doc = _armar_combinado(fuentes, mapa, bloques, paginas_doc)
+            archivo_doc = _armar_combinado(fuentes, mapa, bloques, paginas_doc, sellos=sellos_pdf)
             nombre_doc = reglas.nombre_documento_separado(
                 llamada.call_id, llamada.aseguradora_nombre, solicitud.documentos_aparte[doc_id])
             (carpeta / nombre_doc).write_bytes(archivo_doc)
@@ -343,6 +390,10 @@ def armar_paquete(llamada: Llamada, solicitud: Solicitud, usuario_id: int) -> Pa
 
 def checklist_de(paquete: Paquete) -> list[dict]:
     return json.loads(paquete.checklist) if paquete.checklist else []
+
+
+def sellos_de(paquete: Paquete) -> list[dict]:
+    return json.loads(paquete.sellos) if paquete.sellos else []
 
 
 def adjuntos_de(paquete: Paquete) -> list[reglas.Adjunto]:

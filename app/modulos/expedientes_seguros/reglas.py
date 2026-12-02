@@ -8,6 +8,7 @@ ahora el paquete se llama ``<llamada>_<aseguradora>_<AAAA-MM-DD>.pdf`` (decisió
 from __future__ import annotations
 
 import html
+import json
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -135,6 +136,83 @@ def separar_por_documento(
         for doc_id in propios_aparte:
             por_documento.setdefault(doc_id, []).append(pagina)
     return principal, por_documento
+
+
+LARGO_VALOR_SELLO = 60
+# Más de 12 renglones ya no caben legibles en la zona de Descripción de la factura.
+MAXIMO_CAMPOS_SELLO = 12
+LARGO_CAMPO_SELLO = 40
+
+
+def definicion_sello_valida(texto: str) -> tuple[tuple[str, ...], int] | None:
+    """``(campos, columnas)`` del sello que el visor tenía al abrirse, o ``None``. Llega del
+    navegador: se revisa con los mismos límites que la configuración."""
+    try:
+        dato = json.loads(texto or "")
+    except ValueError:
+        return None
+    if not isinstance(dato, dict) or dato.get("columnas") not in (1, 2):
+        return None
+    campos = dato.get("campos")
+    if not isinstance(campos, list) or not 1 <= len(campos) <= MAXIMO_CAMPOS_SELLO:
+        return None
+    if not all(isinstance(c, str) and c.strip() and len(c) <= LARGO_CAMPO_SELLO for c in campos):
+        return None
+    return tuple(" ".join(c.split()) for c in campos), dato["columnas"]
+
+
+def sello_valido(texto: str, campos: int) -> tuple[float, float, list[str]] | None:
+    """``(x, y, valores)`` de un sello que llega del formulario, o ``None`` si no se puede usar.
+    Viene del navegador: se revisa todo, como cualquier otro campo."""
+    try:
+        dato = json.loads(texto or "")
+    except ValueError:
+        return None
+    if not isinstance(dato, dict):
+        return None
+    x, y, valores = dato.get("x"), dato.get("y"), dato.get("valores")
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in (x, y)):
+        return None
+    if not isinstance(valores, list) or len(valores) != campos or not all(isinstance(v, str) for v in valores):
+        return None
+    valores = [" ".join(v.split()) for v in valores]
+    if any(len(v) > LARGO_VALOR_SELLO for v in valores):
+        return None
+    return float(x), float(y), valores
+
+
+def _ids(asignacion) -> tuple:
+    return tuple(asignacion) if isinstance(asignacion, (list, tuple, set)) else (asignacion,)
+
+
+def sellos_por_pagina(pedidos: Mapping[int, object], asignaciones: Mapping[int, object], paginas: Sequence[int],
+                      con_sello: set[int]) -> tuple[dict[int, object], list[int]]:
+    """De los sellos pedidos (página → sello), los que se pueden poner: la página va en el paquete
+    y tiene algún documento que lleva sello. Una página con dos de esos documentos lleva un solo
+    sello, porque es una sola hoja. Devuelve también las páginas cuyo sello se ignoró."""
+    elegidas = set(paginas)
+    validos, ignorados = {}, []
+    for pagina, sello in sorted(pedidos.items()):
+        if pagina in elegidas and con_sello.intersection(_ids(asignaciones.get(pagina, ()))):
+            validos[pagina] = sello
+        else:
+            ignorados.append(pagina)
+    return validos, ignorados
+
+
+def documentos_sin_sello(documentos: Sequence[Mapping], asignaciones: Mapping[int, object], paginas: Sequence[int],
+                         selladas: set[int], factura_sellada: bool = False) -> list[str]:
+    """Documentos que llevan sello, tienen páginas en el paquete y ninguna sellada (RF-12: se
+    advierte, no se impide)."""
+    elegidas = set(paginas)
+    resultado = []
+    for doc in documentos:
+        if not doc.get("lleva_sello"):
+            continue
+        suyas = {p for p, a in asignaciones.items() if p in elegidas and doc["id"] in _ids(a)}
+        if suyas and not suyas & selladas and not (factura_sellada and es_factura(doc["nombre"])):
+            resultado.append(doc["nombre"])
+    return resultado
 
 
 def faltantes(checklist: Sequence[Mapping]) -> list[str]:

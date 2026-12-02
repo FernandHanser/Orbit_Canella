@@ -6,12 +6,13 @@ correo por defecto o el modo de envío (prueba/producción) es solo para adminis
 """
 from __future__ import annotations
 
+import json
 import re
 
 from flask import abort, flash, redirect, render_template, request, url_for
 from flask_wtf import FlaskForm
 from sqlalchemy.orm import selectinload
-from wtforms import BooleanField, StringField, TextAreaField
+from wtforms import BooleanField, SelectField, StringField, TextAreaField
 from wtforms.validators import DataRequired, Length, Optional, ValidationError
 
 from app.core.logs import get_logger
@@ -24,8 +25,16 @@ from .views import bp
 
 log = get_logger("expedientes_seguros")
 _CODIGO = re.compile(r"^[A-Za-z0-9-]{1,20}$")
+MAXIMO_CAMPOS_SELLO = reglas.MAXIMO_CAMPOS_SELLO
+LARGO_CAMPO_SELLO = reglas.LARGO_CAMPO_SELLO
+
+
 def _codigos(texto: str) -> list[str]:
     return sorted({c.strip().upper() for c in re.split(r"[,;\s]+", texto or "") if c.strip()})
+
+
+def _campos_sello(texto: str | None) -> list[str]:
+    return [" ".join(linea.split()) for linea in (texto or "").splitlines() if linea.strip()]
 
 
 def _validar_correos(campo):
@@ -42,10 +51,25 @@ class FormAseguradora(FlaskForm):
     asunto = StringField("Asunto", validators=[Optional(), Length(max=300)])
     cuerpo = TextAreaField("Cuerpo", validators=[Optional()])
     activa = BooleanField("Activa", default=True)
+    sello_campos = TextAreaField("Campos del sello", validators=[Optional()])
+    sello_columnas = SelectField("Distribución", choices=[(1, "Una columna"), (2, "Dos columnas")], coerce=int,
+                                 default=1)
 
     def __init__(self, *args, aseguradora_id: int | None = None, **kwargs):
         super().__init__(*args, **kwargs)
         self._id = aseguradora_id
+
+    def validate_sello_campos(self, campo):
+        campos = _campos_sello(campo.data)
+        if len(campos) > MAXIMO_CAMPOS_SELLO:
+            raise ValidationError(f"El sello admite hasta {MAXIMO_CAMPOS_SELLO} campos.")
+        vistos = set()
+        for nombre in campos:
+            if len(nombre) > LARGO_CAMPO_SELLO:
+                raise ValidationError(f"«{nombre[:20]}…»: cada campo admite hasta {LARGO_CAMPO_SELLO} caracteres.")
+            if nombre.lower() in vistos:
+                raise ValidationError(f"«{nombre}» está repetido.")
+            vistos.add(nombre.lower())
 
     def validate_nombre(self, campo):
         otra = Aseguradora.query.filter(db.func.lower(Aseguradora.nombre) == campo.data.strip().lower()).first()
@@ -85,6 +109,9 @@ def _guardar(aseguradora: Aseguradora, form: FormAseguradora) -> None:
     aseguradora.activa = form.activa.data
     for campo in ("para", "cc", "asunto", "cuerpo"):
         setattr(aseguradora, campo, (getattr(form, campo).data or "").strip() or None)
+    campos = _campos_sello(form.sello_campos.data)
+    aseguradora.sello_campos = json.dumps(campos) if campos else None
+    aseguradora.sello_columnas = 2 if form.sello_columnas.data == 2 else 1
     nuevos = _codigos(form.codigos.data)
     aseguradora.codigos = [c for c in aseguradora.codigos if c.codigo in nuevos]
     actuales = {c.codigo for c in aseguradora.codigos}
@@ -129,6 +156,7 @@ def aseguradora_editar(aseguradora_id: int):
     form = FormAseguradora(obj=aseguradora, aseguradora_id=aseguradora.id)
     if not form.is_submitted():
         form.codigos.data = aseguradora.lista_codigos
+        form.sello_campos.data = "\n".join(aseguradora.sello)
 
     if form.validate_on_submit():
         _guardar(aseguradora, form)
@@ -171,6 +199,7 @@ def _filas_del_formulario(formulario) -> list[dict]:
             "obligatorio": formulario.get(f"obligatorio-{clave}") == "1",
             "activo": formulario.get(f"activo-{clave}") == "1",
             "separado": formulario.get(f"separado-{clave}") == "1",
+            "lleva_sello": formulario.get(f"lleva_sello-{clave}") == "1",
             "quitar": formulario.get(f"quitar-{clave}") == "1",
         })
     return filas
@@ -211,6 +240,7 @@ def checklist(aseguradora_id: int):
             documento.orden, documento.nombre = orden, fila["nombre"]
             documento.obligatorio, documento.activo = fila["obligatorio"], fila["activo"]
             documento.separado = fila["separado"]
+            documento.lleva_sello = fila["lleva_sello"]
             conservados.append(documento)
         quitados = [d.nombre for d in aseguradora.documentos if d not in conservados]
         aseguradora.documentos = conservados   # delete-orphan borra los quitados
@@ -221,7 +251,7 @@ def checklist(aseguradora_id: int):
         flash(f"Checklist de «{aseguradora.nombre}» guardado: {len(conservados)} documentos.", "success")
         return redirect(url_for("expedientes_seguros.checklist", aseguradora_id=aseguradora.id))
     filas = [{"clave": str(d.id), "nombre": d.nombre, "obligatorio": d.obligatorio, "activo": d.activo,
-              "separado": d.separado, "quitar": False} for d in aseguradora.documentos]
+              "separado": d.separado, "lleva_sello": d.lleva_sello, "quitar": False} for d in aseguradora.documentos]
     return render_template("expedientes_seguros/checklist.html", aseguradora=aseguradora, filas=filas, errores=[])
 
 

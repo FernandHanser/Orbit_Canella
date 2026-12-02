@@ -6,7 +6,8 @@ pruebas**.
 **Migraciones:**
 - Aplicadas en `AUTOMATE_CANELLA` (128.1.200.70): hasta `831fec687c0d` (07/10/2026).
 - Por confirmar: `5e2b9c4d7a10` (envío).
-- **Por aplicar:** `b1f4e7a93c20`, la firma del correo ([Firma del correo](#firma-del-correo-02122026)).
+- **Por aplicar:** `b1f4e7a93c20`, la firma del correo ([Firma del correo](#firma-del-correo-02122026)),
+  y `d7a2c5e81b46`, los sellos ([Sellos de aseguradora](#sellos-de-aseguradora-02122026)).
 
 Falta medir el tiempo de armado con Caja (ver [Pendiente](#pendiente)).
 
@@ -252,6 +253,59 @@ Spec: [specs/001-firma-correo](../specs/001-firma-correo/spec.md).
   formulario manda CRLF y, al guardarlo en Windows, quedaba CR CR LF. Desde ahora se normaliza al
   generar el paquete.
 
+## Sellos de aseguradora (02/12/2026)
+
+Spec: [specs/002-sellos-documentos](../specs/002-sellos-documentos/spec.md). Reemplaza el sello
+de hule que Caja ponía a mano en la factura antes de escanearla.
+
+- **Qué es:** un recuadro con rótulos en mayúsculas y, sobre una línea, lo que Caja escribe, en
+  azul. Se estampa en el PDF como texto y líneas, no como imagen, así queda nítido al ampliarlo
+  (`sellos.py`). El sello rojo «CREDITO» no se reproduce.
+- **Quién lo define:** quien administra, en *Aseguradoras y correo → Editar → Sello*.
+  - Los campos van uno por línea, hasta 12 y de hasta 40 caracteres cada uno.
+  - Se elige una o dos columnas.
+  - Si los campos quedan vacíos, la aseguradora no usa sello.
+  - La migración `d7a2c5e81b46` los deja cargados para tres aseguradoras, tomados de las facturas
+    selladas a mano:
+
+    | Aseguradora | Campos | Columnas |
+    |---|---|---|
+    | CEIBA | Tipo / Veh., Modelo, Marca y Línea, No. Póliza, Reclamo, No. Agente, Placa, Unidad | 2 |
+    | RURAL | Marca y Línea, Placa, Reclamo, No. Póliza | 1 |
+    | UNIVERSALES | Nombre, Placa, Reclamo | 1 |
+
+- **Qué documentos lo llevan:** el interruptor **Lleva sello** del checklist. Solo aparece si la
+  aseguradora tiene sello. La migración lo enciende en «Factura original» de las tres.
+- **Cómo se pone, en el visor:**
+  1. En la vista grande, a una página asignada a un documento que lleva sello le aparece
+     **Poner sello**.
+  2. El sello aparece en la zona de «Descripción» y, en lugar del checklist, un campo por dato.
+     Los campos empiezan vacíos (no se consulta SAP) y el sello cambia al escribir.
+  3. Se arrastra con el mouse o el dedo. Con el sello enfocado, las flechas lo mueven un 1 %
+     (con Mayús, un 5 %), y Enter abre los datos.
+  4. **Listo** vuelve al checklist; **Quitar sello** lo borra.
+  5. La miniatura queda marcada «Sello».
+- **La factura adjunta:** si «Factura original» lleva sello, al elegir el PDF aparece **Poner
+  sello a la factura**. El servidor dibuja la primera página (`POST /llamadas/<id>/factura/vista`,
+  sin guardar nada) y el sello se pone igual que en una página.
+- **Lo que se ve es lo que sale:** las medidas del sello son proporcionales al ancho de la hoja,
+  en pantalla y en el PDF. En una hoja apaisada u oficio el sello crece en la misma proporción. Un
+  valor que no cabe se achica hasta 6 pt y, si aun así no cabe, se corta con «…».
+- **Al generar:**
+  - El sello se estampa en la **copia** que va al paquete: el principal, el archivo aparte de un
+    documento y la factura, unida o separada. El original de SAP y el PDF subido no cambian.
+  - Una página que está en dos documentos con sello lleva un solo sello.
+  - Vale el sello con que se abrió el visor, aunque alguien lo cambie mientras se arma: el
+    formulario lo manda en `sello_definicion` y el servidor lo valida con los mismos límites.
+  - Los sellos llegan como JSON en `sello_<n>` y `sello_factura`. El servidor descarta, con un
+    aviso, los que no son válidos o están en una página que no lo lleva.
+  - Un documento con sello que tiene páginas pero ninguna sellada se avisa antes de generar
+    («¿Generar con pendientes?») y después, sin impedirlo.
+- **Qué queda registrado:** `Paquete.sellos` guarda la página, el documento, la posición y los datos
+  con sus rótulos de ese momento. El detalle del paquete los muestra en **Sellos puestos**.
+- **Borrador:** los sellos se guardan en el navegador con las páginas marcadas. Si la sesión vence,
+  vuelven al entrar.
+
 ## Si la sesión vence mientras se arma
 
 El visor guarda un **borrador** en el navegador (páginas marcadas, documento de cada página y el
@@ -276,8 +330,8 @@ errores y las páginas que ya estaban marcadas.
 
 | Actor | Puede |
 |---|---|
-| Cajero / Karen (operador con el módulo asignado) | Buscar, ver, marcar, generar, descargar y abrir el correo; su propia firma |
-| Administrador del hub | Además: aseguradoras, códigos, correo por defecto y logo de la firma |
+| Cajero / Karen (operador con el módulo asignado) | Buscar, ver, marcar, sellar, generar, descargar y abrir el correo; su propia firma |
+| Administrador del hub | Además: aseguradoras, códigos, sello y checklist, correo por defecto y logo de la firma |
 | Sin el módulo | Nada: ni pantallas ni imágenes de páginas (403) |
 
 ## Configuración

@@ -2,9 +2,11 @@
 {% from "_macros.html" import encabezado, origen_sap %}
 {% from "expedientes_seguros/_checklist.html" import avance %}
 {% from "expedientes_seguros/_firma.html" import vista_firma %}
+{% from "expedientes_seguros/_sello.html" import sello as sello_html, panel as panel_sello, estilos as estilos_sello %}
 {% block titulo %}Llamada {{ llamada.call_id }}{% endblock %}
 {% block head %}<link rel="stylesheet" href="{{ url_for('expedientes_seguros.static', filename='visor.css') }}">
-<link rel="stylesheet" href="{{ url_for('expedientes_seguros.static', filename='correos.css') }}">{% endblock %}
+<link rel="stylesheet" href="{{ url_for('expedientes_seguros.static', filename='correos.css') }}">
+{% if sello %}{{ estilos_sello() }}{% endif %}{% endblock %}
 {% block encabezado %}
   {% set datos_llamada %}
     <div class="row g-3">
@@ -54,6 +56,13 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="ceco" value="{{ ceco }}">
   <input type="hidden" name="abierto_en" value="{{ abierto_en }}">
+  {% if sello %}
+    {# El sello con que se abrió el visor: vale ese aunque se cambie mientras se arma (spec 002). #}
+    <input type="hidden" name="sello_definicion" value="{{ sello|tojson|forceescape }}"
+           data-sello-aseguradora="{{ llamada.aseguradora_nombre }}">
+    <input type="hidden" name="sello_factura" value="{{ sellos_enviados.get('sello_factura', '') }}" data-sello-campo="factura">
+    <template id="plantilla-sello">{{ sello_html(sello.campos, sello.columnas) }}</template>
+  {% endif %}
 
   {# Resumen de la llamada: lo de SAP (solo lectura) y la factura (editable), sin repetir lo que ya
      dice el título (llamada y aseguradora). #}
@@ -98,6 +107,14 @@
             <span class="form-check-label">En archivo aparte</span>
           </label>
         </div>
+        {% if sello and documentos|selectattr("es_factura")|selectattr("lleva_sello")|list %}
+          <div class="col-12" data-sello-factura hidden>
+            <button type="button" class="btn btn-outline-primary" data-sello-factura-abrir
+                    data-url="{{ url_for('expedientes_seguros.vista_factura', call_id=llamada.call_id) }}">
+              <i class="ti ti-rubber-stamp me-2"></i><span data-sello-factura-texto>Poner sello a la factura</span>
+            </button>
+          </div>
+        {% endif %}
       </div>
       {% if llamada.facturas and not llamada.factura %}
         <small class="form-hint text-warning">Las facturas de esta llamada no son de la aseguradora: revisa cuál corresponde.</small>
@@ -151,6 +168,7 @@
                     <img src="{{ src }}" alt="Página {{ n }}" loading="lazy" width="180" height="233">
                   </button>
                   <input type="hidden" class="pagina-doc" name="doc_{{ n }}" value="{{ asignaciones.get(n, [])|join(',') }}">
+                  {% if sello %}<input type="hidden" name="sello_{{ n }}" value="{{ sellos_enviados.get('sello_' ~ n, '') }}" data-sello-campo="{{ n }}">{% endif %}
                   <div class="pagina-etiqueta text-truncate" title=""></div>
                   <div class="pagina-pie"><span>Pág. {{ n }}</span></div>
                 </div>
@@ -175,7 +193,7 @@
             <div class="list-group list-group-flush checklist-documentos">
               {% for d in documentos %}
                 <div class="list-group-item py-2" data-documento="{{ d.id }}" data-obligatorio="{{ 1 if d.obligatorio else 0 }}"
-                     data-factura="{{ 1 if d.es_factura else 0 }}" data-nombre="{{ d.nombre }}">
+                     data-factura="{{ 1 if d.es_factura else 0 }}" data-nombre="{{ d.nombre }}"{% if d.lleva_sello %} data-lleva-sello{% endif %}>
                   <div class="d-flex align-items-center gap-2">
                     <i class="ti ti-circle checklist-icono text-secondary" aria-hidden="true"></i>
                     <span class="flex-fill small">{{ d.nombre }}</span>
@@ -272,7 +290,7 @@
             <div class="modal-pagina-cargando" id="modal-pagina-cargando" role="status">
               <span class="spinner-border text-secondary"></span><span class="visually-hidden">Cargando página…</span>
             </div>
-            <div class="pagina-hoja">
+            <div class="pagina-hoja" data-sello-hoja="pagina">
               <img id="modal-pagina-imagen" class="img-fluid shadow-sm" alt="">
               {# Sello con lo que ya es esta página (visor.js); no tapa la lectura: transparente y sin clics. #}
               <div class="pagina-sello" id="modal-pagina-sello" aria-hidden="true" hidden></div>
@@ -289,6 +307,7 @@
               </div>
               <div class="list-group list-group-flush" id="modal-checklist"></div>
             </aside>
+            {% if sello %}{{ panel_sello(sello, llamada.aseguradora_nombre, "pagina") }}{% endif %}
           {% endif %}
         </div>
       </div>
@@ -302,6 +321,12 @@
           </button>
         </div>
         <div class="pie-derecha">
+          {% if sello %}
+            <button type="button" class="btn btn-outline-primary text-nowrap" id="modal-pagina-poner-sello" hidden
+                    title="Poner el sello de {{ llamada.aseguradora_nombre }} en esta página">
+              <i class="ti ti-rubber-stamp me-2"></i><span data-poner-sello-texto>Poner sello</span>
+            </button>
+          {% endif %}
           {% if documentos %}
             <button type="button" class="btn text-nowrap" id="modal-pagina-igual" title="Asignar los mismos documentos que la página anterior (A)">
               <i class="ti ti-copy me-2"></i>Igual que la anterior
@@ -321,6 +346,34 @@
     </div>
   </div>
 </div>
+
+{% if sello %}
+{# Sello sobre la primera página de la factura que Caja adjunta (no viene de SAP: se dibuja al elegirla). #}
+<div class="modal modal-blur fade" id="modal-sello-factura" tabindex="-1" aria-hidden="true" aria-labelledby="modal-sello-factura-titulo">
+  <div class="modal-dialog modal-xl modal-fullscreen-lg-down modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title" id="modal-sello-factura-titulo">Sello en la factura adjunta</h3>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+      </div>
+      <div class="modal-body p-0">
+        <div class="d-flex flex-column flex-lg-row h-100">
+          <div class="flex-fill text-center bg-body-tertiary position-relative p-3 modal-pagina-lienzo">
+            <div class="modal-pagina-cargando" data-sello-factura-cargando role="status">
+              <span class="spinner-border text-secondary"></span><span class="visually-hidden">Cargando la factura…</span>
+            </div>
+            <div class="alert alert-danger text-start" data-sello-factura-error role="alert" hidden></div>
+            <div class="pagina-hoja" data-sello-hoja="factura">
+              <img class="img-fluid shadow-sm sello-factura-imagen" alt="Factura adjunta, página 1">
+            </div>
+          </div>
+          {{ panel_sello(sello, llamada.aseguradora_nombre, "factura") }}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
 
 {# Checklist completo: aparece al cumplirse el último obligatorio (también sobre la vista grande). #}
 <div class="modal modal-blur fade" id="modal-completo" tabindex="-1" aria-hidden="true" aria-labelledby="modal-completo-titulo">
@@ -347,6 +400,7 @@
 {% endblock %}
 {% block scripts %}
 <script src="{{ url_for('expedientes_seguros.static', filename='visor.js') }}"></script>
+{% if sello %}<script src="{{ url_for('expedientes_seguros.static', filename='sellos.js') }}"></script>{% endif %}
 {# Después de visor.js: las fichas se arman con el borrador ya restaurado. #}
 <script src="{{ url_for('expedientes_seguros.static', filename='correos.js') }}"></script>
 {% endblock %}
