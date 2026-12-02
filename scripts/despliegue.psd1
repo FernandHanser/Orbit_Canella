@@ -15,7 +15,7 @@
     PythonMinimo  = '3.11'   # el instalador busca el más nuevo que cumpla (en el .70 el del PATH es 3.10)
     Arranque      = 'serve.py'
     Salud         = '/salud'
-    Requisitos    = @('requirements.txt', 'requirements-corte_caja.txt', 'requirements-expedientes_seguros.txt')
+    Requisitos    = @('requirements.txt', 'requirements-corte_caja.txt', 'requirements-expedientes_seguros.txt', 'requirements-contrasenas.txt')
     Migraciones   = @('-m', 'flask', '--app', 'wsgi', 'db', 'upgrade')
     RequiereOdbc  = $true
 

@@ -2,6 +2,7 @@
 
 Nunca se conectan a STOD, a la base compartida ni a la carpeta de red: SQLite temporal y STOD simulado.
 """
+import io
 import json
 import logging
 import re
@@ -9,12 +10,13 @@ from datetime import date, datetime
 from types import SimpleNamespace
 
 import pytest
+from flask import current_app
 from flask_migrate import downgrade, upgrade
 from sqlalchemy import inspect, text
 
 from app.core.logs import buscar_logs
 from app.extensions import db
-from app.modulos.contrasenas import configuracion, consulta, reglas, views
+from app.modulos.contrasenas import configuracion, consulta, documentos, reglas, views
 from app.modulos.contrasenas.stod import StodNoDisponible, StodPruebas
 from app.modulos.contrasenas.models import (AnulacionContrasena, Autorizador, CambioAutorizador, ProveedorTercero,
                                            Solicitud)
@@ -1340,3 +1342,123 @@ def test_el_grabador_solo_escribe_en_stod_de_pruebas(config_stod):
     with pytest.raises(EscrituraBloqueada, match="no es la base de STOD de pruebas"):
         GrabadorStodPruebas(pruebas, conectar=lambda *a: conexion).cambiar_autorizador(1, 20, "R")
     assert not any("EXEC" in sql for sql in conexion.ejecutadas) and conexion.cerrada
+
+
+# ================================================================ documentos e impresión (spec 004, RF-13 a RF-20)
+
+def _pdf(*hojas: str) -> bytes:
+    from fpdf import FPDF
+    pdf = FPDF()
+    for texto in hojas:
+        pdf.add_page()
+        pdf.set_font("helvetica", size=12)
+        pdf.multi_cell(0, 8, texto)
+    return bytes(pdf.output())
+
+
+@pytest.fixture
+def tramite(app, tmp_path):
+    """Solicitud generada con su carpeta: contraseña oficial, dos facturas, dos OC, una imagen y archivos internos."""
+    (tmp_path / "Contrasena_STOD_A-87927.pdf").write_bytes(_pdf("Contraseña de pago A-87927"))
+    (tmp_path / "FAC-928661614.pdf").write_bytes(_pdf("FACTURA ELECTRONICA Numero de Autorizacion 928661614"))
+    (tmp_path / "FAC-555.pdf").write_bytes(_pdf("FACTURA ELECTRONICA Numero de Autorizacion 555"))
+    (tmp_path / "OC-42017333.pdf").write_bytes(_pdf("Orden de compra numero 42017333"))
+    (tmp_path / "OC-42017334.pdf").write_bytes(_pdf("Orden de compra numero 42017334"))
+    (tmp_path / "Comprobante_STOD_x.pdf").write_bytes(_pdf("Comprobante interno"))
+    (tmp_path / "logo.png").write_bytes(b"\x89PNG")
+    (tmp_path / "_paginas_oc.json").write_text("{}", encoding="utf-8")
+    propuesta = {"encabezado": {}, "alertas": [], "lineas": [
+        {"referencia": "928661614", "orden_compra": "42017333"}, {"referencia": "555", "orden_compra": "42017334"}]}
+    _detallada(ident=20, carpeta=str(tmp_path), ordenes_compra="42017333 / 42017334", propuesta=json.dumps(propuesta))
+    return tmp_path
+
+
+DOCS = "/m/contrasenas/solicitudes/20"
+
+
+def _tipos(html):
+    return re.findall(r'<span class="form-check-label small fw-bold">\d+\. ([^<]+)</span>', html)
+
+
+def test_lista_los_archivos_sin_imagenes_ni_archivos_internos(tramite, tesoreria):
+    html = tesoreria.get(f"{DOCS}/documentos").get_data(as_text=True)
+    for nombre in ("FAC-928661614.pdf", "OC-42017333.pdf", "Contrasena_STOD_A-87927.pdf"):
+        assert nombre in html
+    assert "logo.png" not in html and "_paginas_oc.json" not in html
+
+
+def test_ver_y_descargar_un_archivo(tramite, tesoreria):
+    r = tesoreria.get(f"{DOCS}/archivos/OC-42017333.pdf")
+    assert r.status_code == 200 and r.data.startswith(b"%PDF")
+    assert "attachment" in tesoreria.get(f"{DOCS}/archivos/OC-42017333.pdf?descargar=1").headers["Content-Disposition"]
+
+
+@pytest.mark.parametrize("nombre", ["logo.png", "_paginas_oc.json", "..%2F..%2Fsecreto.txt", "no-existe.pdf"])
+def test_no_se_abre_nada_fuera_de_la_lista(tramite, tesoreria, nombre):
+    (tramite.parent / "secreto.txt").write_text("x")
+    assert tesoreria.get(f"{DOCS}/archivos/{nombre}").status_code == 404
+
+
+def test_paquete_compaginado_por_oc_y_sin_compaginar(tramite, tesoreria):
+    compaginado = _tipos(tesoreria.get(f"{DOCS}/documentos").get_data(as_text=True))
+    assert compaginado == ["Contraseña", "Factura", "Orden de compra", "Factura", "Orden de compra"]
+    hojas, _ = documentos.paquete(db.session.get(Solicitud, 20), compaginar=True)
+    assert [h["nombre"] for h in hojas] == ["Contrasena_STOD_A-87927.pdf", "FAC-928661614.pdf", "OC-42017333.pdf",
+                                            "FAC-555.pdf", "OC-42017334.pdf"]
+    hojas, _ = documentos.paquete(db.session.get(Solicitud, 20), compaginar=False)
+    assert [h["nombre"] for h in hojas] == ["Contrasena_STOD_A-87927.pdf", "FAC-555.pdf", "FAC-928661614.pdf",
+                                            "OC-42017333.pdf", "OC-42017334.pdf"]
+    assert "Comprobante_STOD_x.pdf" not in str(hojas)
+
+
+def test_imprimir_hojas_elegidas_con_una_nota(tramite, tesoreria):
+    from pypdf import PdfReader
+    notas = json.dumps({"3": [[0.1, 0.1, "Recibido 02/12/2026"]]})
+    r = tesoreria.get(f"{DOCS}/paquete.pdf", query_string={"paginas": "1,3", "notas": notas})
+    assert r.status_code == 200 and r.mimetype == "application/pdf"
+    lector = PdfReader(io.BytesIO(r.data))
+    assert len(lector.pages) == 2
+    assert "Recibido 02/12/2026" in lector.pages[1].extract_text() and "42017333" in lector.pages[1].extract_text()
+    evento = next(e for e in _eventos(current_app) if e["evento"] == "contrasenas.documentos.paquete")
+    assert evento["datos"] == {"solicitud_id": 20, "hojas": [1, 3], "con_notas": [3]}
+
+
+@pytest.mark.parametrize("paginas", ["0", "9", "a-b", " , "])
+def test_hojas_invalidas_dan_un_mensaje_claro(tramite, tesoreria, paginas):
+    r = tesoreria.get(f"{DOCS}/paquete.pdf", query_string={"paginas": paginas})
+    assert r.status_code == 400 and "Traceback" not in r.get_data(as_text=True)
+
+
+def test_miniatura_pequena_y_ampliada(tramite, tesoreria):
+    chica, grande = tesoreria.get(f"{DOCS}/paquete/1.png"), tesoreria.get(f"{DOCS}/paquete/1.png?grande=1")
+    assert chica.mimetype == "image/png" and chica.data.startswith(b"\x89PNG") and len(grande.data) > len(chica.data)
+    assert tesoreria.get(f"{DOCS}/paquete/99.png").status_code == 404
+
+
+def test_contrasena_generada_sin_su_pdf_se_avisa(tramite, tesoreria):
+    (tramite / "Contrasena_STOD_A-87927.pdf").unlink()
+    html = tesoreria.get(f"{DOCS}/documentos").get_data(as_text=True)
+    assert "todavía no tiene su PDF" in html and _tipos(html)[0] == "Factura"
+
+
+def test_carpeta_inexistente_se_avisa_sin_la_ruta(app, tesoreria):
+    _detallada(ident=21, carpeta=r"\\servidor\no-existe\x")
+    html = tesoreria.get("/m/contrasenas/solicitudes/21/documentos").get_data(as_text=True)
+    assert "No se encontraron los archivos de esta solicitud." in html and "no-existe" not in html
+    assert tesoreria.get("/m/contrasenas/solicitudes/21/paquete.pdf").status_code == 404
+
+
+def test_documentos_quedan_en_el_log_y_tienen_enlace_desde_la_lista_y_el_detalle(tramite, tesoreria, stod_vista):
+    tesoreria.get(f"{DOCS}/documentos")
+    assert any(e["evento"] == "contrasenas.documentos.consultados" for e in _eventos(current_app))
+    assert "/solicitudes/20/documentos" in tesoreria.get(f"{DOCS}").get_data(as_text=True)
+    assert "/solicitudes/20/documentos" in tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+
+
+def test_oc_de_una_hoja_sin_el_archivo_del_robot():
+    ref = {"928661614": "42017333"}
+    assert reglas.oc_de_hoja("Orden de compra número 42017333", "x.pdf", [], ref) == ("42017333", "OC")
+    assert reglas.oc_de_hoja("FACTURA ELECTRONICA 928661614", "x.pdf", [], ref) == ("42017333", "FAC")
+    assert reglas.oc_de_hoja("", "OC-42017334.pdf", [], ref) == ("42017334", "OC")
+    assert reglas.oc_de_hoja("", "FAC-928661614.pdf", [], ref) == ("42017333", "FAC")
+    assert reglas.oc_de_hoja("Pedido", "pedido.pdf", [], ref) == (None, "UNKNOWN")

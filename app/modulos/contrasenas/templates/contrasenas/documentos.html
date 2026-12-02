@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% from "_macros.html" import encabezado %}
+{% block titulo %}Documentos · Contraseñas de pago{% endblock %}
+{% block encabezado %}
+  {% call encabezado("Documentos e impresión", "Contraseñas de pago", s.asunto) %}
+    <a class="btn" href="{{ volver }}"><i class="ti ti-arrow-left me-2"></i>Volver a la lista</a>
+    <a class="btn" href="{{ url_for('contrasenas.detalle', solicitud_id=s.id, volver=volver) }}"><i class="ti ti-file-description me-2"></i>Detalle</a>
+  {% endcall %}
+{% endblock %}
+{% block contenido %}
+{% if error %}
+  <div class="alert alert-warning">{{ error }}</div>
+{% else %}
+{% for a in avisos %}<div class="alert alert-info">{{ a }}</div>{% endfor %}
+
+<div class="row row-cards">
+  <div class="col-lg-4">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">Archivos del trámite</h3></div>
+      <div class="list-group list-group-flush">
+        {% for nombre in archivos %}
+          <div class="list-group-item d-flex align-items-center gap-2">
+            <i class="ti ti-file{{ '-type-pdf' if nombre.lower().endswith('.pdf') else '' }} text-secondary"></i>
+            <a class="text-truncate flex-grow-1" href="{{ url_for('contrasenas.archivo_solicitud', solicitud_id=s.id, nombre=nombre) }}"
+               target="_blank" rel="noopener" title="Ver {{ nombre }}">{{ nombre }}</a>
+            <a class="btn btn-sm btn-icon" href="{{ url_for('contrasenas.archivo_solicitud', solicitud_id=s.id, nombre=nombre, descargar=1) }}"
+               aria-label="Descargar {{ nombre }}"><i class="ti ti-download"></i></a>
+          </div>
+        {% else %}
+          <div class="list-group-item text-secondary">No hay archivos en la carpeta de esta solicitud.</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-8">
+    <div class="card" data-paquete data-pdf="{{ url_for('contrasenas.paquete_pdf', solicitud_id=s.id) }}"
+         data-compaginar="{{ '1' if compaginar else '0' }}" data-nota-pt="{{ nota_pt }}">
+      <div class="card-header flex-wrap gap-2">
+        <h3 class="card-title">Paquete de impresión <span class="text-secondary small ms-1">{{ hojas|length }} hoja{{ "s" if hojas|length != 1 }}</span></h3>
+        <div class="card-actions d-flex flex-wrap gap-2">
+          <div class="btn-group" role="group" aria-label="Orden del paquete">
+            <a class="btn btn-sm{% if compaginar %} active{% endif %}" href="{{ url_for('contrasenas.documentos_solicitud', solicitud_id=s.id, volver=volver) }}"
+               {% if compaginar %}aria-current="true"{% endif %}>Compaginado</a>
+            <a class="btn btn-sm{% if not compaginar %} active{% endif %}" href="{{ url_for('contrasenas.documentos_solicitud', solicitud_id=s.id, compaginar=0, volver=volver) }}"
+               {% if not compaginar %}aria-current="true"{% endif %}>Sin compaginar</a>
+          </div>
+          <button type="button" class="btn btn-sm" data-marcar-hojas="todas">Todas</button>
+          <button type="button" class="btn btn-sm" data-marcar-hojas="ninguna">Ninguna</button>
+          <button type="button" class="btn btn-sm btn-primary" data-imprimir-paquete {% if not hojas %}disabled{% endif %}>
+            <i class="ti ti-printer me-1"></i>Imprimir seleccionadas</button>
+        </div>
+      </div>
+      <div class="card-body">
+        {% if hojas %}
+          <p class="text-secondary small">Contraseña, y por cada orden de compra sus facturas seguidas de la OC. Desmarque las hojas que no quiera imprimir; en «Ver en grande» puede escribir una nota sobre la hoja.</p>
+          <div class="row row-cols-2 row-cols-sm-3 row-cols-xl-4 g-3">
+            {% for h in hojas %}
+              <div class="col">
+                <div class="card card-sm h-100" data-hoja="{{ loop.index }}">
+                  <img class="card-img-top border-bottom" loading="lazy" alt="Hoja {{ loop.index }}: {{ h.tipo }}"
+                       src="{{ url_for('contrasenas.paquete_miniatura', solicitud_id=s.id, n=loop.index, compaginar='1' if compaginar else '0') }}">
+                  <div class="card-body p-2">
+                    <label class="form-check mb-1">
+                      <input class="form-check-input" type="checkbox" checked data-hoja-elegida value="{{ loop.index }}">
+                      <span class="form-check-label small fw-bold">{{ loop.index }}. {{ h.tipo }}</span>
+                    </label>
+                    <div class="small text-secondary text-truncate" title="{{ h.nombre }}">
+                      {{ h.nombre }}{% if h.total > 1 %} · hoja {{ h.i + 1 }} de {{ h.total }}{% endif %}{% if h.oc %} · OC {{ h.oc }}{% endif %}
+                    </div>
+                    <div class="small text-primary" data-notas-de="{{ loop.index }}"></div>
+                    <button type="button" class="btn btn-sm btn-link px-0" data-bs-toggle="modal" data-bs-target="#modal-hoja"
+                            data-hoja-n="{{ loop.index }}"
+                            data-hoja-grande="{{ url_for('contrasenas.paquete_miniatura', solicitud_id=s.id, n=loop.index, grande=1, compaginar='1' if compaginar else '0') }}">
+                      <i class="ti ti-zoom-in me-1"></i>Ver en grande</button>
+                  </div>
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="text-secondary">No hay PDF para imprimir en esta solicitud.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block modales %}
+<div class="modal modal-blur fade" id="modal-hoja" tabindex="-1" aria-labelledby="modal-hoja-titulo" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="modal-hoja-titulo">Hoja</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+      </div>
+      <div class="modal-body">
+        <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
+          <div class="flex-grow-1">
+            <label class="form-label" for="nota-texto"><i class="ti ti-pencil me-1"></i>Nota (escriba y luego haga clic en la hoja donde quiere ponerla)</label>
+            <input class="form-control" id="nota-texto" maxlength="80" placeholder="Ej. Recibido 02/12/2026">
+          </div>
+          <button type="button" class="btn" data-borrar-notas>Quitar las notas de esta hoja</button>
+        </div>
+        <div class="position-relative d-inline-block w-100" data-lienzo-hoja style="cursor: crosshair">
+          <img class="w-100 border" alt="" data-imagen-hoja>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('contrasenas.static', filename='contrasenas.js') }}"></script>{% endblock %}

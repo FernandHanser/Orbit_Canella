@@ -1,0 +1,7 @@
+# Dependencias del módulo contrasenas (además de requirements.txt).
+# pypdf arma el paquete de impresión; pypdfium2 + Pillow dibujan las miniaturas (sin Poppler);
+# fpdf2 escribe sobre la hoja las notas del lápiz.
+pypdf==6.19.0
+pypdfium2==5.13.0
+pillow==12.3.0
+fpdf2==2.8.9

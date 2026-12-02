@@ -103,7 +103,11 @@
                 {% endif %}
               {% else %}<span class="text-secondary">—</span>{% endif %}
             </td>
-            <td><a href="{{ url_for('contrasenas.detalle', solicitud_id=s.id, volver=volver) }}">Detalle</a></td>
+            <td class="text-nowrap">
+              <a href="{{ url_for('contrasenas.detalle', solicitud_id=s.id, volver=volver) }}">Detalle</a>
+              {% if s.carpeta %}<a class="ms-2" href="{{ url_for('contrasenas.documentos_solicitud', solicitud_id=s.id, volver=volver) }}"
+                 aria-label="Documentos de la solicitud {{ s.id }}" title="Documentos e impresión"><i class="ti ti-printer"></i></a>{% endif %}
+            </td>
           </tr>
         {% else %}
           <tr><td colspan="8" class="text-center text-secondary py-4">No hay solicitudes en estas fechas con los filtros elegidos.</td></tr>

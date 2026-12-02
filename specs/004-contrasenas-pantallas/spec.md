@@ -1,6 +1,6 @@
 # Spec 004 — Contraseñas de pago en ORBIT: control de correos, reporte por gerente e impresión
 
-**Estado:** Borrador
+**Estado:** Implementada (modo rápido); falta la comparación contra el prototipo
 **Fecha:** 2026-12-02
 **Relacionada con:** [spec 001](../001-contrasenas-consulta/spec.md) (consulta de solicitudes), fase 5 del
 [plan de integración](../../docs/PLAN_INTEGRACION_CONTRASENAS.md). Sigue el mismo criterio: **la misma
@@ -106,4 +106,6 @@ aparte. Tampoco incluye Autorizadores ni Proveedores de terceros: van completas 
 ## Clarificaciones
 
 - P: ¿Se incluyen los PDF de Crystal? → R: No. Van en una spec aparte cuando se confirme Crystal en el 70 (decisión del 02/12/2026).
-- P: ¿Las miniaturas? → R: Sí; se copia Poppler al servidor.
+- P: ¿Las miniaturas? → R: Sí, con pypdfium2 y Pillow, que ya usa Expedientes: no hace falta Poppler en el servidor. Las notas del lápiz se escriben con fpdf2 (`requirements-contrasenas.txt`).
+- P: ¿Quién ve el Reporte por gerente? → R: Cualquiera con el módulo, como el prototipo (modo rápido, 02/12/2026).
+- P (02/12/2026): ¿Y las demás pantallas del menú del prototipo? → R: También en esta entrega: Autorizadores y Facturas de terceros (nivel Administra) y, con autorización del responsable para escribir en STOD de pruebas, Cambiar autorizador y Anular contraseña (nivel Administra). Pendiente: rechazar las solicitudes de un empleado nuevo (va con las acciones del detalle).

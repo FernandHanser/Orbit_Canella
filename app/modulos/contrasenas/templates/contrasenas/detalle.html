@@ -4,6 +4,8 @@
 {% block encabezado %}
   {% call encabezado("Solicitud de contraseña", "Contraseñas de pago", s.asunto) %}
     <a class="btn" href="{{ volver }}"><i class="ti ti-arrow-left me-2"></i>Volver a la lista</a>
+    {% if s.carpeta %}<a class="btn btn-primary" href="{{ url_for('contrasenas.documentos_solicitud', solicitud_id=s.id, volver=volver) }}">
+      <i class="ti ti-printer me-2"></i>Documentos e impresión</a>{% endif %}
   {% endcall %}
 {% endblock %}
 {% block contenido %}

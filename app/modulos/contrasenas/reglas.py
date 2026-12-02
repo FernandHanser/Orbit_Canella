@@ -436,3 +436,56 @@ def gerente_valido(nombre: str, gerentes) -> str | None:
     """El nombre exacto de STOD si ``nombre`` es un autorizador activo, sin importar mayúsculas, tildes ni espacios."""
     buscado = normal(nombre)
     return next((n for _, nombres in gerentes for n in nombres if normal(n) == buscado), None)
+
+
+# ---------------------------------------------------------------- hojas del paquete de impresión
+# Como numero_oc y _classify_page de ocr_service.py y _oc_de_hoja de panel_views.py del prototipo: sirven
+# para compaginar las hojas de solicitudes anteriores a _paginas_oc.json, sin volver a pasar el OCR.
+
+RE_ETIQUETA_OC = r"[O0]rde[nr]\s?[a-z]{2}\s?c[A-Za-z]{1,3}pra\s?n.?[mn][eéc]r[o0]"
+RE_NUMERO_OC = rf"(?:{RE_ETIQUETA_OC}|ORDEN DE COMPRA)[^0-9]{{0,4}}?([0-9]{{8}})(?![0-9])"
+# OC escaneadas con ruido ("0rden de csmpra número: 260'1 3894"): un carácter suelto entre los 8 dígitos.
+RE_NUMERO_OC_RUIDO = (rf"{RE_ETIQUETA_OC}[^0-9]{{0,4}}?((?:[0-9][’'`´ .,]?){{7}}[0-9])"
+                      r"(?![’'`´ .,]?[0-9])")
+
+
+def numero_oc(texto: str) -> str | None:
+    """Número de OC de Canella (8 dígitos) en el texto de una OC."""
+    m = re.search(RE_NUMERO_OC, texto, re.IGNORECASE) or re.search(RE_NUMERO_OC_RUIDO, texto, re.IGNORECASE)
+    return re.sub(r"\D", "", m.group(1)) if m else None
+
+
+def clase_de_hoja(texto: str) -> str:
+    """``OC``, ``FAC`` o ``UNKNOWN``. La factura gana aunque mencione su OC; la OC exige su encabezado propio,
+    para no confundirla con hojas del proveedor que solo dicen «Orden de Compra: NO»."""
+    limpio = " ".join(texto.split())
+    if re.search(r"N[uú]mero de Autorizaci[oó]n|N[uú]mero Autorizacion|DOCUMENTO TR.?BUTARIO|Factura No\.|"
+                 r"FACTURA\s+ELECTR[OÓ]NICA|FACTURA\s+CA.?BIARIA|Serie.*N[uú]mero", limpio, re.IGNORECASE):
+        return "FAC"
+    if re.search(RE_ETIQUETA_OC + r"|ORDEN DE COMPRA[\s:#]*[0-9]{6}|OC realizada p", limpio, re.IGNORECASE):
+        return "OC"
+    return "UNKNOWN"
+
+
+def oc_de_hoja(texto: str, nombre: str, ocs_registro, oc_de_factura) -> tuple[str | None, str]:
+    """(OC, clase) de una hoja por su texto digital o, si es escaneada, por el nombre del archivo
+    (``OC-<número>.pdf`` / ``FAC-<número>.pdf``). ``oc_de_factura``: ``{referencia: OC}`` de la contraseña."""
+    clase = clase_de_hoja(texto) if texto else "UNKNOWN"
+    if clase == "OC":
+        oc = numero_oc(texto)
+        if oc:
+            return oc, "OC"
+    if clase == "FAC":
+        ref = next((r for r in oc_de_factura if re.search(rf"(?<![0-9]){re.escape(r)}(?![0-9])", texto)), None)
+        if ref:
+            return oc_de_factura[ref], "FAC"
+        mencionadas = [oc for oc in re.findall(r"\b([0-9]{8})\b", texto) if oc in ocs_registro]
+        if mencionadas:
+            return mencionadas[0], "FAC"
+    m = re.match(r"OC-([0-9]{8})\b", nombre, re.IGNORECASE)
+    if m:
+        return m.group(1), (clase if clase != "UNKNOWN" else "OC")
+    m = re.match(r"FAC-([0-9]+)", nombre, re.IGNORECASE)
+    if m and m.group(1) in oc_de_factura:
+        return oc_de_factura[m.group(1)], "FAC"
+    return None, clase

@@ -10,4 +10,4 @@ los principios que ninguna spec puede romper, en [docs/constitution.md](../docs/
 | [001-contrasenas-consulta](001-contrasenas-consulta/spec.md) | Implementada (módulo Contraseñas, fase 1; ver [PLAN_INTEGRACION_CONTRASENAS.md](../docs/PLAN_INTEGRACION_CONTRASENAS.md)) |
 | [002-firma-correo](002-firma-correo/spec.md) | Implementada y validada en pruebas (02/12/2026); falta revisar el `.eml` en Outlook |
 | [003-sellos-documentos](003-sellos-documentos/spec.md) | Implementada y validada en pruebas (02/12/2026); falta que el usuario apruebe el aspecto con las tres muestras (T9) |
-| [004-contrasenas-pantallas](004-contrasenas-pantallas/spec.md) | En curso: Control de correos y Reporte por gerente hechos; falta documentos e impresión |
+| [004-contrasenas-pantallas](004-contrasenas-pantallas/spec.md) | Implementada: Control de correos, Reporte por gerente, documentos e impresión, Autorizadores, Facturas de terceros, Cambiar autorizador y Anular (STOD de pruebas) |

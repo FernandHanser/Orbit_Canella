@@ -64,6 +64,7 @@
                     <a href="{{ url_for('contrasenas.detalle', solicitud_id=r.id, volver=request.full_path) }}" class="d-block">
                       {{ r.estado }}{% if r.oc %} · OC {{ r.oc }}{% endif %}
                     </a>
+                    <a class="small" href="{{ url_for('contrasenas.documentos_solicitud', solicitud_id=r.id, volver=request.full_path) }}">Documentos</a>
                   {% endfor %}
                 </td>
               </tr>
