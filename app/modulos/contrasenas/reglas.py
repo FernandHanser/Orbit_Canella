@@ -205,3 +205,42 @@ def contar_correos(solicitudes) -> dict[str, int]:
 
 def correos_distintos(solicitudes) -> int:
     return len({_correo(s.msg_id) for s in solicitudes})
+
+
+# ---------------------------------------------------------------- insignias (las del panel del prototipo)
+
+# Contraseñas ya resueltas: (texto, color, icono). Verde = lista, amarillo = revisar, rojo = bloqueada.
+_RESUELTAS = {
+    "VALIDADA": ("Validada", "green", "check"),
+    "GENERADA": ("Generada", "green", "file-certificate"),
+    "RECHAZADA": ("Rechazada", "red", "x"),
+    "ANULADA": ("Anulada", "red", "ban"),
+    "ESPERANDO_OC": ("Esperando OC", "yellow", "player-pause"),
+    "COMPLETADA_EN_OTRO": ("Completada en otro", "yellow", "arrows-split"),
+}
+_PENDIENTES = {
+    "LISTA": ("Validar", "green", "circle-check"),
+    "REVISAR": ("Revisar y validar", "yellow", "alert-triangle"),
+    "ASIGNAR_GERENTE": ("Asignar gerente", "yellow", "user-question"),
+    "BLOQUEADA": ("Bloqueada", "red", "ban"),
+}
+
+
+def insignia_contrasena(estado_contrasena, propuesta_texto, validacion_texto) -> dict | None:
+    """Cómo se muestra la contraseña de una solicitud, o ``None`` si no tiene propuesta."""
+    if not json_cargar(propuesta_texto):
+        return None
+    if estado_contrasena in _RESUELTAS:
+        texto, color, icono = _RESUELTAS[estado_contrasena]
+        automatica = estado_contrasena == "GENERADA" and (json_cargar(validacion_texto) or {}).get("emision") == "AUTOMATICA"
+        return {"texto": texto, "color": color, "icono": icono, "emision": None, "emitida_automatica": automatica}
+    texto, color, icono = _PENDIENTES.get(estado_propuesta(propuesta_texto, validacion_texto), _PENDIENTES["BLOQUEADA"])
+    tipo, motivo = tipo_emision_de(propuesta_texto, validacion_texto)
+    emision = {"tipo": "Automática" if tipo == "AUTOMATICA" else "Manual", "motivo": motivo} if tipo else None
+    return {"texto": texto, "color": color, "icono": icono, "emision": emision, "emitida_automatica": False}
+
+
+def numero_contrasena(validacion_texto) -> str | None:
+    """Serie y número con que STOD grabó la contraseña (``A-87927``)."""
+    stod = (json_cargar(validacion_texto) or {}).get("stod") or {}
+    return f"{stod['serie']}-{stod['numero']}" if stod.get("serie") and stod.get("numero") else None

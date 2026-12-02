@@ -1,9 +1,115 @@
 {% extends "base.html" %}
-{% from "_macros.html" import encabezado %}
+{% from "_macros.html" import encabezado, paginacion as pie_paginacion %}
 {% block titulo %}Contraseñas de pago{% endblock %}
-{% block encabezado %}{{ encabezado("Contraseñas de pago", "Solicitudes de los proveedores") }}{% endblock %}
+{% block encabezado %}{{ encabezado("Contraseñas de pago", "Automatizaciones", "Solicitudes de contraseña de los proveedores · solo consulta") }}{% endblock %}
 {% block contenido %}
+{% set rango = p.desde.strftime("%d/%m/%Y") if p.desde == p.hasta else p.desde.strftime("%d/%m/%Y") ~ " al " ~ p.hasta.strftime("%d/%m/%Y") %}
+
+{% if p.aviso %}
+<div class="alert alert-warning" role="status">
+  <div class="d-flex"><i class="ti ti-plug-connected-x alert-icon"></i><div>{{ p.aviso }}</div></div>
+</div>
+{% endif %}
+
+{# Cuentan correos, no solicitudes, sobre todo el rango (como el panel del prototipo). #}
+<div class="row row-cards mb-3">
+  <div class="col-sm-6">
+    <div class="card card-sm"><div class="card-body">
+      <div class="subheader">Correos aceptados · {{ rango }}</div>
+      <div class="h1 mb-0 text-green">{{ p.conteos.aceptados }}</div>
+    </div></div>
+  </div>
+  <div class="col-sm-6">
+    <div class="card card-sm"><div class="card-body">
+      <div class="subheader">Correos rechazados · {{ rango }}</div>
+      <div class="h1 mb-0 text-red">{{ p.conteos.rechazados }}</div>
+    </div></div>
+  </div>
+</div>
+
 <div class="card">
-  <div class="card-body text-secondary">Aquí verás las solicitudes de contraseña de pago.</div>
+  <form class="card-body border-bottom" method="get">
+    <div class="row g-2 align-items-end">
+      <div class="col-sm-2">
+        <label class="form-label" for="f-desde">Desde</label>
+        <input class="form-control" type="date" name="desde" id="f-desde" value="{{ p.desde.isoformat() }}">
+      </div>
+      <div class="col-sm-2">
+        <label class="form-label" for="f-hasta">Hasta</label>
+        <input class="form-control" type="date" name="hasta" id="f-hasta" value="{{ p.hasta.isoformat() }}">
+      </div>
+      <div class="col-sm-2">
+        <label class="form-label" for="f-estado">Estado</label>
+        <select class="form-select" name="estado" id="f-estado">
+          <option value="">Todos</option>
+          {% for e in ("Aceptada", "Rechazada") %}<option value="{{ e }}"{% if p.estado == e %} selected{% endif %}>{{ e }}s</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-sm-4">
+        <label class="form-label" for="f-gerente">Gerente autorizador</label>
+        <select class="form-select" name="gerente" id="f-gerente">
+          <option value="">Todos</option>
+          {% for o in p.opciones %}
+            <option value="{{ o.codigo }}"{% if p.gerente and p.gerente.codigo == o.codigo %} selected{% endif %}>
+              {{ o.nombre }} ({{ o.generadas }} generada{{ "" if o.generadas == 1 else "s" }} · {{ o.pendientes }} pendiente{{ "" if o.pendientes == 1 else "s" }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-auto">
+        <button type="submit" class="btn btn-primary"><i class="ti ti-filter me-1"></i>Filtrar</button>
+        <a href="{{ url_for('contrasenas.inicio') }}" class="btn btn-link">Hoy</a>
+      </div>
+    </div>
+  </form>
+
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Fecha y hora</th><th>Remitente</th><th>Asunto</th><th>Proveedor / NIT</th><th>Estado</th><th>Ubicación</th><th>Contraseña STOD</th></tr></thead>
+      <tbody>
+        {% for f in filas %}
+          {% set s = f.s %}
+          <tr>
+            <td class="celda-ts">{{ f.hora.strftime("%d/%m/%Y %H:%M") }}</td>
+            <td class="small">{{ s.remitente }}</td>
+            <td class="small">{{ s.asunto }}</td>
+            <td class="small">
+              {% if s.empresa and s.empresa != "EMPRESA_DESCONOCIDA" %}{{ s.empresa }}<div class="text-secondary">{{ s.nit or "" }}</div>
+              {% else %}<span class="text-secondary">No extraído</span>{% endif %}
+            </td>
+            <td><span class="badge bg-{{ 'green' if s.estado == 'Aceptada' else 'red' }}-lt">{{ s.estado }}</span></td>
+            <td class="small text-secondary">
+              {% if s.estado == "Rechazada" %}<strong class="text-red">Motivo:</strong> {{ s.motivo or "Desconocido" }}
+              {% else %}
+                {% if s.motivo %}<strong class="text-yellow">Nota:</strong> {{ s.motivo }}<br>{% endif %}
+                {{ s.carpeta or "—" }}
+              {% endif %}
+              {% if s.notificacion %}<div><strong class="{{ 'text-red' if s.notificacion.startswith('Error') else '' }}">Notificación:</strong> {{ s.notificacion }}</div>{% endif %}
+            </td>
+            <td>
+              {% if f.insignia %}
+                <span class="badge bg-{{ f.insignia.color }}-lt"><i class="ti ti-{{ f.insignia.icono }} me-1"></i>{{ f.insignia.texto }}</span>
+                {% if f.numero %}<div class="small mt-1">{{ f.numero }}</div>{% endif %}
+                {% if f.insignia.emitida_automatica %}
+                  <div class="small text-secondary mt-1" title="La creó el sistema sin el botón Aceptar: no tenía alertas y su condición de pago no es CONTADO ni 8 días"><i class="ti ti-robot me-1"></i>Emitida automáticamente</div>
+                {% elif f.insignia.emision %}
+                  <div class="small text-secondary mt-1" title="{{ f.insignia.emision.motivo }}"><i class="ti ti-{{ 'robot' if f.insignia.emision.tipo == 'Automática' else 'hand-click' }} me-1"></i>{{ f.insignia.emision.tipo }}</div>
+                {% endif %}
+              {% else %}<span class="text-secondary">—</span>{% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7" class="text-center text-secondary py-4">No hay solicitudes en estas fechas con los filtros elegidos.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if p.conteos.mixtos %}
+    <div class="card-body border-top py-2 small text-secondary">
+      {{ p.correos_tabla }} correo{{ "" if p.correos_tabla == 1 else "s" }} en la tabla ·
+      {{ p.conteos.mixtos }} correo{{ "" if p.conteos.mixtos == 1 else "s" }} con contraseñas aceptadas y rechazadas
+    </div>
+  {% endif %}
+  {{ pie_paginacion(p.pagina, "solicitudes") }}
 </div>
 {% endblock %}

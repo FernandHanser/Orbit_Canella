@@ -3,6 +3,7 @@
 Nunca se conectan a STOD, a la base compartida ni a la carpeta de red: SQLite temporal y STOD simulado.
 """
 import json
+import logging
 from datetime import date, datetime
 from types import SimpleNamespace
 
@@ -10,8 +11,9 @@ import pytest
 from flask_migrate import downgrade, upgrade
 from sqlalchemy import inspect, text
 
+from app.core.logs import buscar_logs
 from app.extensions import db
-from app.modulos.contrasenas import configuracion, consulta, reglas
+from app.modulos.contrasenas import configuracion, consulta, reglas, views
 from app.modulos.contrasenas.stod import StodNoDisponible, StodPruebas
 from app.modulos.contrasenas.models import Solicitud
 
@@ -578,3 +580,128 @@ def test_sin_configuracion_de_stod_avisa_cual_falta_y_no_se_conecta(app):
         raise configuracion.ConfiguracionIncompleta("Faltan variables en .env: CONTRASENAS_STOD_BASE")
     p = consulta.pantalla({"desde": "2026-12-01"}, hoy=DIA, obtener_stod=sin_configurar)
     assert "CONTRASENAS_STOD_BASE" in p.aviso and p.gerentes == {}
+
+
+# ---------------------------------------------------------------- insignias (RF-6, RF-20)
+
+def _propuesta_json(alertas=(), condicion="30 dias"):
+    p = _propuesta_emision([("42017333", condicion)])
+    p["alertas"] = list(alertas)
+    p["estado"] = reglas.estado(p["alertas"])
+    return json.dumps(p)
+
+
+@pytest.mark.parametrize("estado_contrasena, texto, color", [
+    ("VALIDADA", "Validada", "green"), ("GENERADA", "Generada", "green"), ("RECHAZADA", "Rechazada", "red"),
+    ("ANULADA", "Anulada", "red"), ("ESPERANDO_OC", "Esperando OC", "yellow"),
+    ("COMPLETADA_EN_OTRO", "Completada en otro", "yellow"),
+])
+def test_insignia_de_las_contrasenas_ya_resueltas(estado_contrasena, texto, color):
+    i = reglas.insignia_contrasena(estado_contrasena, _propuesta_json(), None)
+    assert (i["texto"], i["color"], i["emision"]) == (texto, color, None)
+
+
+@pytest.mark.parametrize("alertas, texto, color", [
+    ([], "Validar", "green"),
+    ([{"nivel": "revisar", "tipo": "fecha_cheque"}], "Revisar y validar", "yellow"),
+    ([{"nivel": "bloqueo", "tipo": "autorizador"}], "Asignar gerente", "yellow"),
+    ([{"nivel": "bloqueo", "tipo": "duplicado"}], "Bloqueada", "red"),
+])
+def test_insignia_de_las_pendientes_segun_sus_alertas(alertas, texto, color):
+    i = reglas.insignia_contrasena("PENDIENTE", _propuesta_json(alertas), None)
+    assert (i["texto"], i["color"]) == (texto, color)
+
+
+def test_insignia_indica_si_la_emision_seria_automatica_o_manual():
+    automatica = reglas.insignia_contrasena("PENDIENTE", _propuesta_json(), None)["emision"]
+    manual = reglas.insignia_contrasena("PENDIENTE", _propuesta_json(condicion="CONTADO"), None)["emision"]
+    assert automatica["tipo"] == "Automática" and manual["tipo"] == "Manual" and "CONTADO" in manual["motivo"]
+
+
+def test_generada_automaticamente_se_distingue():
+    automatica = json.dumps({"emision": "AUTOMATICA", "stod": {"serie": "A", "numero": 87927}})
+    assert reglas.insignia_contrasena("GENERADA", _propuesta_json(), automatica)["emitida_automatica"]
+    assert not reglas.insignia_contrasena("GENERADA", _propuesta_json(), json.dumps({"emision": "MANUAL"}))["emitida_automatica"]
+    assert reglas.numero_contrasena(automatica) == "A-87927" and reglas.numero_contrasena(None) is None
+
+
+def test_sin_propuesta_no_hay_insignia():
+    assert reglas.insignia_contrasena(None, None, None) is None
+
+
+# ---------------------------------------------------------------- pantalla de la lista (RF-4 a RF-12, RF-18)
+
+def _eventos(app):
+    for h in logging.getLogger().handlers:
+        h.flush()
+    return buscar_logs(app.config["LOG_DIR"], modulo="contrasenas")
+
+
+@pytest.fixture
+def tesoreria(entrar_como):
+    return entrar_como(crear_usuario("tesoreria", modulos=["contrasenas"]))
+
+
+@pytest.fixture
+def stod_vista(monkeypatch):
+    stod = StodSimulado()
+    monkeypatch.setattr(views, "fuente_stod", lambda: stod)
+    return stod
+
+
+def test_la_lista_muestra_las_columnas_del_prototipo(app, tesoreria, stod_vista):
+    db.session.add(Solicitud(
+        id=1, msg_id="M1", remitente="ventas@proveedor.test", asunto="Trámite de contraseña OC 44022791",
+        recibido=datetime(2026, 12, 1, 15, 0), estado="Aceptada", estado_contrasena="PENDIENTE",
+        empresa="DISTRIBUIDORA EJEMPLO", nit="1234567-8", carpeta="Contraseñas/CANELLA/OC-44022791",
+        motivo="Falta la OC 2", notificacion="Solo log", propuesta=_propuesta_json()))
+    db.session.commit()
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    for texto in ("Fecha y hora", "Remitente", "Asunto", "Proveedor / NIT", "Estado", "Ubicación", "Contraseña STOD",
+                  "01/12/2026 09:00", "ventas@proveedor.test", "Trámite de contraseña OC 44022791",
+                  "DISTRIBUIDORA EJEMPLO", "1234567-8", "Aceptada", "Contraseñas/CANELLA/OC-44022791",
+                  "Falta la OC 2", "Solo log", "Validar", "Automática"):
+        assert texto in html, texto
+
+
+def test_rechazada_muestra_su_motivo_en_ubicacion(app, tesoreria, stod_vista):
+    _guardar(1, estado="Rechazada")
+    db.session.get(Solicitud, 1).motivo = "OC ya pagada"
+    db.session.commit()
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    assert "Motivo:" in html and "OC ya pagada" in html
+
+
+def test_la_lista_muestra_conteos_nota_de_mixtos_y_numero_de_contrasena(app, tesoreria, stod_vista):
+    _guardar(1, msg_id="A#1"), _guardar(2, msg_id="A#2", estado="Rechazada"), _guardar(3, estado="Rechazada")
+    _guardar(4, estado_contrasena="GENERADA", gerente=ANA, contrasena=900)
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    assert "Correos aceptados" in html and "Correos rechazados" in html
+    assert "1 correo con contraseñas aceptadas y rechazadas" in html
+    assert "A-4" in html
+
+
+def test_la_lista_avisa_si_stod_no_responde(app, tesoreria, monkeypatch):
+    monkeypatch.setattr(views, "fuente_stod", lambda: StodSimulado(caido=True))
+    _guardar(1, estado_contrasena="GENERADA", contrasena=900)
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    assert consulta.AVISO_STOD in html and "Traceback" not in html
+
+
+def test_un_dia_sin_solicitudes(app, tesoreria, stod_vista):
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    assert "No hay solicitudes" in html
+
+
+def test_la_lista_ofrece_el_filtro_de_gerente_con_sus_numeros(app, tesoreria, stod_vista):
+    _guardar(1, gerente=ANA)
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    assert "ANA - COMPRAS" in html and "0 generadas · 1 pendiente" in html
+
+
+def test_consultar_la_lista_queda_en_el_log(app, tesoreria, stod_vista):
+    tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&estado=Aceptada&gerente=15&pagina=2")
+    evento = next(e for e in _eventos(app) if e["evento"] == "contrasenas.lista.consultada")
+    assert evento["usuario"] == "tesoreria"
+    assert evento["datos"] == {"desde": "2026-12-01", "hasta": "2026-12-01", "estado": "Aceptada",
+                               "gerente": None, "pagina": 1}
