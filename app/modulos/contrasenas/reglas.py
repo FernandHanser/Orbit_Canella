@@ -278,3 +278,69 @@ def fecha_legible(texto) -> str:
     except ValueError:
         return str(texto)
     return valor.strftime("%d/%m/%Y") if len(str(texto)) == 10 else valor.strftime("%d/%m/%Y %H:%M")
+
+
+# ---------------------------------------------------------------- control de correos (spec 002)
+# Como control_correos de panel_views.py del prototipo: calendario del mes y correos del día elegido.
+
+MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto",
+         "Septiembre", "Octubre", "Noviembre", "Diciembre"]
+
+
+def mes_elegido(texto: str | None, hoy: date) -> tuple[int, int]:
+    """``AAAA-MM`` de la dirección, o el mes de hoy si falta o no es válido."""
+    try:
+        anio, mes = (int(x) for x in (texto or "").split("-"))
+        date(anio, mes, 1)
+        return anio, mes
+    except ValueError:
+        return hoy.year, hoy.month
+
+
+def limites_mes_utc(anio: int, mes: int) -> tuple[datetime, datetime]:
+    inicio = date(anio, mes, 1)
+    fin = (inicio + timedelta(days=32)).replace(day=1)
+    return limites_utc(inicio, fin - timedelta(days=1))
+
+
+def control_mes(solicitudes, anio: int, mes: int, hoy: date, dia: int | None, estado: str | None) -> dict:
+    """Calendario y correos del día. Un correo con varias solicitudes cuenta una vez: aceptado si todas se
+    aceptaron, rechazado si ninguna y mixto si hay de los dos."""
+    import calendar
+    correos: dict[str, dict] = {}
+    for s in solicitudes:
+        local = a_hora_local(s.recibido)
+        c = correos.setdefault(_correo(s.msg_id), {"remitente": s.remitente, "asunto": s.asunto, "fecha": local,
+                                                   "registros": []})
+        c["registros"].append({"id": s.id, "estado": s.estado, "oc": s.ordenes_compra, "facturas": s.facturas,
+                               "motivo": s.motivo, "empresa": s.empresa, "nit": s.nit, "contrasena": bool(s.propuesta)})
+    por_dia: dict[int, list[dict]] = {}
+    for c in correos.values():
+        estados = {r["estado"] for r in c["registros"]}
+        c["estado"] = "Aceptado" if estados == {"Aceptada"} else ("Rechazado" if "Aceptada" not in estados else "Mixto")
+        por_dia.setdefault(c["fecha"].day, []).append(c)
+
+    def color(d: int) -> str:
+        if date(anio, mes, d) > hoy:
+            return "futuro"
+        estados = {c["estado"] for c in por_dia.get(d, [])}
+        if not estados:
+            return "vacio"
+        return "ok" if estados == {"Aceptado"} else ("mal" if estados == {"Rechazado"} else "mixto")
+
+    ultimo = calendar.monthrange(anio, mes)[1]
+    if not dia or not 1 <= dia <= ultimo:
+        dia = hoy.day if (anio, mes) == (hoy.year, hoy.month) else (max(por_dia) if por_dia else 1)
+    correos_dia = sorted(por_dia.get(dia, []), key=lambda c: c["fecha"])
+    resumen = {e: sum(1 for c in correos_dia if c["estado"] == e) for e in ("Aceptado", "Rechazado", "Mixto")}
+    estado = estado if estado in resumen else None
+    inicio = date(anio, mes, 1)
+    return {
+        "mes_valor": f"{anio}-{mes:02d}", "titulo_mes": f"{MESES[mes - 1]} {anio}",
+        "anterior": (inicio - timedelta(days=1)).strftime("%Y-%m"),
+        "siguiente": (inicio + timedelta(days=32)).replace(day=1).strftime("%Y-%m"),
+        "semanas": [[(d, color(d) if d else None, len(por_dia.get(d, []))) for d in semana]
+                    for semana in calendar.Calendar(firstweekday=0).monthdayscalendar(anio, mes)],
+        "dia": dia, "fecha_dia": date(anio, mes, dia), "total": len(correos_dia), "resumen": resumen,
+        "estado": estado, "correos_dia": [c for c in correos_dia if not estado or c["estado"] == estado],
+    }

@@ -171,3 +171,46 @@ def pantalla(args: Mapping[str, str], hoy: date, obtener_stod: Callable[[], Fuen
         pagina=PaginaLista(lista, _entero(args.get("pagina")) or 1, POR_PAGINA),
         conteos=reglas.contar_correos(todas), correos_tabla=reglas.correos_distintos(lista),
         gerentes=g.gerentes, vigentes=g.vigentes, aviso=aviso)
+
+
+def control(args: Mapping[str, str], hoy: date) -> dict:
+    """Control de correos del mes (spec 002, RF-3 a RF-7): una sola consulta a la base."""
+    anio, mes = reglas.mes_elegido(args.get("mes"), hoy)
+    inicio, fin = reglas.limites_mes_utc(anio, mes)
+    filas = (Solicitud.query.filter(Solicitud.recibido >= inicio, Solicitud.recibido < fin)
+             .order_by(Solicitud.recibido).all())
+    return reglas.control_mes(filas, anio, mes, hoy, _entero(args.get("dia")), args.get("estado"))
+
+
+def reporte(args: Mapping[str, str], hoy: date, obtener_stod: Callable[[], FuenteStod]) -> dict:
+    """Reporte por gerente autorizador (spec 002, RF-8 a RF-12), como reporte_gerentes del prototipo."""
+    desde, hasta = reglas.rango(args.get("desde"), args.get("hasta"), hoy)
+    moneda = "$" if args.get("moneda") in ("$", "USD") else "Q"
+    r = {"desde": desde, "hasta": hasta, "moneda": moneda, "id_empresa": _entero(args.get("empresa")) or 1,
+         "empresas": [], "gerentes": [], "cantidades": {}, "total": 0.0, "facturas": 0, "aviso": None}
+    try:
+        stod = obtener_stod()
+        r["empresas"] = stod.empresas_activas()
+        for m in ("Q", "$"):
+            filas = stod.reporte_diario(m, desde, hasta, r["id_empresa"], stod.usuario_robot)
+            r["cantidades"][m] = len({f["Id"] for f in filas})
+            if m != moneda:
+                continue
+            por_gerente: dict = {}
+            for f in filas:
+                g = por_gerente.setdefault(f["Autorizador"], {"codigo": f["Autorizador"], "nombre": f["AutorizadorNombre"],
+                                                              "contrasenas": {}, "total": 0.0})
+                c = g["contrasenas"].setdefault(f["Id"], {
+                    "numero": f["Contrasena"], "fecha": f["Fecha"], "usuario": (f["Usuario"] or "").strip(),
+                    "fecha_pago": f.get("FechaPago"), "proveedor": f"{f['Proveedor']} {f['ProveedorNombre']}",
+                    "facturas": []})
+                c["facturas"].append(f)
+                g["total"] += float(f["Total"] or 0)
+            r["gerentes"] = sorted(por_gerente.values(), key=lambda g: g["nombre"] or "")
+    except ConfiguracionIncompleta as exc:
+        r["aviso"] = f"STOD de pruebas no está configurado ({exc})."
+    except StodNoDisponible as exc:
+        r["aviso"] = str(exc)
+    r["total"] = sum(g["total"] for g in r["gerentes"])
+    r["facturas"] = sum(len(c["facturas"]) for g in r["gerentes"] for c in g["contrasenas"].values())
+    return r

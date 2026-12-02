@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% from "_macros.html" import encabezado %}
+{% block titulo %}Reporte por gerente · Contraseñas de pago{% endblock %}
+{% block encabezado %}{{ encabezado("Contraseñas de pago", "Automatizaciones", "Reporte por gerente autorizador · Rep. Diario de Contraseña de STOD (pruebas)") }}{% endblock %}
+{% block contenido %}
+{% include "contrasenas/_pestanas.html" %}
+{% set simbolo = "Q" if r.moneda == "Q" else "$" %}
+{% set filtros = {"empresa": r.id_empresa, "desde": r.desde.isoformat(), "hasta": r.hasta.isoformat()} %}
+
+{% if r.aviso %}
+<div class="alert alert-warning" role="status">
+  <div class="d-flex"><i class="ti ti-plug-connected-x alert-icon"></i><div>{{ r.aviso }}</div></div>
+</div>
+{% endif %}
+
+<div class="card mb-3">
+  <form class="card-body" method="get">
+    <input type="hidden" name="moneda" value="{{ 'USD' if r.moneda == '$' else 'Q' }}">
+    <div class="row g-2 align-items-end">
+      <div class="col-sm-4">
+        <label class="form-label" for="r-empresa">Empresa</label>
+        <select class="form-select" name="empresa" id="r-empresa" data-enviar-al-cambiar>
+          {% for e in r.empresas %}
+            <option value="{{ e.Id_Empresa }}"{% if e.Id_Empresa == r.id_empresa %} selected{% endif %}>{{ e.Nombre }}</option>
+          {% else %}
+            <option value="{{ r.id_empresa }}">Empresa {{ r.id_empresa }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-sm-2">
+        <label class="form-label" for="r-desde">Desde</label>
+        <input class="form-control" type="date" name="desde" id="r-desde" value="{{ r.desde.isoformat() }}">
+      </div>
+      <div class="col-sm-2">
+        <label class="form-label" for="r-hasta">Hasta</label>
+        <input class="form-control" type="date" name="hasta" id="r-hasta" value="{{ r.hasta.isoformat() }}">
+      </div>
+      <div class="col-auto">
+        <button type="submit" class="btn btn-primary">Consultar</button>
+        <a class="btn btn-link" href="{{ url_for('contrasenas.reporte_gerentes', empresa=r.id_empresa, moneda='USD' if r.moneda == '$' else 'Q') }}">Hoy</a>
+      </div>
+    </div>
+  </form>
+  <div class="card-footer">
+    <ul class="nav nav-pills">
+      {% for clave, texto in (("Q", "Quetzales"), ("$", "Dólares")) %}
+        <li class="nav-item">
+          <a class="nav-link{% if r.moneda == clave %} active{% endif %}" {% if r.moneda == clave %}aria-current="page"{% endif %}
+             href="{{ url_for('contrasenas.reporte_gerentes', moneda='USD' if clave == '$' else 'Q', **filtros) }}">
+            {{ texto }} <span class="badge bg-secondary-lt ms-1">{{ r.cantidades.get(clave, 0) }}</span>
+          </a>
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+</div>
+
+<div class="row row-cards mb-3">
+  {% for texto, valor in (("Gerentes", r.gerentes|length), ("Contraseñas", r.cantidades.get(r.moneda, 0)), ("Facturas", r.facturas)) %}
+    <div class="col-sm-6 col-lg-3"><div class="card card-sm"><div class="card-body">
+      <div class="subheader">{{ texto }}</div><div class="h1 mb-0">{{ valor }}</div>
+    </div></div></div>
+  {% endfor %}
+  <div class="col-sm-6 col-lg-3"><div class="card card-sm"><div class="card-body">
+    <div class="subheader">Total</div><div class="h1 mb-0 text-primary">{{ simbolo }}{{ "{:,.2f}".format(r.total) }}</div>
+  </div></div></div>
+</div>
+
+{% for g in r.gerentes %}
+  {% set n_facturas = g.contrasenas.values()|sum(attribute="facturas", start=[])|length %}
+  <details class="card mb-2">
+    <summary class="card-header d-flex flex-wrap gap-2 align-items-center" style="cursor: pointer">
+      <span class="fw-bold">{{ g.nombre }}</span>
+      <span class="ms-auto text-secondary small">{{ g.contrasenas|length }} contraseña{{ "s" if g.contrasenas|length != 1 }} · {{ n_facturas }} factura{{ "s" if n_facturas != 1 }}</span>
+      <strong>{{ simbolo }}{{ "{:,.2f}".format(g.total) }}</strong>
+    </summary>
+    <div class="table-responsive">
+      <table class="table table-vcenter card-table">
+        <thead><tr><th>Contraseña</th><th>Programación de pago</th><th>Proveedor</th><th>Factura</th><th>Orden de compra</th><th class="text-end">Importe</th><th>Creada por</th></tr></thead>
+        <tbody>
+          {% for c in g.contrasenas.values() %}
+            {% for f in c.facturas %}
+              <tr>
+                <td class="text-nowrap">{% if loop.first %}<strong>{{ c.numero }}</strong>{% endif %}</td>
+                <td class="text-nowrap">{% if loop.first %}{{ c.fecha_pago.strftime("%d/%m/%Y") if c.fecha_pago else "—" }}{% endif %}</td>
+                <td class="small">{% if loop.first %}{{ c.proveedor }}{% endif %}</td>
+                <td>{{ f.Referencia }}</td>
+                <td>{{ f.OrdenCompra or "—" }}</td>
+                <td class="text-end">{{ simbolo }}{{ "{:,.2f}".format(f.Total or 0) }}</td>
+                <td>{% if loop.first %}
+                  {% if c.usuario|upper == r_usuario_robot %}<span class="badge bg-azure-lt">Robot</span>
+                  {% else %}<span class="badge bg-secondary-lt">{{ c.usuario }}</span>{% endif %}
+                {% endif %}</td>
+              </tr>
+            {% endfor %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+{% else %}
+  {% if not r.aviso %}
+    <div class="card"><div class="card-body text-center text-secondary py-4">
+      No hay contraseñas en {{ "quetzales" if r.moneda == "Q" else "dólares" }} para esta empresa
+      {% if r.desde == r.hasta %}el {{ r.desde.strftime("%d/%m/%Y") }}{% else %}del {{ r.desde.strftime("%d/%m/%Y") }} al {{ r.hasta.strftime("%d/%m/%Y") }}{% endif %}.
+    </div></div>
+  {% endif %}
+{% endfor %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('contrasenas.static', filename='contrasenas.js') }}"></script>{% endblock %}

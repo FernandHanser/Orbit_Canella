@@ -24,6 +24,8 @@ class ConfiguracionStod:
     contrasena: str = field(repr=False)
     driver: str = "ODBC Driver 17 for SQL Server"
     timeout: int = 10
+    # Usuario con el que el robot graba en STOD: el reporte por gerente toma las contraseñas de su grupo.
+    usuario_robot: str = "ROBOT_STOD"
 
 
 def _valor(nombre: str) -> str:
@@ -43,4 +45,5 @@ def leer() -> ConfiguracionStod:
         contrasena=obligatorias["CONTRASENAS_STOD_CONTRASENA"],
         driver=_valor("CONTRASENAS_STOD_DRIVER") or "ODBC Driver 17 for SQL Server",
         timeout=int(_valor("CONTRASENAS_STOD_TIMEOUT") or "10"),
+        usuario_robot=_valor("CONTRASENAS_STOD_USUARIO_ROBOT") or "ROBOT_STOD",
     )

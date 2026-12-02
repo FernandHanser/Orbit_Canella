@@ -3,6 +3,7 @@
 {% block titulo %}Contraseñas de pago{% endblock %}
 {% block encabezado %}{{ encabezado("Contraseñas de pago", "Automatizaciones", "Solicitudes de contraseña de los proveedores · solo consulta") }}{% endblock %}
 {% block contenido %}
+{% include "contrasenas/_pestanas.html" %}
 {% set rango = p.desde.strftime("%d/%m/%Y") if p.desde == p.hasta else p.desde.strftime("%d/%m/%Y") ~ " al " ~ p.hasta.strftime("%d/%m/%Y") %}
 
 {% if p.aviso %}

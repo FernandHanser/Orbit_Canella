@@ -1,0 +1,13 @@
+{# Pestañas del módulo: cada una es una pantalla propia, como las del menú del prototipo. #}
+<ul class="nav nav-tabs mb-3">
+  {% for clave, titulo, icono, destino in (("solicitudes", "Solicitudes", "list-details", "contrasenas.inicio"),
+                                          ("control", "Control de correos", "calendar-stats", "contrasenas.control_correos"),
+                                          ("reporte", "Reporte por gerente", "report-money", "contrasenas.reporte_gerentes")) %}
+    <li class="nav-item">
+      <a class="nav-link{% if pestana == clave %} active{% endif %}" href="{{ url_for(destino) }}"
+         {% if pestana == clave %}aria-current="page"{% endif %}>
+        <i class="ti ti-{{ icono }} me-2"></i>{{ titulo }}
+      </a>
+    </li>
+  {% endfor %}
+</ul>

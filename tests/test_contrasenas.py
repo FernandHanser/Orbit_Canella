@@ -871,3 +871,127 @@ def test_el_filtro_de_gerente_se_aplica_al_elegirlo_y_filtrar_sigue_funcionando(
     assert re.search(r'<script src="/m/contrasenas/static/contrasenas\.js[^"]*"></script>', html)
     assert "Filtrar" in html
     assert tesoreria.get("/m/contrasenas/static/contrasenas.js").status_code == 200
+
+
+# ================================================================ spec 002: control de correos (RF-1 a RF-7)
+
+CONTROL = "/m/contrasenas/control-correos"
+
+
+def test_las_pestanas_estan_en_todas_las_pantallas(app, tesoreria, stod_vista):
+    for ruta in (INICIO, CONTROL):
+        html = tesoreria.get(ruta).get_data(as_text=True)
+        for pestana in ("Solicitudes", "Control de correos", "Reporte por gerente"):
+            assert pestana in html, (ruta, pestana)
+        assert 'aria-current="page"' in html
+
+
+def test_calendario_cuenta_correos_y_colorea_los_dias():
+    def s(ident, dia, msg, estado="Aceptada"):
+        return SimpleNamespace(id=ident, msg_id=msg, estado=estado, remitente=f"{msg}@x.test", asunto=f"A {msg}",
+                               recibido=datetime(2026, 11, dia, 16, 0), ordenes_compra="1", facturas="2", motivo=None,
+                               empresa="E", nit="N", propuesta=None)
+    filas = [s(1, 3, "A#1"), s(2, 3, "A#2"),                     # día 3: un correo aceptado (dos solicitudes)
+             s(3, 4, "B", "Rechazada"),                          # día 4: todos rechazados
+             s(4, 5, "C#1"), s(5, 5, "C#2", "Rechazada")]        # día 5: mixto
+    m = reglas.control_mes(filas, 2026, 11, hoy=date(2026, 11, 10), dia=None, estado=None)
+    dias = {d: (color, n) for semana in m["semanas"] for d, color, n in semana if d}
+    assert dias[3] == ("ok", 1) and dias[4] == ("mal", 1) and dias[5] == ("mixto", 1)
+    assert dias[6] == ("vacio", 0) and dias[11] == ("futuro", 0)
+    assert m["dia"] == 10 and m["titulo_mes"] == "Noviembre 2026"
+    assert (m["anterior"], m["siguiente"]) == ("2026-10", "2026-12")
+
+
+def test_tarjetas_del_dia_y_filtro_por_estado():
+    def s(ident, msg, estado):
+        return SimpleNamespace(id=ident, msg_id=msg, estado=estado, remitente="r@x.test", asunto="A",
+                               recibido=datetime(2026, 11, 5, 15, ident), ordenes_compra=None, facturas=None,
+                               motivo=None, empresa=None, nit=None, propuesta=None)
+    filas = [s(1, "A", "Aceptada"), s(2, "B", "Rechazada"), s(3, "C#1", "Aceptada"), s(4, "C#2", "Rechazada")]
+    m = reglas.control_mes(filas, 2026, 11, hoy=date(2026, 11, 30), dia=5, estado="Mixto")
+    assert m["resumen"] == {"Aceptado": 1, "Rechazado": 1, "Mixto": 1} and m["total"] == 3
+    assert [c["remitente"] for c in m["correos_dia"]] == ["r@x.test"] and m["correos_dia"][0]["estado"] == "Mixto"
+
+
+def test_mes_pasado_sin_dia_elegido_abre_el_ultimo_dia_con_correos():
+    filas = [SimpleNamespace(id=1, msg_id="A", estado="Aceptada", remitente="r", asunto="a",
+                             recibido=datetime(2026, 10, 20, 16, 0), ordenes_compra=None, facturas=None,
+                             motivo=None, empresa=None, nit=None, propuesta=None)]
+    assert reglas.control_mes(filas, 2026, 10, hoy=date(2026, 12, 2), dia=None, estado=None)["dia"] == 20
+    assert reglas.control_mes([], 2026, 10, hoy=date(2026, 12, 2), dia=None, estado=None)["dia"] == 1
+
+
+def test_control_de_correos_en_pantalla(app, tesoreria):
+    _guardar(1, msg_id="A#1"), _guardar(2, msg_id="A#2", estado="Rechazada"), _guardar(3, hora=16)
+    html = tesoreria.get(f"{CONTROL}?mes=2026-12&dia=1").get_data(as_text=True)
+    for texto in ("Diciembre 2026", "Correos recibidos el 01/12/2026", "Aceptados y rechazados", "Todos aceptados",
+                  "Sin correos / futuro", "p@x.test", "1 aceptada · 1 rechazada"):
+        assert texto in html, texto
+    assert tesoreria.get(f"{CONTROL}?mes=no-es-mes").status_code == 200
+
+
+# ================================================================ spec 002: reporte por gerente (RF-8 a RF-12)
+
+REPORTE = "/m/contrasenas/reporte-gerentes"
+
+
+def _fila_reporte(ident, autorizador, nombre, referencia, total, usuario="ROBOT_STOD", oc=42017333):
+    return {"Id": ident, "Contrasena": f"A-{ident}", "Fecha": datetime(2026, 12, 1, 10), "Proveedor": "5596357-9",
+            "ProveedorNombre": "DISTRIBUIDORA EJEMPLO", "Usuario": usuario, "Referencia": referencia, "Total": total,
+            "OrdenCompra": oc, "Autorizador": autorizador, "FechaPago": datetime(2026, 12, 11), "AutorizadorNombre": nombre}
+
+
+class StodReporte(StodSimulado):
+    usuario_robot = "ROBOT_STOD"
+
+    def __init__(self, filas_q=(), filas_usd=(), **kw):
+        super().__init__(**kw)
+        self.filas = {"Q": list(filas_q), "$": list(filas_usd)}
+
+    def empresas_activas(self):
+        if self.caido:
+            raise StodNoDisponible("No se pudo consultar STOD de pruebas.")
+        return [{"Id_Empresa": 1, "Nombre": "CANELLA S.A."}, {"Id_Empresa": 5, "Nombre": "VESA"}]
+
+    def reporte_diario(self, moneda, desde, hasta, id_empresa, usuario):
+        self.consultas.append(("reporte", moneda, desde, hasta, id_empresa, usuario))
+        if self.caido:
+            raise StodNoDisponible("No se pudo consultar STOD de pruebas.")
+        return self.filas[moneda]
+
+
+def test_reporte_agrupa_por_gerente_con_totales():
+    stod = StodReporte(filas_q=[_fila_reporte(1, 20, "LUIS - VENTAS", "F1", 100.0),
+                                _fila_reporte(1, 20, "LUIS - VENTAS", "F2", 50.5),
+                                _fila_reporte(2, 15, "ANA - COMPRAS", "F3", 10.0, usuario="jperez")],
+                       filas_usd=[_fila_reporte(3, 15, "ANA - COMPRAS", "F4", 7.0)])
+    r = consulta.reporte({"desde": "2026-12-01", "hasta": "2026-12-01", "empresa": "1"}, hoy=DIA, obtener_stod=lambda: stod)
+    assert [g["nombre"] for g in r["gerentes"]] == ["ANA - COMPRAS", "LUIS - VENTAS"]
+    assert r["gerentes"][1]["total"] == 150.5 and len(r["gerentes"][1]["contrasenas"][1]["facturas"]) == 2
+    assert r["cantidades"] == {"Q": 2, "$": 1} and r["facturas"] == 3 and r["total"] == 160.5
+    assert r["moneda"] == "Q" and r["aviso"] is None
+    assert ("reporte", "Q", DIA, DIA, 1, "ROBOT_STOD") in stod.consultas
+
+
+def test_reporte_en_dolares_y_fechas_al_reves():
+    stod = StodReporte(filas_usd=[_fila_reporte(3, 15, "ANA - COMPRAS", "F4", 7.0)])
+    r = consulta.reporte({"desde": "2026-12-02", "hasta": "2026-11-30", "moneda": "USD"}, hoy=DIA, obtener_stod=lambda: stod)
+    assert r["moneda"] == "$" and (r["desde"], r["hasta"]) == (date(2026, 11, 30), date(2026, 12, 2))
+    assert r["total"] == 7.0 and r["id_empresa"] == 1
+
+
+def test_reporte_con_stod_caido_avisa_y_queda_vacio():
+    r = consulta.reporte({}, hoy=DIA, obtener_stod=lambda: StodReporte(caido=True))
+    assert r["gerentes"] == [] and r["aviso"] == "No se pudo consultar STOD de pruebas."
+
+
+def test_reporte_en_pantalla(app, tesoreria, monkeypatch):
+    stod = StodReporte(filas_q=[_fila_reporte(1, 20, "LUIS - VENTAS", "928661614", 1120.0),
+                                _fila_reporte(2, 20, "LUIS - VENTAS", "F9", 5.0, usuario="jperez")])
+    monkeypatch.setattr(views, "fuente_stod", lambda: stod)
+    html = tesoreria.get(f"{REPORTE}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    for texto in ("Reporte por gerente", "CANELLA S.A.", "VESA", "Quetzales", "Dólares", "LUIS - VENTAS",
+                  "A-1", "11/12/2026", "928661614", "42017333", "Q1,120.00", "Q1,125.00", "Robot", "jperez",
+                  "2 contraseñas · 2 facturas"):
+        assert texto in html, texto
+    assert ".pdf" not in html
