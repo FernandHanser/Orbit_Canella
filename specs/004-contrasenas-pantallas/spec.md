@@ -1,4 +1,4 @@
-# Spec 002 — Contraseñas de pago en ORBIT: control de correos, reporte por gerente e impresión
+# Spec 004 — Contraseñas de pago en ORBIT: control de correos, reporte por gerente e impresión
 
 **Estado:** Borrador
 **Fecha:** 2026-12-02

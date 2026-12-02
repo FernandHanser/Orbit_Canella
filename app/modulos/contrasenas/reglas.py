@@ -280,7 +280,7 @@ def fecha_legible(texto) -> str:
     return valor.strftime("%d/%m/%Y") if len(str(texto)) == 10 else valor.strftime("%d/%m/%Y %H:%M")
 
 
-# ---------------------------------------------------------------- control de correos (spec 002)
+# ---------------------------------------------------------------- control de correos (spec 004)
 # Como control_correos de panel_views.py del prototipo: calendario del mes y correos del día elegido.
 
 MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto",

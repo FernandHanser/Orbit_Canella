@@ -174,7 +174,7 @@ def pantalla(args: Mapping[str, str], hoy: date, obtener_stod: Callable[[], Fuen
 
 
 def control(args: Mapping[str, str], hoy: date) -> dict:
-    """Control de correos del mes (spec 002, RF-3 a RF-7): una sola consulta a la base."""
+    """Control de correos del mes (spec 004, RF-3 a RF-7): una sola consulta a la base."""
     anio, mes = reglas.mes_elegido(args.get("mes"), hoy)
     inicio, fin = reglas.limites_mes_utc(anio, mes)
     filas = (Solicitud.query.filter(Solicitud.recibido >= inicio, Solicitud.recibido < fin)
@@ -183,7 +183,7 @@ def control(args: Mapping[str, str], hoy: date) -> dict:
 
 
 def reporte(args: Mapping[str, str], hoy: date, obtener_stod: Callable[[], FuenteStod]) -> dict:
-    """Reporte por gerente autorizador (spec 002, RF-8 a RF-12), como reporte_gerentes del prototipo."""
+    """Reporte por gerente autorizador (spec 004, RF-8 a RF-12), como reporte_gerentes del prototipo."""
     desde, hasta = reglas.rango(args.get("desde"), args.get("hasta"), hoy)
     moneda = "$" if args.get("moneda") in ("$", "USD") else "Q"
     r = {"desde": desde, "hasta": hasta, "moneda": moneda, "id_empresa": _entero(args.get("empresa")) or 1,

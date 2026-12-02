@@ -873,7 +873,7 @@ def test_el_filtro_de_gerente_se_aplica_al_elegirlo_y_filtrar_sigue_funcionando(
     assert tesoreria.get("/m/contrasenas/static/contrasenas.js").status_code == 200
 
 
-# ================================================================ spec 002: control de correos (RF-1 a RF-7)
+# ================================================================ spec 004: control de correos (RF-1 a RF-7)
 
 CONTROL = "/m/contrasenas/control-correos"
 
@@ -930,7 +930,7 @@ def test_control_de_correos_en_pantalla(app, tesoreria):
     assert tesoreria.get(f"{CONTROL}?mes=no-es-mes").status_code == 200
 
 
-# ================================================================ spec 002: reporte por gerente (RF-8 a RF-12)
+# ================================================================ spec 004: reporte por gerente (RF-8 a RF-12)
 
 REPORTE = "/m/contrasenas/reporte-gerentes"
 
