@@ -78,7 +78,8 @@
               {% else %}<span class="text-secondary">No extraído</span>{% endif %}
             </td>
             <td><span class="badge bg-{{ 'green' if s.estado == 'Aceptada' else 'red' }}-lt">{{ s.estado }}</span></td>
-            <td class="small text-secondary">
+            {# Las rutas de red son largas y sin espacios: sin tope, empujan fuera de la vista la columna de la contraseña. #}
+            <td class="small text-secondary text-break" style="min-width: 11rem; max-width: 14rem">
               {% if s.estado == "Rechazada" %}<strong class="text-red">Motivo:</strong> {{ s.motivo or "Desconocido" }}
               {% else %}
                 {% if s.motivo %}<strong class="text-yellow">Nota:</strong> {{ s.motivo }}<br>{% endif %}
