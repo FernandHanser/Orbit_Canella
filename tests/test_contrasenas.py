@@ -4,6 +4,7 @@ Nunca se conectan a STOD, a la base compartida ni a la carpeta de red: SQLite te
 """
 import json
 import logging
+import re
 from datetime import date, datetime
 from types import SimpleNamespace
 
@@ -705,3 +706,78 @@ def test_consultar_la_lista_queda_en_el_log(app, tesoreria, stod_vista):
     assert evento["usuario"] == "tesoreria"
     assert evento["datos"] == {"desde": "2026-12-01", "hasta": "2026-12-01", "estado": "Aceptada",
                                "gerente": None, "pagina": 1}
+
+
+# ---------------------------------------------------------------- pantalla de detalle (RF-12 a RF-17)
+
+PROPUESTA_COMPLETA = {
+    "estado": "REVISAR", "total": "1,620.00",
+    "encabezado": {"empresa": "CANELLA, S.A.", "proveedor_nombre": "DISTRIBUIDORA EJEMPLO, S.A.",
+                   "proveedor_nit": "5596357-9", "autorizador_codigo": 15, "autorizador_nombre": "ANA LOPEZ - COMPRAS",
+                   "moneda": "Q", "fecha_cheque": "2026-12-11", "condiciones_ocs": [["42017333", "30 dias"]]},
+    "lineas": [{"referencia": "928661614", "orden_compra": "42017333", "total": "1,120.00", "verificacion": "FEL"},
+               {"referencia": "928661615", "orden_compra": "42017333", "total": "500.00", "verificacion": "SAP"}],
+    "alertas": [{"nivel": "revisar", "tipo": "fecha_cheque", "referencia": None,
+                 "mensaje": "La fecha de cheque cae en feriado."}],
+}
+VALIDACION_COMPLETA = {
+    "fecha": "2026-12-01T10:15:00", "modo": "GRABACION", "emision": "AUTOMATICA", "equipo": "robot", "usuario": None,
+    "correcciones": {"fecha_cheque": "2026-12-18", "lineas_quitadas": ["928661616"]},
+    "stod": {"contrasena": 91234, "serie": "A", "numero": 87927, "facturas": 2, "total": 1620.0},
+}
+
+
+def _detallada(ident=1, **cambios):
+    datos = dict(id=ident, msg_id=f"M{ident}", remitente="ventas@proveedor.test", asunto="Trámite de contraseña",
+                 recibido=datetime(2026, 12, 1, 15, 0), estado="Aceptada", estado_contrasena="GENERADA",
+                 propuesta=json.dumps(PROPUESTA_COMPLETA), validacion=json.dumps(VALIDACION_COMPLETA),
+                 notificacion="Solo log", correo_movido="Movido 2026-12-01 10:20")
+    datos.update(cambios)
+    db.session.add(Solicitud(**datos))
+    db.session.commit()
+    return f"{INICIO}solicitudes/{ident}"
+
+
+def test_el_detalle_muestra_el_correo_la_propuesta_y_la_validacion(app, tesoreria):
+    html = tesoreria.get(_detallada()).get_data(as_text=True)
+    for texto in ("ventas@proveedor.test", "Trámite de contraseña", "01/12/2026 09:00", "Aceptada",
+                  "CANELLA, S.A.", "DISTRIBUIDORA EJEMPLO, S.A.", "5596357-9", "ANA LOPEZ - COMPRAS", "11/12/2026",
+                  "928661614", "928661615", "42017333", "1,120.00", "500.00", "1,620.00",
+                  "La fecha de cheque cae en feriado.", "Revisar",
+                  "01/12/2026 10:15", "Automática", "A-87927", "robot", "sin usuario: registrado antes de ORBIT",
+                  "18/12/2026", "928661616", "Solo log", "Movido 2026-12-01 10:20"):
+        assert texto in html, texto
+
+
+def test_el_detalle_de_una_rechazada_muestra_su_motivo(app, tesoreria):
+    url = _detallada(estado="Rechazada", estado_contrasena=None, propuesta=None, validacion=None,
+                     motivo="La OC 44022791 ya fue pagada.")
+    html = tesoreria.get(url).get_data(as_text=True)
+    assert "Rechazada" in html and "La OC 44022791 ya fue pagada." in html
+
+
+def test_si_lo_guardado_no_se_puede_leer_muestra_lo_demas_y_avisa(app, tesoreria):
+    html = tesoreria.get(_detallada(propuesta="{roto", validacion="tampoco")).get_data(as_text=True)
+    assert "ventas@proveedor.test" in html
+    assert "No se pudo leer la contraseña propuesta guardada." in html
+    assert "No se pudo leer la validación guardada." in html
+
+
+def test_solicitud_inexistente_da_404(app, tesoreria):
+    assert tesoreria.get(f"{INICIO}solicitudes/999").status_code == 404
+
+
+def test_abrir_una_solicitud_queda_en_el_log(app, tesoreria):
+    tesoreria.get(_detallada(ident=7))
+    evento = next(e for e in _eventos(app) if e["evento"] == "contrasenas.solicitud.consultada")
+    assert evento["usuario"] == "tesoreria" and evento["datos"] == {"solicitud_id": 7}
+
+
+def test_volver_a_la_lista_conserva_los_filtros(app, tesoreria, stod_vista):
+    _guardar(1)
+    lista = f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&estado=Aceptada"
+    html = tesoreria.get(lista).get_data(as_text=True)
+    enlace = re.search(r'href="([^"]*/solicitudes/1[^"]*)"', html).group(1).replace("&amp;", "&")
+    detalle = tesoreria.get(enlace).get_data(as_text=True)
+    volver = re.search(r'href="([^"]+)"[^>]*>\s*<i class="ti ti-arrow-left', detalle).group(1).replace("&amp;", "&")
+    assert volver == lista

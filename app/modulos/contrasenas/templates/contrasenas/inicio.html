@@ -65,7 +65,7 @@
 
   <div class="table-responsive">
     <table class="table table-vcenter card-table">
-      <thead><tr><th>Fecha y hora</th><th>Remitente</th><th>Asunto</th><th>Proveedor / NIT</th><th>Estado</th><th>Ubicación</th><th>Contraseña STOD</th></tr></thead>
+      <thead><tr><th>Fecha y hora</th><th>Remitente</th><th>Asunto</th><th>Proveedor / NIT</th><th>Estado</th><th>Ubicación</th><th>Contraseña STOD</th><th></th></tr></thead>
       <tbody>
         {% for f in filas %}
           {% set s = f.s %}
@@ -97,9 +97,10 @@
                 {% endif %}
               {% else %}<span class="text-secondary">—</span>{% endif %}
             </td>
+            <td><a href="{{ url_for('contrasenas.detalle', solicitud_id=s.id, volver=volver) }}">Detalle</a></td>
           </tr>
         {% else %}
-          <tr><td colspan="7" class="text-center text-secondary py-4">No hay solicitudes en estas fechas con los filtros elegidos.</td></tr>
+          <tr><td colspan="8" class="text-center text-secondary py-4">No hay solicitudes en estas fechas con los filtros elegidos.</td></tr>
         {% endfor %}
       </tbody>
     </table>

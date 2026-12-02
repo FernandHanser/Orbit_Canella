@@ -62,7 +62,7 @@ Reglas:
 - [x] **T8** — Pantalla de la lista y su registro · RF: RF-4 a RF-12, RF-18, RF-20
   - Tarjetas, nota de mixtos, filtros, tabla con insignias y emisión, aviso de STOD y evento `contrasenas.lista.consultada`.
   - Hecho cuando: las pruebas con `client` verifican las columnas, las insignias de cada estado, los conteos, el aviso y el evento en el log (`caplog`).
-- [ ] **T9** — Pantalla de detalle y su registro · RF: RF-12 a RF-17
+- [x] **T9** — Pantalla de detalle y su registro · RF: RF-12 a RF-17
   - Correo y motivo, propuesta (encabezado, líneas y alertas), validación con «sin usuario: registrado antes de ORBIT», serie y número de STOD, aviso al proveedor, movimiento del correo y regreso con `volver`.
   - Hecho cuando hay pruebas de:
     - Cada sección.

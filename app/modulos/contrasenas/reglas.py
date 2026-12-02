@@ -244,3 +244,37 @@ def numero_contrasena(validacion_texto) -> str | None:
     """Serie y número con que STOD grabó la contraseña (``A-87927``)."""
     stod = (json_cargar(validacion_texto) or {}).get("stod") or {}
     return f"{stod['serie']}-{stod['numero']}" if stod.get("serie") and stod.get("numero") else None
+
+
+# ---------------------------------------------------------------- detalle
+
+_NIVELES_ALERTA = {
+    "bloqueo": ("Bloquea", "red"), "gerente": ("Falta gerente", "yellow"), "revisar": ("Revisar", "yellow"),
+    "revisada": ("Revisada", "green"), "info": ("Información", "azure"),
+}
+
+
+def nivel_alerta(alerta) -> tuple[str, str]:
+    """(texto, color) del nivel de una alerta, con la misma regla de niveles que el estado."""
+    n = nivel(alerta)
+    return _NIVELES_ALERTA.get(n, (str(n or "—").capitalize(), "secondary"))
+
+
+def volver_seguro(volver: str | None, prefijo: str, inicio: str) -> str:
+    """La dirección de la lista a la que se vuelve, solo si es de este módulo: un enlace armado desde
+    afuera no puede mandar a la persona a otro sitio."""
+    if volver and volver.startswith(prefijo) and "\\" not in volver and not volver.startswith("//"):
+        return volver
+    return inicio
+
+
+def fecha_legible(texto) -> str:
+    """Fechas guardadas como texto ISO en la propuesta y la validación (``2026-12-11``,
+    ``2026-12-01T10:15:00``) en el formato de la pantalla. Lo que no sea una fecha se deja igual."""
+    if not texto:
+        return "—"
+    try:
+        valor = datetime.fromisoformat(str(texto))
+    except ValueError:
+        return str(texto)
+    return valor.strftime("%d/%m/%Y") if len(str(texto)) == 10 else valor.strftime("%d/%m/%Y %H:%M")
