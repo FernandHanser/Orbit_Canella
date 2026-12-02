@@ -1,0 +1,141 @@
+"""Reglas de negocio puras del módulo Contraseñas de pago (sin base de datos, STOD ni Flask).
+
+Copia fiel del prototipo ``AUTOMATIZACION_CONTRASEÑAS`` (commit ``6e6193b``):
+``app/services/contrasena_service.py`` (``_normal``, ``_nivel``, ``_estado``,
+``exigir_forma_de_pago``, ``condiciones_manuales``, ``tipo_emision``) y los filtros de plantilla
+``json_cargar``, ``estado_propuesta`` y ``tipo_emision`` de ``app/views/panel_views.py``.
+Ninguna regla cambia: lo que muestra el hub tiene que coincidir con lo que mostraba el prototipo.
+"""
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+
+# Minuta con Tesorería del 27/11/2026 (confirmado el 30/11): solo las contraseñas con condición de pago
+# CONTADO u 8 días se revisan a mano; las demás se crean automáticamente.
+CONDICIONES_MANUALES = ("CONTADO", "8 DIAS")
+
+ALERTA_SIN_FORMA_DE_PAGO = ("El proveedor no tiene forma de pago en SAP (cheque o transferencia). La contraseña se crea "
+                            "cuando Cuentas por pagar la registre en SAP: el sistema lo revisa solo cada 30 minutos.")
+
+
+def json_cargar(texto):
+    """Dict guardado como JSON (la propuesta o la validación), o ``None`` si falta o no se puede leer."""
+    try:
+        return json.loads(texto) if texto else None
+    except (TypeError, ValueError):
+        return None
+
+
+def normal(texto):
+    """Sin tildes, signos ni minúsculas: así se comparan nombres y condiciones de pago de SAP y STOD."""
+    texto = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode().upper()
+    return re.sub(r"[^A-Z0-9]+", " ", texto).strip()
+
+
+def nivel(alerta):
+    """Nivel de una alerta. Las propuestas anteriores guardaban «falta elegir el gerente» como bloqueo,
+    pero no bloquea: el gerente se elige al validar."""
+    if alerta.get("tipo") == "autorizador" and alerta.get("nivel") == "bloqueo":
+        return "gerente"
+    return alerta.get("nivel")
+
+
+def estado(alertas):
+    niveles = {nivel(a) for a in alertas}
+    if "bloqueo" in niveles:
+        return "BLOQUEADA"
+    if "gerente" in niveles:
+        return "ASIGNAR_GERENTE"
+    if "revisar" in niveles:
+        return "REVISAR"
+    return "LISTA"
+
+
+def exigir_forma_de_pago(propuesta):
+    """Las propuestas armadas antes de la regla de la forma de pago (01/12/2026) no traen su alerta: si el
+    proveedor no tiene forma de pago, se agrega en memoria al revisarlas. Devuelve la misma propuesta."""
+    e = (propuesta or {}).get("encabezado") or {}
+    alertas = propuesta.setdefault("alertas", []) if propuesta else []
+    if propuesta and e.get("codigo_proveedor") and not str(e.get("forma_pago") or "").strip() \
+            and not any(a.get("tipo") == "forma_pago" for a in alertas):
+        alertas.append({"nivel": "bloqueo", "tipo": "forma_pago", "referencia": None, "mensaje": ALERTA_SIN_FORMA_DE_PAGO})
+        propuesta["estado"] = estado(alertas)
+    return propuesta
+
+
+def condiciones_manuales(propuesta):
+    """``["OC 44022791: 8 días", ...]``: las OC de la propuesta cuya condición de pago se revisa a mano."""
+    condiciones = ((propuesta or {}).get("encabezado") or {}).get("condiciones_ocs") or []
+    return [f"OC {oc}: {texto}" for oc, texto in condiciones if normal(texto) in CONDICIONES_MANUALES]
+
+
+# El parámetro se llama «estado», como en el prototipo, aunque tape a la función: aquí no se usa.
+def tipo_emision(propuesta, estado=None):
+    """``("AUTOMATICA" | "MANUAL" | None, motivo)``. Ante cualquier duda es MANUAL: una contraseña creada
+    sola es un compromiso de pago sin revisión humana. ``None``: propuesta anterior al cambio.
+    ``estado``: el estado con las correcciones de quien valida (por defecto, el de la propuesta)."""
+    e = (propuesta or {}).get("encabezado") or {}
+    condiciones = e.get("condiciones_ocs")
+    if condiciones is None:
+        return None, "Propuesta anterior al cambio: no tiene las condiciones de pago de SAP."
+    manuales = condiciones_manuales(propuesta)
+    if manuales:
+        return "MANUAL", f"Condición de pago {', '.join(manuales)}."
+    ocs = {str(l.get("orden_compra")) for l in propuesta.get("lineas") or [] if l.get("orden_compra")}
+    sin_condicion = sorted(ocs - {str(oc) for oc, _ in condiciones})
+    if sin_condicion or not condiciones:
+        return "MANUAL", f"No se encontró en SAP la condición de pago de la OC {', '.join(sin_condicion)}.".replace(" .", ".")
+    if (estado or propuesta.get("estado")) != "LISTA":
+        return "MANUAL", "Tiene alertas por revisar."
+    if e.get("realizado_por"):
+        # Quien hizo la OC no está en Autorizadores: el gerente salió del historial de STOD o de su unidad
+        return "MANUAL", f"El gerente no salió del panel de Autorizadores ({e['realizado_por']} no está registrado)."
+    nuevas = [l for l in propuesta.get("lineas") or [] if not l.get("de_entrega_previa")]
+    if any("verificacion" not in l for l in nuevas):
+        # Armada antes del 01/12/2026: no se comprobó el número de sus facturas, lo que no quiere decir que esté mal
+        return "MANUAL", ("Esta propuesta se armó antes de que el sistema comprobara los números de factura. "
+                          "Pulse Recalcular para comprobarlos.")
+    sin_verificar = [str(l.get("referencia")) for l in nuevas if not l.get("verificacion")]
+    if sin_verificar:
+        return "MANUAL", (f"No se pudo comprobar el número de la factura {', '.join(sin_verificar)}: no coincide con su "
+                          "Número de Autorización FEL (o no se leyó) y SAP no la tiene registrada. Confírmelo en el documento.")
+    return "AUTOMATICA", f"Condición de pago {', '.join(sorted({t for _, t in condiciones}))}."
+
+
+def estado_propuesta(propuesta_texto, validacion_texto):
+    """Estado visible de la contraseña propuesta, con las correcciones de quien valida (gerente elegido,
+    fecha de cheque, facturas quitadas y alertas revisadas). No consulta STOD: las correcciones se
+    validaron al guardarlas."""
+    p = exigir_forma_de_pago(json_cargar(propuesta_texto))
+    if not p:
+        return None
+    correcciones = (json_cargar(validacion_texto) or {}).get("correcciones") or {}
+    alertas = p.get("alertas") or []
+    codigo = correcciones.get("autorizador_codigo")
+    if codigo and str(codigo) != str((p.get("encabezado") or {}).get("autorizador_codigo") or ""):
+        alertas = [a for a in alertas if a.get("tipo") != "autorizador"]
+    if correcciones.get("fecha_cheque"):
+        alertas = [a for a in alertas if a.get("tipo") != "fecha_cheque"]
+    quitar = set(correcciones.get("lineas_quitadas") or [])
+    alertas = [a for a in alertas if not (a.get("referencia") and a["referencia"] in quitar)]
+    if correcciones.get("revisado"):
+        alertas = [a for a in alertas if a.get("nivel") != "revisar"]
+    return estado(alertas)
+
+
+def tipo_emision_de(propuesta_texto, validacion_texto):
+    """``(tipo, motivo)`` de emisión que se muestra para una solicitud: la misma regla con que el prototipo
+    decidía grabarla sola, para que la pantalla nunca prometa una emisión automática que no iba a ocurrir."""
+    p = exigir_forma_de_pago(json_cargar(propuesta_texto))
+    if not p:
+        return None, None
+    correcciones = (json_cargar(validacion_texto) or {}).get("correcciones") or {}
+    if correcciones.get("lineas_quitadas") or correcciones.get("fecha_cheque") or correcciones.get("autorizador_codigo"):
+        return "MANUAL", "Tiene correcciones de quien valida: se crea con Aceptar."
+    alertas = p.get("alertas") or []
+    estado_actual = estado([dict(a, nivel=nivel(a)) for a in alertas])
+    if estado_actual == "REVISAR" and correcciones.get("revisado"):
+        return "MANUAL", "Tenía alertas que se marcaron como revisadas: se crea con Aceptar."
+    return tipo_emision(p, estado_actual)

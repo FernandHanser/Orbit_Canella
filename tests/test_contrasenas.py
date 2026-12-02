@@ -2,6 +2,7 @@
 
 Nunca se conectan a STOD, a la base compartida ni a la carpeta de red: SQLite temporal y STOD simulado.
 """
+import json
 from datetime import datetime
 
 import pytest
@@ -9,6 +10,7 @@ from flask_migrate import downgrade, upgrade
 from sqlalchemy import inspect, text
 
 from app.extensions import db
+from app.modulos.contrasenas import reglas
 from app.modulos.contrasenas.models import Solicitud
 
 from .conftest import crear_usuario
@@ -108,3 +110,127 @@ def test_deshacer_la_migracion_borra_la_tabla_si_esta_vacia(app_vacia):
     upgrade()
     downgrade(revision=REVISION_ANTERIOR)
     assert TABLA not in inspect(db.engine).get_table_names()
+
+
+# ---------------------------------------------------------------- reglas copiadas del prototipo (RF-20)
+# Trasladadas de tests/unitarias/test_contrasena_propuesta.py (TestEstado, TestTipoEmision),
+# test_cartera_tesoreria.py (TestEmisionAutomatica) y test_emision_automatica.py del prototipo
+# (commit 6e6193b), sin cambiar ningún resultado esperado.
+
+@pytest.mark.parametrize("niveles, esperado", [
+    ([], "LISTA"), (["info"], "LISTA"), (["revisada"], "LISTA"), (["revisar"], "REVISAR"),
+    (["revisar", "gerente"], "ASIGNAR_GERENTE"), (["gerente", "bloqueo", "revisar"], "BLOQUEADA"),
+])
+def test_estado_por_prioridad_de_alertas(niveles, esperado):
+    assert reglas.estado([{"nivel": n} for n in niveles]) == esperado
+
+
+def test_bloqueo_de_autorizador_antiguo_cuenta_como_gerente():
+    assert reglas.nivel({"tipo": "autorizador", "nivel": "bloqueo"}) == "gerente"
+
+
+def _propuesta_emision(condiciones, estado="LISTA", ocs=("42017333",)):
+    return {"estado": estado, "encabezado": {"condiciones_ocs": [list(c) for c in condiciones]},
+            "lineas": [{"orden_compra": oc, "referencia": f"F{oc}", "verificacion": "FEL"} for oc in ocs]}
+
+
+@pytest.mark.parametrize("condicion, tipo", [
+    ("CONTADO", "MANUAL"), ("8 días", "MANUAL"), ("8 dias", "MANUAL"),
+    ("30 dias", "AUTOMATICA"), ("15 días", "AUTOMATICA"), ("30 DÍAS", "AUTOMATICA"), ("3 días", "AUTOMATICA"),
+    ("tramite de cheque", "AUTOMATICA"), ("ANTICIPO CONTADO", "AUTOMATICA"),
+])
+def test_emision_segun_condicion_de_pago_de_sap(condicion, tipo):
+    assert reglas.tipo_emision(_propuesta_emision([("42017333", condicion)]))[0] == tipo
+
+
+def test_una_oc_de_contado_hace_manual_toda_la_contrasena():
+    p = _propuesta_emision([("1", "30 dias"), ("2", "CONTADO")], ocs=("1", "2"))
+    assert reglas.tipo_emision(p) == ("MANUAL", "Condición de pago OC 2: CONTADO.")
+
+
+def test_con_alertas_la_emision_es_manual():
+    assert reglas.tipo_emision(_propuesta_emision([("42017333", "30 dias")], estado="REVISAR")) == \
+        ("MANUAL", "Tiene alertas por revisar.")
+
+
+def test_la_emision_usa_el_estado_con_las_correcciones_de_quien_valida():
+    p = _propuesta_emision([("42017333", "30 dias")], estado="REVISAR")
+    assert reglas.tipo_emision(p, estado="LISTA")[0] == "AUTOMATICA"
+
+
+def test_oc_sin_condicion_en_sap_es_manual():
+    p = _propuesta_emision([("1", "30 dias")], ocs=("1", "2"))
+    assert reglas.tipo_emision(p) == ("MANUAL", "No se encontró en SAP la condición de pago de la OC 2.")
+
+
+@pytest.mark.parametrize("verificacion, tipo", [("FEL", "AUTOMATICA"), ("SAP", "AUTOMATICA"),
+                                                ("FEL y SAP", "AUTOMATICA"), (None, "MANUAL")])
+def test_automatica_solo_con_todos_los_numeros_comprobados(verificacion, tipo):
+    p = _propuesta_emision([("1", "30 dias"), ("2", "30 dias")], ocs=("1", "2"))
+    p["lineas"][1]["verificacion"] = verificacion
+    assert reglas.tipo_emision(p)[0] == tipo
+    if tipo == "MANUAL":
+        assert "F2" in reglas.tipo_emision(p)[1]
+
+
+def test_propuesta_anterior_a_la_verificacion_pide_recalcular():
+    p = _propuesta_emision([("1", "30 dias")], ocs=("1",))
+    p["lineas"][0].pop("verificacion")
+    tipo, motivo = reglas.tipo_emision(p)
+    assert tipo == "MANUAL" and "Recalcular" in motivo and "antes" in motivo
+
+
+def test_factura_de_entrega_anterior_no_se_exige():
+    p = _propuesta_emision([("1", "30 dias")], ocs=("1",))
+    p["lineas"].append({"orden_compra": "1", "referencia": "VIEJA", "de_entrega_previa": True})
+    assert reglas.tipo_emision(p)[0] == "AUTOMATICA"
+
+
+def test_propuesta_anterior_al_cambio_no_se_marca():
+    assert reglas.tipo_emision({"estado": "LISTA", "encabezado": {}, "lineas": []})[0] is None
+
+
+def test_gerente_que_no_salio_del_panel_queda_manual():
+    p = _propuesta_emision([("1", "30 dias")], ocs=("1",))
+    p["encabezado"]["realizado_por"] = "Compras - Julissa Gomez"
+    tipo, motivo = reglas.tipo_emision(p)
+    assert tipo == "MANUAL" and "Julissa Gomez" in motivo
+    p["encabezado"].pop("realizado_por")
+    assert reglas.tipo_emision(p)[0] == "AUTOMATICA"
+
+
+def test_proveedor_sin_forma_de_pago_se_ve_bloqueada_aunque_la_propuesta_no_traiga_la_alerta():
+    p = _propuesta_emision([("42017333", "30 dias")])
+    p["encabezado"].update(codigo_proveedor="P000123", forma_pago=None)
+    p["alertas"] = []
+    assert reglas.estado_propuesta(json.dumps(p), None) == "BLOQUEADA"
+
+
+def test_no_promete_emision_automatica_si_las_alertas_solo_se_marcaron_revisadas():
+    p = _propuesta_emision([("42017333", "30 dias")], estado="REVISAR")
+    p["alertas"] = [{"nivel": "revisar", "tipo": "fecha_cheque", "referencia": None, "mensaje": "Feriado"}]
+    revisado = json.dumps({"correcciones": {"revisado": "2026-12-01T10:46:52"}})
+    tipo, motivo = reglas.tipo_emision_de(json.dumps(p), revisado)
+    assert tipo == "MANUAL" and "revisadas" in motivo
+    assert reglas.tipo_emision_de(json.dumps(_propuesta_emision([("42017333", "30 dias")])), None)[0] == "AUTOMATICA"
+
+
+def test_correcciones_de_quien_valida_cambian_el_estado_visible():
+    p = _propuesta_emision([("42017333", "30 dias")], estado="BLOQUEADA")
+    p["encabezado"]["autorizador_codigo"] = 15
+    p["alertas"] = [{"nivel": "bloqueo", "tipo": "autorizador", "referencia": None},
+                    {"nivel": "revisar", "tipo": "fecha_cheque", "referencia": None},
+                    {"nivel": "bloqueo", "tipo": "duplicado", "referencia": "F9"}]
+    correcciones = {"autorizador_codigo": 20, "fecha_cheque": "2026-12-18", "lineas_quitadas": ["F9"]}
+    assert reglas.estado_propuesta(json.dumps(p), json.dumps({"correcciones": correcciones})) == "LISTA"
+    assert reglas.tipo_emision_de(json.dumps(p), json.dumps({"correcciones": correcciones}))[0] == "MANUAL"
+
+
+@pytest.mark.parametrize("texto", [None, "", "no es json", "[1, 2"])
+def test_json_ilegible_se_lee_como_vacio(texto):
+    assert reglas.json_cargar(texto) is None
+    assert reglas.estado_propuesta(texto, None) is None and reglas.tipo_emision_de(texto, None) == (None, None)
+
+
+def test_normal_quita_tildes_y_signos():
+    assert reglas.normal("  8 días, ¡Ya!  ") == "8 DIAS YA"
