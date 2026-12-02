@@ -33,3 +33,9 @@
 .vista-previa-correo .por-defecto { color: var(--tblr-secondary); font-style: italic; }
 .vista-previa-correo .por-defecto::after { content: " · por defecto"; font-size: .75rem; font-style: normal; color: var(--tblr-azure); }
 .vista-previa-texto.por-defecto::after { display: block; margin-top: .5rem; }
+
+/* Firma del correo: siempre sobre blanco, como llega el correo, aunque el hub esté en modo oscuro. */
+.firma-papel { padding: 1rem 1.25rem; background: #fff; color: #333; border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); overflow-x: auto; }
+.firma-papel-previa { border: 0; border-radius: 0; padding: 1.25rem 1.5rem 1.5rem; }
+.firma-papel a { pointer-events: none; }
+.firma-cuerpo-ejemplo { margin: 0; font-family: 'Segoe UI', Arial, sans-serif; font-size: 14px; color: #333; }

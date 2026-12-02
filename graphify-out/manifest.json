@@ -246,10 +246,10 @@
     "semantic_hash": "082d9bb3ad62083f07eab6a656a1d30d"
   },
   "app/modulos/expedientes_seguros/__init__.py": {
-    "mtime": 1792683582.8324144,
-    "seen": 1795715797.076656,
-    "ast_hash": "5764968f58cad44e6e2580c407d5169b",
-    "semantic_hash": "5764968f58cad44e6e2580c407d5169b"
+    "mtime": 1796236340.8630548,
+    "seen": 1796236906.340503,
+    "ast_hash": "fa4b69324dcdef50252e233b6a036ce4",
+    "semantic_hash": ""
   },
   "app/modulos/expedientes_seguros/aseguradoras.py": {
     "mtime": 1795882484.6535034,
@@ -282,16 +282,16 @@
     "semantic_hash": "6634c56c97abf684823553b3b7b193f0"
   },
   "app/modulos/expedientes_seguros/models.py": {
-    "mtime": 1792683520.9731436,
-    "seen": 1795715797.0766616,
-    "ast_hash": "d5f106adcb6e15f86957ba2167caf7d1",
-    "semantic_hash": "d5f106adcb6e15f86957ba2167caf7d1"
+    "mtime": 1796235977.5274024,
+    "seen": 1796236906.340521,
+    "ast_hash": "c1175f5ae9082b50d52674d25c52f39f",
+    "semantic_hash": ""
   },
   "app/modulos/expedientes_seguros/reglas.py": {
-    "mtime": 1792683481.391527,
-    "seen": 1795715797.0766623,
-    "ast_hash": "f82124435ae0c9a981c77dbe60fd3266",
-    "semantic_hash": "f82124435ae0c9a981c77dbe60fd3266"
+    "mtime": 1796236302.4226737,
+    "seen": 1796236906.340523,
+    "ast_hash": "489d5276e6a6ea106f635cb0189a7a32",
+    "semantic_hash": ""
   },
   "app/modulos/expedientes_seguros/sap.py": {
     "mtime": 1791226933.3783953,
@@ -300,10 +300,10 @@
     "semantic_hash": "a66f2793b27bccbaf6e798ba8af186b3"
   },
   "app/modulos/expedientes_seguros/servicios.py": {
-    "mtime": 1792684661.9342163,
-    "seen": 1795715797.0766637,
-    "ast_hash": "9bf0b6c62bcf057f47f1ea579477ea6f",
-    "semantic_hash": "9bf0b6c62bcf057f47f1ea579477ea6f"
+    "mtime": 1796236682.3593748,
+    "seen": 1796236906.3405268,
+    "ast_hash": "0759b8ff70e7804c21e2455f90b8791b",
+    "semantic_hash": ""
   },
   "app/modulos/expedientes_seguros/static/borrador.js": {
     "mtime": 1790626714.843514,
@@ -336,9 +336,9 @@
     "semantic_hash": "e0fe7b6c36efa4cdb3cd9f2974cc7cd9"
   },
   "app/modulos/expedientes_seguros/views.py": {
-    "mtime": 1795882484.6545036,
-    "seen": 1795882768.5875397,
-    "ast_hash": "2842c7be9839de393b2e3536620821b1",
+    "mtime": 1796236419.2663589,
+    "seen": 1796236906.3405406,
+    "ast_hash": "f827b77191cb1ec02eea5375c7205967",
     "semantic_hash": ""
   },
   "app/static/js/emblema-canella.js": {
@@ -492,9 +492,9 @@
     "semantic_hash": ""
   },
   "tests/test_expedientes_seguros.py": {
-    "mtime": 1795882484.6677463,
-    "seen": 1795882768.5876324,
-    "ast_hash": "7c53bdf025312314dc791a8af9ce3191",
+    "mtime": 1796236674.4978797,
+    "seen": 1796236906.3406024,
+    "ast_hash": "7c3e6b1dc745cc7431912ecc06ed1861",
     "semantic_hash": ""
   },
   "tests/test_interfaz.py": {
@@ -558,15 +558,15 @@
     "semantic_hash": ""
   },
   "CLAUDE.md": {
-    "mtime": 1795986154.760991,
-    "seen": 1795986355.3503277,
-    "ast_hash": "5e82f1ec68f687c7358483612db71ed1",
+    "mtime": 1795986361.510793,
+    "seen": 1796236906.3406265,
+    "ast_hash": "efa167dd4904b2616bde3a27604a1df3",
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1795986155.1025524,
-    "seen": 1795986355.3503287,
-    "ast_hash": "192586cd028870c2a65afa7e3b2de86f",
+    "mtime": 1795986361.510793,
+    "seen": 1796236906.3406277,
+    "ast_hash": "638a55aeb2131eaf52d67bb1ef0a8931",
     "semantic_hash": ""
   },
   "app/modulos/corte_caja/templates/corte_caja/correo_rechazo.html": {
@@ -618,9 +618,9 @@
     "semantic_hash": ""
   },
   "app/modulos/expedientes_seguros/templates/expedientes_seguros/aseguradoras.html": {
-    "mtime": 1792684716.213483,
-    "seen": 1795876552.3360262,
-    "ast_hash": "04f7d185fa5bffa6a76e2d71c45c9153",
+    "mtime": 1796236438.3002295,
+    "seen": 1796236906.3406482,
+    "ast_hash": "1e5149af96468a750115ffbde865e344",
     "semantic_hash": ""
   },
   "app/modulos/expedientes_seguros/templates/expedientes_seguros/checklist.html": {
@@ -630,15 +630,15 @@
     "semantic_hash": ""
   },
   "app/modulos/expedientes_seguros/templates/expedientes_seguros/inicio.html": {
-    "mtime": 1795882484.6545036,
-    "seen": 1795882768.5877259,
-    "ast_hash": "f2712983f904e4c5a850d54d8e3dcefd",
+    "mtime": 1796236438.0311134,
+    "seen": 1796236906.3406527,
+    "ast_hash": "5473b9db478841dd42ebfb523f2bf8a6",
     "semantic_hash": ""
   },
   "app/modulos/expedientes_seguros/templates/expedientes_seguros/paquete.html": {
-    "mtime": 1792684715.124974,
-    "seen": 1795876552.3360293,
-    "ast_hash": "0430e43bbd19450a5f9c11dc6469aec9",
+    "mtime": 1796236696.001048,
+    "seen": 1796236906.3406556,
+    "ast_hash": "f0826057893651311bf2d5e9a8d9206b",
     "semantic_hash": ""
   },
   "app/modulos/expedientes_seguros/templates/expedientes_seguros/paquetes.html": {
@@ -654,9 +654,9 @@
     "semantic_hash": ""
   },
   "app/modulos/expedientes_seguros/templates/expedientes_seguros/visor.html": {
-    "mtime": 1792684723.9792428,
-    "seen": 1795876552.336032,
-    "ast_hash": "83a72aeb51bad998b4d45eb0426d38d5",
+    "mtime": 1796236437.7658503,
+    "seen": 1796236906.3406603,
+    "ast_hash": "50abe26965527ea583ff6fc199192458",
     "semantic_hash": ""
   },
   "app/templates/_macros.html": {
@@ -834,9 +834,9 @@
     "semantic_hash": ""
   },
   "docs/PLAN_EXPEDIENTES_SEGUROS.md": {
-    "mtime": 1795883383.2114391,
-    "seen": 1795986355.3503792,
-    "ast_hash": "d4d3ed2f7161d33c33011b090e7e40d3",
+    "mtime": 1796236816.9828918,
+    "seen": 1796236906.3407204,
+    "ast_hash": "1b043044c700ce12dc2b04de628d4e71",
     "semantic_hash": ""
   },
   "docs/PLAN_INTEGRACION_CONTRASENAS.md": {
@@ -1080,9 +1080,9 @@
     "semantic_hash": ""
   },
   "AGENTS.md": {
-    "mtime": 1795986145.9602585,
-    "seen": 1795986355.350327,
-    "ast_hash": "6a544656aefaca70634211d47ed20dec",
+    "mtime": 1795986361.5098007,
+    "seen": 1796236906.3406248,
+    "ast_hash": "a8458f350b6812819e2afedd7aae34fb",
     "semantic_hash": ""
   },
   "app/templates/admin/_estado_aviso.html": {
@@ -1122,21 +1122,87 @@
     "semantic_hash": ""
   },
   "docs/constitution.md": {
-    "mtime": 1795986145.788516,
-    "seen": 1795986355.3503826,
-    "ast_hash": "2ec5eb7d9b66314d31ec7afa7c08a92d",
+    "mtime": 1795986361.510793,
+    "seen": 1796236906.3407269,
+    "ast_hash": "e6010f069e06349a67b8b8b90e28253b",
     "semantic_hash": ""
   },
   "docs/overview.md": {
-    "mtime": 1795986145.8856847,
-    "seen": 1795986355.3503835,
-    "ast_hash": "5758e3d8d250f72b4e8fffdaf6ba398b",
+    "mtime": 1795986361.510793,
+    "seen": 1796236906.3407283,
+    "ast_hash": "2e6604ddb2bcf7f517042fa8496030e3",
     "semantic_hash": ""
   },
   "specs/README.md": {
-    "mtime": 1795986161.6676657,
-    "seen": 1795986355.35039,
-    "ast_hash": "905b0bbe51aab3401af0a8a16af80888",
+    "mtime": 1796235559.4140117,
+    "seen": 1796236906.3407478,
+    "ast_hash": "81c0a64fe256c740152371e7f5975552",
+    "semantic_hash": ""
+  },
+  "app/modulos/expedientes_seguros/firmas.py": {
+    "mtime": 1796236405.150971,
+    "seen": 1796236906.340519,
+    "ast_hash": "f6633f58b4ddc6d9bd96571a0b9febec",
+    "semantic_hash": ""
+  },
+  "app/modulos/expedientes_seguros/static/firma.js": {
+    "mtime": 1796236377.3051808,
+    "seen": 1796236906.3405342,
+    "ast_hash": "2154eeb76debcf829f8108f10df86f67",
+    "semantic_hash": ""
+  },
+  "app/modulos/expedientes_seguros/templates/expedientes_seguros/_firma.html": {
+    "mtime": 1796236364.8406858,
+    "seen": 1796236906.3406432,
+    "ast_hash": "ef94125e42cbdade60279bb7d7125d5e",
+    "semantic_hash": ""
+  },
+  "app/modulos/expedientes_seguros/templates/expedientes_seguros/firma_form.html": {
+    "mtime": 1796236365.0263174,
+    "seen": 1796236906.3406513,
+    "ast_hash": "619d2ad353e8a4e33a81751a073902c4",
+    "semantic_hash": ""
+  },
+  "app/modulos/expedientes_seguros/templates/expedientes_seguros/logo_form.html": {
+    "mtime": 1796236365.1779616,
+    "seen": 1796236906.3406541,
+    "ast_hash": "dcdd1ea5a1d545ddd535ce22e4b7ddd8",
+    "semantic_hash": ""
+  },
+  "specs/001-firma-correo/plan.md": {
+    "mtime": 1796235977.5450761,
+    "seen": 1796236906.3407395,
+    "ast_hash": "39b100547856767dde19e1616c850e6b",
+    "semantic_hash": ""
+  },
+  "specs/001-firma-correo/spec.md": {
+    "mtime": 1796235376.3382747,
+    "seen": 1796236906.3407412,
+    "ast_hash": "3d5f66fe130933453c58b9e74ce0add5",
+    "semantic_hash": ""
+  },
+  "specs/001-firma-correo/tasks.md": {
+    "mtime": 1796236817.2107906,
+    "seen": 1796236906.3407426,
+    "ast_hash": "b573cce87a546291ee2de1873bfff694",
+    "semantic_hash": ""
+  },
+  "specs/002-sellos-documentos/plan.md": {
+    "mtime": 1796235555.5473347,
+    "seen": 1796236906.340744,
+    "ast_hash": "4ae667cd8860b361e941e82f2de5fe79",
+    "semantic_hash": ""
+  },
+  "specs/002-sellos-documentos/spec.md": {
+    "mtime": 1796235390.092762,
+    "seen": 1796236906.3407452,
+    "ast_hash": "fa32f453fe5eb6cc78a15574e5c29428",
+    "semantic_hash": ""
+  },
+  "specs/002-sellos-documentos/tasks.md": {
+    "mtime": 1796235555.706278,
+    "seen": 1796236906.3407464,
+    "ast_hash": "ca58da7b83d8903aab44d18b55e31c9d",
     "semantic_hash": ""
   }
 }

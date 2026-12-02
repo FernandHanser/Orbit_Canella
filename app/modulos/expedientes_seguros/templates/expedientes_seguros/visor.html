@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import encabezado, origen_sap %}
 {% from "expedientes_seguros/_checklist.html" import avance %}
+{% from "expedientes_seguros/_firma.html" import vista_firma %}
 {% block titulo %}Llamada {{ llamada.call_id }}{% endblock %}
 {% block head %}<link rel="stylesheet" href="{{ url_for('expedientes_seguros.static', filename='visor.css') }}">
 <link rel="stylesheet" href="{{ url_for('expedientes_seguros.static', filename='correos.css') }}">{% endblock %}
@@ -237,6 +238,7 @@
               <small class="form-hint">
                 Adjunto: <strong>{{ nombre_sugerido }}</strong>. Si cambias la Serie o el Número de la factura, revisa que coincidan en el asunto y el cuerpo. Nada se envía desde aquí.
               </small>
+              {{ vista_firma(firma, "Firma que se agrega al final") }}
             </div>
           </div>
         </div>

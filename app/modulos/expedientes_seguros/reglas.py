@@ -7,6 +7,7 @@ ahora el paquete se llama ``<llamada>_<aseguradora>_<AAAA-MM-DD>.pdf`` (decisió
 """
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -186,31 +187,143 @@ def correo_invalido(texto: str) -> str | None:
     return None
 
 
-def _mensaje(para: str, cc: str, asunto: str, cuerpo: str, adjuntos: Sequence[Adjunto]) -> EmailMessage:
+# --------------------------------------------------------------------------- firma
+
+@dataclass(frozen=True)
+class DatosFirma:
+    nombre: str
+    puesto: str
+    movil: str
+    pbx: str
+    extension: str
+    correo: str
+    direccion: str
+
+
+@dataclass(frozen=True)
+class FirmaCorreo:
+    """Firma lista para el correo; ``logo`` vacío = solo texto."""
+    datos: DatosFirma
+    logo: bytes | None
+    tipo_logo: str | None
+
+
+def _telefono(pbx: str, extension: str) -> str:
+    texto = f"PBX: {pbx}"
+    return f"{texto} ext. {extension}" if extension else texto
+
+
+def firma_texto(firma: DatosFirma) -> str:
+    """Para los programas que no muestran HTML. Un dato vacío no deja su rótulo suelto."""
+    lineas = [firma.nombre, firma.puesto]
+    if firma.movil:
+        lineas.append(f"Móvil: {firma.movil}")
+    if firma.pbx:
+        lineas.append(_telefono(firma.pbx, firma.extension))
+    lineas += [firma.correo, firma.direccion]
+    return "\n".join(linea for linea in lineas if linea)
+
+
+def _enlace_telefono(numero: str, extension: str = "") -> str:
+    # Guatemala por defecto: el número local no trae código de país. La coma es la pausa de marcado
+    # que los teléfonos usan para la extensión.
+    digitos = re.sub(r"\D", "", numero)
+    if digitos and not numero.strip().startswith("+") and len(digitos) == 8:
+        digitos = "502" + digitos
+    destino = f"+{digitos}" if digitos else ""
+    return f"tel:{destino},{extension}" if extension and destino else f"tel:{destino}"
+
+
+_FUENTE = "font-family:'Segoe UI',Arial,sans-serif;color:#333333;"
+
+
+def firma_html(firma: DatosFirma, logo_src: str | None, editable: bool = False) -> str:
+    """Tabla con estilos en línea: Outlook y Gmail ignoran las hojas de estilo del correo. El texto
+    va escapado: lo escribe cada persona y no debe poder inyectar HTML en el correo.
+
+    ``editable`` marca cada dato con ``data-firma`` y deja las filas opcionales ocultas en vez de
+    omitirlas: la vista previa de «Mi firma» las actualiza al escribir sin repetir este diseño."""
+    e = html.escape
+
+    def marca(campo: str) -> str:
+        return f' data-firma="{campo}"' if editable else ""
+
+    def fila(campo: str, contenido: str, visible: bool) -> str:
+        if not visible and not editable:
+            return ""
+        oculto = "" if visible else " hidden"
+        return f'<div{marca("fila-" + campo)}{oculto}>{contenido}</div>'
+
+    enlace = "color:#333333;text-decoration:none;"
+    filas = [
+        f'<div{marca("nombre")} style="font-size:15px;font-weight:bold;color:#1d1d1b;">{e(firma.nombre)}</div>',
+        f'<div{marca("puesto")} style="font-size:12px;font-weight:bold;text-transform:uppercase;letter-spacing:.5px;'
+        f'margin-bottom:6px;">{e(firma.puesto)}</div>',
+        fila("movil", f'Móvil: <a{marca("movil")} href="{e(_enlace_telefono(firma.movil))}" style="{enlace}">'
+                      f'{e(firma.movil)}</a>', bool(firma.movil)),
+        fila("telefono", f'<a{marca("telefono")} href="{e(_enlace_telefono(firma.pbx, firma.extension))}" '
+                         f'style="{enlace}">{e(_telefono(firma.pbx, firma.extension))}</a>', bool(firma.pbx)),
+        f'<div><a{marca("correo")} href="mailto:{e(firma.correo)}" style="color:#0b5cad;">{e(firma.correo)}</a></div>',
+        f'<div{marca("direccion")}>{e(firma.direccion)}</div>',
+    ]
+    texto = "".join(filas)
+    celda_logo = (f'<td style="padding-left:16px;vertical-align:middle;">'
+                  f'<img src="{e(logo_src)}" width="260" alt="Canella" style="display:block;border:0;"></td>'
+                  if logo_src else "")
+    borde = "border-right:2px solid #1d1d1b;" if logo_src else ""
+    return (f'<table cellpadding="0" cellspacing="0" border="0" style="{_FUENTE}font-size:13px;'
+            f'line-height:1.45;margin-top:16px;"><tr>'
+            f'<td style="padding-right:16px;vertical-align:middle;{borde}">{texto}</td>{celda_logo}</tr></table>')
+
+
+def cuerpo_html(cuerpo: str) -> str:
+    """El cuerpo que escribe Caja es texto: se escapa y se conservan saltos y sangría."""
+    lineas = []
+    for linea in cuerpo.split("\n"):
+        sangria = len(linea) - len(linea.lstrip(" "))
+        lineas.append("&nbsp;" * sangria + html.escape(linea.lstrip(" ")))
+    return "<br>\n".join(lineas)
+
+
+def _mensaje(para: str, cc: str, asunto: str, cuerpo: str, adjuntos: Sequence[Adjunto],
+             firma: FirmaCorreo | None = None) -> EmailMessage:
     mensaje = EmailMessage()
     mensaje["To"] = ", ".join(direcciones(para))
     if direcciones(cc):
         mensaje["Cc"] = ", ".join(direcciones(cc))
     mensaje["Subject"] = asunto
-    mensaje.set_content(cuerpo)
+    if firma is None:
+        mensaje.set_content(cuerpo)
+    else:
+        mensaje.set_content(f"{cuerpo}\n\n--\n{firma_texto(firma.datos)}")
+        cid = make_msgid(domain="orbit.canella") if firma.logo else None
+        mensaje.add_alternative(
+            f'<html><body style="{_FUENTE}font-size:14px;">{cuerpo_html(cuerpo)}'
+            f'{firma_html(firma.datos, f"cid:{cid[1:-1]}" if cid else None)}</body></html>', subtype="html")
+        if firma.logo:
+            maintype, _, subtype = (firma.tipo_logo or "image/png").partition("/")
+            mensaje.get_payload()[1].add_related(firma.logo, maintype=maintype, subtype=subtype, cid=cid,
+                                                 disposition="inline", filename=f"logo.{subtype}")
     for adjunto in adjuntos:
         mensaje.add_attachment(adjunto.contenido, maintype="application", subtype="pdf", filename=adjunto.nombre)
     return mensaje
 
 
-def correo_eml(para: str, cc: str, asunto: str, cuerpo: str, adjuntos: Sequence[Adjunto]) -> bytes:
+def correo_eml(para: str, cc: str, asunto: str, cuerpo: str, adjuntos: Sequence[Adjunto],
+               firma: FirmaCorreo | None = None) -> bytes:
     """Borrador ``.eml``: Outlook lo abre como correo nuevo (``X-Unsent: 1``) desde la cuenta de
     quien lo abre, para revisarlo y enviarlo desde ahí (alternativa al envío desde el hub)."""
-    mensaje = _mensaje(para, cc, asunto, cuerpo, adjuntos)
+    mensaje = _mensaje(para, cc, asunto, cuerpo, adjuntos, firma)
     mensaje["X-Unsent"] = "1"
     return bytes(mensaje)
 
 
 def correo_saliente(remitente: str, para: str, cc: str, asunto: str, cuerpo: str,
-                    adjuntos: Sequence[Adjunto], responder_a: str | None = None) -> EmailMessage:
+                    adjuntos: Sequence[Adjunto], responder_a: str | None = None,
+                    firma: FirmaCorreo | None = None) -> EmailMessage:
     """El mismo correo, listo para enviarlo desde el buzón del hub. Las respuestas van a quien
     lo envió (``Reply-To``), no al buzón del robot."""
-    mensaje = _mensaje(para, cc, asunto, cuerpo, adjuntos)
+    mensaje = _mensaje(para, cc, asunto, cuerpo, adjuntos, firma)
     mensaje["From"] = remitente
     if responder_a:
         mensaje["Reply-To"] = responder_a

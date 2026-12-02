@@ -1016,3 +1016,218 @@ def test_configuracion_del_correo(monkeypatch):
     monkeypatch.setenv("EXPEDIENTES_SMTP_USUARIO", "robot")
     with pytest.raises(configuracion.ConfiguracionIncompleta, match="van juntas"):
         configuracion.correo()
+
+
+# ========================================================================== firma
+
+FIRMA = reglas.DatosFirma(
+    nombre="Henry Tecú", puesto="Facturación", movil="", pbx="2223-8000", extension="8007",
+    correo="cajamauto2@canella.com.gt", direccion="10 avenida 26-70 zona 13, colonia Santa Fe",
+)
+LOGO_PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+            b"\x00\x00\x00\rIDATx\x9cc\xf8\xff\xff?\x00\x05\xfe\x02\xfe\xa7\x35\x81\x84\x00\x00\x00\x00IEND\xaeB`\x82")
+
+
+def test_firma_en_texto_omite_los_datos_vacios():
+    texto = reglas.firma_texto(FIRMA)
+    assert texto.splitlines() == ["Henry Tecú", "Facturación", "PBX: 2223-8000 ext. 8007",
+                                  "cajamauto2@canella.com.gt", "10 avenida 26-70 zona 13, colonia Santa Fe"]
+    sin_ext = reglas.firma_texto(reglas.DatosFirma(**{**FIRMA.__dict__, "extension": "", "movil": "5555-1234"}))
+    assert "Móvil: 5555-1234" in sin_ext and "ext." not in sin_ext
+
+
+def test_firma_html_escapa_y_enlaza():
+    rara = reglas.DatosFirma(**{**FIRMA.__dict__, "nombre": "<script>alert(1)</script> & Cía"})
+    html = reglas.firma_html(rara, logo_src="cid:logo")
+    assert "<script>" not in html and "&lt;script&gt;" in html and "&amp; Cía" in html
+    assert 'href="mailto:cajamauto2@canella.com.gt"' in html and 'href="tel:+50222238000,8007"' in html
+    assert "Móvil" not in html and 'src="cid:logo"' in html
+    assert "<img" not in reglas.firma_html(FIRMA, logo_src=None)
+
+
+def test_cuerpo_html_conserva_saltos_y_sangria():
+    html = reglas.cuerpo_html("Hola <equipo>,\n\n  Adjunto & saludos")
+    assert html == "Hola &lt;equipo&gt;,<br>\n<br>\n&nbsp;&nbsp;Adjunto &amp; saludos"
+
+
+def test_correo_con_firma_lleva_texto_html_logo_y_adjuntos():
+    firma = reglas.FirmaCorreo(FIRMA, LOGO_PNG, "image/png")
+    crudo = reglas.correo_eml("a@x.com", "", "Asunto", "Cuerpo\nlínea 2", [reglas.Adjunto("51595_X.pdf", b"%PDF-1")],
+                              firma=firma)
+    m = email.message_from_bytes(crudo, policy=policy.default)
+    texto = m.get_body(preferencelist=("plain",)).get_content()
+    html = m.get_body(preferencelist=("html",)).get_content()
+    assert "Cuerpo\nlínea 2" in texto and "Henry Tecú" in texto
+    assert "Cuerpo<br>" in html and "Henry Tecú" in html
+    logo = next(p for p in m.walk() if p.get_content_type() == "image/png")
+    assert f'src="cid:{logo["Content-ID"].strip("<>")}"' in html
+    assert logo.get_content_disposition() == "inline"
+    assert [a.get_filename() for a in m.iter_attachments()] == ["51595_X.pdf"]
+
+
+def test_correo_sin_firma_queda_como_antes():
+    crudo = reglas.correo_eml("a@x.com", "", "Asunto", "Cuerpo", [reglas.Adjunto("51595_X.pdf", b"%PDF-1")])
+    m = email.message_from_bytes(crudo, policy=policy.default)
+    assert m.get_body(preferencelist=("html",)) is None or m.get_body().get_content_type() == "text/plain"
+    assert m.get_body(preferencelist=("plain",)).get_content().strip() == "Cuerpo"
+    sin_logo = reglas.correo_eml("a@x.com", "", "A", "C", [], firma=reglas.FirmaCorreo(FIRMA, None, None))
+    m = email.message_from_bytes(sin_logo, policy=policy.default)
+    assert "Henry Tecú" in m.get_body(preferencelist=("html",)).get_content()
+    assert not any(p.get_content_maintype() == "image" for p in m.walk())
+
+def _guardar_firma(usuario, **cambios):
+    datos = {**FIRMA.__dict__, **cambios}
+    servicios.guardar_firma(usuario.id, reglas.DatosFirma(**datos))
+
+
+def test_el_correo_lleva_la_firma_de_quien_envia_no_de_quien_armo(entorno, entrar_como, smtp):
+    servicios.guardar_modo_envio(servicios.MODO_PRODUCCION, servicios.DESTINO_PRUEBA)
+    servicios.guardar_logo(LOGO_PNG, "image/png", usuario_id=None)
+    arma = crear_usuario("arma", modulos=["expedientes_seguros"])
+    envia = crear_usuario("envia", modulos=["expedientes_seguros"])
+    _guardar_firma(arma, nombre="Quien Arma")
+    _guardar_firma(envia, nombre="Quien Envía")
+
+    entrar_como(arma).post("/m/expedientes_seguros/llamadas/51595/paquetes", data=datos_formulario())
+    p = Paquete.query.one()
+    entrar_como(arma).post("/salir")
+    c = entrar_como(envia)
+    eml = email.message_from_bytes(c.get(f"/m/expedientes_seguros/paquetes/{p.id}/correo.eml").data, policy=policy.default)
+    assert "Quien Envía" in eml.get_body(("html",)).get_content()
+    c.post(f"/m/expedientes_seguros/paquetes/{p.id}/enviar")
+    (m,) = smtp.enviados
+    html = m.get_body(("html",)).get_content()
+    assert "Quien Envía" in html and "Quien Arma" not in html
+    assert any(parte.get_content_type() == "image/png" for parte in m.walk())
+    assert [a.get_filename() for a in m.iter_attachments()] == [p.nombre_archivo]
+
+
+def test_en_modo_prueba_tambien_va_la_firma(entorno, cajero, smtp):
+    from app.core.models import Usuario
+    _guardar_firma(Usuario.query.filter_by(usuario_stod="cajero").one())
+    cajero.post("/m/expedientes_seguros/llamadas/51595/paquetes", data=datos_formulario())
+    p = Paquete.query.one()
+    cajero.post(f"/m/expedientes_seguros/paquetes/{p.id}/enviar")
+    (m,) = smtp.enviados
+    assert m["Subject"].startswith("[PRUEBA]")
+    assert "CORREO DE PRUEBA" in m.get_body(("plain",)).get_content()
+    assert "Henry Tecú" in m.get_body(("html",)).get_content()
+
+
+def test_sin_firma_el_correo_sale_igual(entorno, cajero, smtp):
+    servicios.guardar_modo_envio(servicios.MODO_PRODUCCION, servicios.DESTINO_PRUEBA)
+    cajero.post("/m/expedientes_seguros/llamadas/51595/paquetes", data=datos_formulario())
+    p = Paquete.query.one()
+    r = cajero.post(f"/m/expedientes_seguros/paquetes/{p.id}/enviar", follow_redirects=True)
+    assert "Correo enviado" in r.get_data(as_text=True)
+    (m,) = smtp.enviados
+    assert m.get_body(("plain",)).get_content().strip() == "Adjunto"
+
+
+def test_guardar_firma_reemplaza_la_anterior(entorno):
+    u = crear_usuario("alguien", modulos=["expedientes_seguros"])
+    _guardar_firma(u, puesto="Caja")
+    _guardar_firma(u, puesto="Facturación", movil="5555-1234")
+    datos = servicios.firma_de(u.id)
+    assert (datos.puesto, datos.movil) == ("Facturación", "5555-1234")
+    assert servicios.firma_de(u.id + 999) is None
+
+# ------------------------------------------------------------------- pantallas de la firma
+
+def _datos_firma(**cambios):
+    datos = {k: v for k, v in FIRMA.__dict__.items()}
+    datos.update(cambios)
+    return datos
+
+
+def test_mi_firma_propone_nombre_y_correo_de_la_cuenta(entorno, cajero):
+    html = cajero.get("/m/expedientes_seguros/mi-firma").get_data(as_text=True)
+    assert 'value="cajero@canella.test"' in html
+    assert f'value="{servicios.PBX_PROPUESTO}"' in html and servicios.DIRECCION_PROPUESTA in html
+    assert "firma.js" in html and 'data-firma="nombre"' in html     # vista previa en vivo
+
+
+def test_mi_firma_se_guarda_y_es_solo_mia(entorno, cajero):
+    from app.core.models import Usuario
+    r = cajero.post("/m/expedientes_seguros/mi-firma", data=_datos_firma(movil="5555-1234"), follow_redirects=True)
+    assert "Firma guardada" in r.get_data(as_text=True)
+    yo = Usuario.query.filter_by(usuario_stod="cajero").one()
+    assert servicios.firma_de(yo.id).movil == "5555-1234"
+    html = cajero.get("/m/expedientes_seguros/mi-firma").get_data(as_text=True)
+    assert 'value="5555-1234"' in html and "Henry Tecú" in html
+
+
+@pytest.mark.parametrize("cambios, mensaje", [
+    ({"nombre": ""}, "Indica tu nombre"),
+    ({"correo": "no-es-correo"}, "no es un correo válido"),
+    ({"pbx": ""}, "Indica el PBX"),
+])
+def test_mi_firma_valida(entorno, cajero, cambios, mensaje):
+    r = cajero.post("/m/expedientes_seguros/mi-firma", data=_datos_firma(**cambios))
+    assert r.status_code == 200 and mensaje in r.get_data(as_text=True)
+
+
+def test_mi_firma_requiere_el_modulo(entorno, entrar_como):
+    c = entrar_como(crear_usuario("otro"))
+    assert c.get("/m/expedientes_seguros/mi-firma").status_code == 403
+
+
+def _png(ancho=40, alto=20, formato="PNG"):
+    from PIL import Image
+    salida = io.BytesIO()
+    Image.new("RGB", (ancho, alto), "white").save(salida, formato)
+    return salida.getvalue()
+
+
+def test_logo_de_la_firma_solo_quien_administra(entorno, cajero):
+    assert cajero.get("/m/expedientes_seguros/logo-firma").status_code == 403
+
+
+def test_logo_de_la_firma_valida_y_guarda(entorno, entrar_como):
+    from app.core.models import Usuario
+    c = entrar_como(crear_usuario("jefe", rol=Usuario.ROL_ADMIN, modulos=["expedientes_seguros"]))
+    url = "/m/expedientes_seguros/logo-firma"
+    r = c.post(url, data={"logo": (io.BytesIO(b"no soy imagen"), "logo.png")}, content_type="multipart/form-data")
+    assert "no es una imagen PNG o JPG" in r.get_data(as_text=True)
+    r = c.post(url, data={"logo": (io.BytesIO(_png(formato="GIF")), "logo.gif")}, content_type="multipart/form-data")
+    assert "no es una imagen PNG o JPG" in r.get_data(as_text=True)
+    grande = b"\x89PNG" + b"0" * (1024 * 1024 + 1)
+    r = c.post(url, data={"logo": (io.BytesIO(grande), "logo.png")}, content_type="multipart/form-data")
+    assert "supera 1 MB" in r.get_data(as_text=True)
+    assert servicios.logo_firma() is None
+
+    r = c.post(url, data={"logo": (io.BytesIO(_png()), "logo.png")}, content_type="multipart/form-data",
+               follow_redirects=True)
+    assert "Logo actualizado" in r.get_data(as_text=True)
+    assert servicios.logo_firma()[1] == "image/png"
+    assert "data:image/png;base64," in c.get(url).get_data(as_text=True)
+
+def test_visor_y_paquete_muestran_la_firma_de_quien_mira(entorno, cajero, smtp):
+    from app.core.models import Usuario
+    visor = cajero.get("/m/expedientes_seguros/llamadas/51595?ceco=1602").get_data(as_text=True)
+    assert "No tienes firma" in visor and "/m/expedientes_seguros/mi-firma" in visor
+    cajero.post("/m/expedientes_seguros/llamadas/51595/paquetes", data=datos_formulario())
+    p = Paquete.query.one()
+    detalle = cajero.get(f"/m/expedientes_seguros/paquetes/{p.id}").get_data(as_text=True)
+    assert "No tienes firma" in detalle and "Enviar correo" in detalle    # sin firma se puede enviar igual
+
+    _guardar_firma(Usuario.query.filter_by(usuario_stod="cajero").one())
+    for url in ("/m/expedientes_seguros/llamadas/51595?ceco=1602", f"/m/expedientes_seguros/paquetes/{p.id}"):
+        html = cajero.get(url).get_data(as_text=True)
+        assert "Henry Tecú" in html and "No tienes firma" not in html
+
+
+def test_enlaces_a_mi_firma_y_al_logo(entorno, cajero, entrar_como):
+    from app.core.models import Usuario
+    assert "/m/expedientes_seguros/mi-firma" in cajero.get("/m/expedientes_seguros/").get_data(as_text=True)
+    cajero.post("/salir")
+    jefe = entrar_como(crear_usuario("jefe", rol=Usuario.ROL_ADMIN, modulos=["expedientes_seguros"]))
+    assert "/m/expedientes_seguros/logo-firma" in jefe.get("/m/expedientes_seguros/aseguradoras").get_data(as_text=True)
+
+def test_el_cuerpo_conserva_sus_saltos_de_linea_sin_duplicarlos(entorno, cajero):
+    """El formulario manda CRLF; guardado como texto en Windows quedaba CR CR LF y cada salto se
+    leía doble (correos con el doble de líneas en blanco)."""
+    cajero.post("/m/expedientes_seguros/llamadas/51595/paquetes", data=datos_formulario(cuerpo="Hola,\r\n\r\nAdjunto."))
+    p = Paquete.query.one()
+    eml = email.message_from_bytes(cajero.get(f"/m/expedientes_seguros/paquetes/{p.id}/correo.eml").data, policy=policy.default)
+    assert eml.get_body(("plain",)).get_content().replace("\r\n", "\n").rstrip("\n") == "Hola,\n\nAdjunto."

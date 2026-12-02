@@ -129,6 +129,7 @@ def visor(call_id: int):
         correo=sugerido, seleccion=set(), errores=[], abierto_en=int(time.time()),
         documentos=servicios.checklist(servicios.aseguradora_de(llamada.aseguradora_codigo)), asignaciones={},
         nombre_sugerido=reglas.nombre_paquete(llamada.call_id, llamada.aseguradora_nombre, date.today()),
+        firma=servicios.vista_firma(current_user.id),
     )
 
 
@@ -200,6 +201,7 @@ def generar(call_id: int):
             correo=correo, seleccion=set(paginas), errores=errores, abierto_en=_entero(f.get("abierto_en")) or int(time.time()),
             documentos=checklist, asignaciones=asignaciones,
             nombre_sugerido=reglas.nombre_paquete(llamada.call_id, llamada.aseguradora_nombre, date.today()),
+            firma=servicios.vista_firma(current_user.id),
         ), 422
 
     documentos_aparte = {d["id"]: d["nombre"] for d in checklist if d["separado"]}
@@ -219,7 +221,8 @@ def paquete(paquete_id: int):
     archivos = servicios.adjuntos_de(fila)
     return render_template("expedientes_seguros/paquete.html", paquete=fila, archivos=archivos,
                            checklist=servicios.checklist_de(fila),
-                           vencido=not archivos, retencion=configuracion.retencion_dias())
+                           vencido=not archivos, retencion=configuracion.retencion_dias(),
+                           firma=servicios.vista_firma(current_user.id))
 
 
 @bp.route("/paquetes/<int:paquete_id>/archivos/<path:nombre>")
@@ -236,7 +239,7 @@ def descargar(paquete_id: int, nombre: str):
 @bp.route("/paquetes/<int:paquete_id>/correo.eml")
 def correo(paquete_id: int):
     fila = db.session.get(Paquete, paquete_id) or abort(404)
-    contenido = servicios.eml(fila)
+    contenido = servicios.eml(fila, current_user.id)
     if contenido is None:
         abort(404)
     log.info("Correo preparado", extra={"evento": "expedientes.correo", "datos": {"paquete": fila.id}})

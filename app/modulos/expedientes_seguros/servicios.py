@@ -11,6 +11,7 @@ cada miniatura.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
@@ -29,7 +30,7 @@ from app.extensions import db
 
 from . import configuracion, documentos, reglas
 from .envio import CorreoNoEnviado, Enviador, EnviadorSmtp
-from .models import Aseguradora, CodigoAseguradora, Paquete, Parametro
+from .models import ArchivoConfiguracion, Aseguradora, CodigoAseguradora, Firma, Paquete, Parametro
 from .sap import Anexo, Llamada, Pendiente, RepositorioSap, SapSql
 
 log = get_logger("expedientes_seguros")
@@ -322,7 +323,10 @@ def armar_paquete(llamada: Llamada, solicitud: Solicitud, usuario_id: int) -> Pa
             nombre_doc = reglas.nombre_documento_separado(
                 llamada.call_id, llamada.aseguradora_nombre, solicitud.documentos_aparte[doc_id])
             (carpeta / nombre_doc).write_bytes(archivo_doc)
-        (carpeta / "cuerpo.txt").write_text(solicitud.cuerpo, encoding="utf-8")
+        # El formulario manda CRLF y write_text en Windows convertiría cada \n en \r\n otra vez:
+        # al leerlo, cada salto salía doble en el correo.
+        cuerpo = solicitud.cuerpo.replace("\r\n", "\n").replace("\r", "\n")
+        (carpeta / "cuerpo.txt").write_text(cuerpo, encoding="utf-8", newline="\n")
         db.session.commit()
     except Exception:
         db.session.rollback()
@@ -354,13 +358,76 @@ def adjuntos_de(paquete: Paquete) -> list[reglas.Adjunto]:
     return archivos
 
 
-def eml(paquete: Paquete) -> bytes | None:
+# ------------------------------------------------------------------------------ firma
+
+CLAVE_LOGO = "logo_firma"
+CAMPOS_FIRMA = ("nombre", "puesto", "movil", "pbx", "extension", "correo", "direccion")
+PBX_PROPUESTO = "2223-8000"
+DIRECCION_PROPUESTA = "10 avenida 26-70 zona 13, colonia Santa Fe"
+
+
+def firma_de(usuario_id: int | None) -> reglas.DatosFirma | None:
+    fila = db.session.get(Firma, usuario_id) if usuario_id is not None else None
+    if fila is None:
+        return None
+    return reglas.DatosFirma(**{c: getattr(fila, c) or "" for c in CAMPOS_FIRMA})
+
+
+def guardar_firma(usuario_id: int, datos: reglas.DatosFirma) -> None:
+    fila = db.session.get(Firma, usuario_id) or Firma(usuario_id=usuario_id)
+    for campo in CAMPOS_FIRMA:
+        setattr(fila, campo, getattr(datos, campo).strip() or None)
+    db.session.add(fila)
+    db.session.commit()
+    log.info("Firma guardada", extra={"evento": "expedientes.firma", "datos": {"usuario": usuario_id}})
+
+
+def logo_firma() -> tuple[bytes, str] | None:
+    fila = db.session.get(ArchivoConfiguracion, CLAVE_LOGO)
+    return (fila.contenido, fila.tipo) if fila else None
+
+
+def guardar_logo(contenido: bytes, tipo: str, usuario_id: int | None) -> None:
+    fila = db.session.get(ArchivoConfiguracion, CLAVE_LOGO) or ArchivoConfiguracion(clave=CLAVE_LOGO)
+    fila.contenido, fila.tipo, fila.actualizado_por = contenido, tipo, usuario_id
+    db.session.add(fila)
+    db.session.commit()
+    log.info("Logo de la firma actualizado", extra={"evento": "expedientes.logo_firma",
+                                                     "datos": {"usuario": usuario_id, "bytes": len(contenido)}})
+
+
+def logo_como_data_uri() -> str | None:
+    """Para mostrar el logo en pantalla sin otra ruta (la CSP permite ``img-src data:``)."""
+    logo = logo_firma()
+    if logo is None:
+        return None
+    return f"data:{logo[1]};base64,{base64.b64encode(logo[0]).decode('ascii')}"
+
+
+def vista_firma(usuario_id: int | None) -> str | None:
+    """HTML de la firma tal como sale en el correo, para la vista previa; ``None`` sin firma."""
+    datos = firma_de(usuario_id)
+    return reglas.firma_html(datos, logo_como_data_uri()) if datos else None
+
+
+def firma_correo(usuario_id: int | None) -> reglas.FirmaCorreo | None:
+    """La firma de quien envía o descarga, en el momento de hacerlo: si arma uno y envía otro,
+    debe ir la de quien envía."""
+    datos = firma_de(usuario_id)
+    if datos is None:
+        return None
+    logo = logo_firma()
+    return reglas.FirmaCorreo(datos, logo[0] if logo else None, logo[1] if logo else None)
+
+
+def eml(paquete: Paquete, usuario_id: int | None = None) -> bytes | None:
     adjuntos = adjuntos_de(paquete)
     if not adjuntos:
         return None
     cuerpo_txt = carpeta_paquete(paquete.id) / "cuerpo.txt"
     cuerpo = cuerpo_txt.read_text(encoding="utf-8") if cuerpo_txt.exists() else ""
-    return reglas.correo_eml(paquete.para, paquete.cc, paquete.asunto, cuerpo, adjuntos)
+    return reglas.correo_eml(paquete.para, paquete.cc, paquete.asunto, cuerpo, adjuntos,
+                             firma=firma_correo(usuario_id))
 
 
 MODO_PRUEBA, MODO_PRODUCCION = "prueba", "produccion"
@@ -414,19 +481,20 @@ def enviar(paquete: Paquete, usuario_id: int, responder_a: str | None = None) ->
     cuerpo_txt = carpeta_paquete(paquete.id) / "cuerpo.txt"
     cuerpo = cuerpo_txt.read_text(encoding="utf-8") if cuerpo_txt.exists() else ""
     modo = modo_envio()
+    firma = firma_correo(usuario_id)
 
     if modo.prueba:
         aviso = (f"*** CORREO DE PRUEBA (AUTOMATE) ***\nEn producción iría a:\n  Para: {paquete.para}\n"
                  f"  CC: {paquete.cc or '—'}\n{'*' * 35}\n\n")
         enviador.enviar(reglas.correo_saliente(remitente, modo.destino_prueba, "", f"[PRUEBA] {paquete.asunto}",
-                                               aviso + cuerpo, adjuntos, responder_a=responder_a))
+                                               aviso + cuerpo, adjuntos, responder_a=responder_a, firma=firma))
         log.info("Correo de prueba enviado", extra={"evento": "expedientes.correo_prueba", "datos": {
             "paquete": paquete.id, "llamada": paquete.call_id, "destino": modo.destino_prueba,
             "para_real": paquete.para, "cc_real": paquete.cc}})
         return modo.destino_prueba
 
     mensaje = reglas.correo_saliente(remitente, paquete.para, paquete.cc, paquete.asunto, cuerpo, adjuntos,
-                                     responder_a=responder_a)
+                                     responder_a=responder_a, firma=firma)
     marcado = db.session.query(Paquete).filter(Paquete.id == paquete.id, Paquete.enviado_en.is_(None)).update(
         {Paquete.enviado_en: _ahora(), Paquete.enviado_por: usuario_id}, synchronize_session=False)
     db.session.commit()

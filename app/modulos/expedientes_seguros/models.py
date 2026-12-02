@@ -6,6 +6,9 @@
   que cambia; si deja un campo vacío, usa el de aquí (así un cambio en Cobros es un solo lugar).
 * ``DOCUMENTOS``: checklist de Créditos por aseguradora (qué debe llevar el paquete).
 * ``PAQUETES``: registro de cada paquete armado (RF-07): quién, cuándo, qué páginas, a quién.
+* ``FIRMAS``: la firma de correo de cada usuario; va la de quien envía, no la de quien armó.
+* ``ARCHIVOS``: imágenes de configuración (el logo de la firma). En la base y no en disco, porque
+  el equipo local y el servidor de pruebas comparten la base pero no la carpeta ``instance/``.
 """
 from __future__ import annotations
 
@@ -124,3 +127,30 @@ class Paquete(db.Model):
     # Envío desde el buzón del hub (vacío si se descargó el .eml y se envió desde Outlook).
     enviado_en = db.Column(db.DateTime, nullable=True)
     enviado_por = db.Column(db.Integer, nullable=True)
+
+
+class Firma(db.Model):
+    """Firma del correo de una persona. ``usuario_id`` sin ``ForeignKey``: el módulo no nombra
+    tablas del núcleo."""
+
+    __tablename__ = "EXPEDIENTES_SEGUROS_FIRMAS"
+
+    usuario_id = db.Column(db.Integer, primary_key=True, autoincrement=False)
+    nombre = db.Column(db.String(150), nullable=False)
+    puesto = db.Column(db.String(150), nullable=False)
+    movil = db.Column(db.String(30), nullable=True)
+    pbx = db.Column(db.String(30), nullable=False)
+    extension = db.Column(db.String(10), nullable=True)
+    correo = db.Column(db.String(255), nullable=False)
+    direccion = db.Column(db.String(300), nullable=False)
+    actualizado_en = db.Column(db.DateTime, nullable=False, default=_ahora_utc, onupdate=_ahora_utc)
+
+
+class ArchivoConfiguracion(db.Model):
+    __tablename__ = "EXPEDIENTES_SEGUROS_ARCHIVOS"
+
+    clave = db.Column(db.String(50), primary_key=True)              # logo_firma
+    tipo = db.Column(db.String(50), nullable=False)                  # image/png, image/jpeg
+    contenido = db.Column(db.LargeBinary, nullable=False)
+    actualizado_en = db.Column(db.DateTime, nullable=False, default=_ahora_utc, onupdate=_ahora_utc)
+    actualizado_por = db.Column(db.Integer, nullable=True)

@@ -1,10 +1,14 @@
 # Módulo Expedientes de Seguros (Taller) (`expedientes_seguros`)
 
-Estado al 05/10/2026: **implementado y probado con SAP simulado** (49 pruebas). Migraciones hasta
-`09e8cd785ea5` aplicadas en `AUTOMATE_CANELLA` (128.1.200.70); el «archivo aparte» por documento
-(`c99408375b29`) y la evidencia del DPI (`831fec687c0d`) están probadas en SQLite pero **no
-aplicadas aún** en LocalDB ni en 128.1.200.70. Falta la primera prueba con una llamada real y
-confirmar el uso real con Caja (ver [Pendiente](#pendiente)).
+Estado al 02/12/2026: **implementado (incluido el envío por SMTP) y desplegado en el servidor de
+pruebas**.
+
+**Migraciones:**
+- Aplicadas en `AUTOMATE_CANELLA` (128.1.200.70): hasta `831fec687c0d` (07/10/2026).
+- Por confirmar: `5e2b9c4d7a10` (envío).
+- **Por aplicar:** `b1f4e7a93c20`, la firma del correo ([Firma del correo](#firma-del-correo-02122026)).
+
+Falta medir el tiempo de armado con Caja (ver [Pendiente](#pendiente)).
 
 Requerimiento: *Ficha de iniciación: Optimización de facturación, envío y control de expedientes
 de seguros* (sesiones del 17, 22 y 24/09/2026). Material de contexto en `contexto/` (no se
@@ -221,6 +225,33 @@ matriz debe conciliarlo.
   - Por debajo sigue viajando el texto `a; b; c` en el mismo campo, y el servidor lo valida igual
     (`reglas.correo_invalido`). Sin JavaScript, el formulario funciona como antes.
 
+## Firma del correo (02/12/2026)
+
+Spec: [specs/001-firma-correo](../specs/001-firma-correo/spec.md).
+
+- **Cada persona tiene su firma.** Se llena en **Mi firma**, el botón del inicio del módulo. Los
+  datos son nombre, puesto, móvil (opcional), PBX, extensión (opcional), correo y dirección.
+  - La primera vez vienen propuestos el nombre y el correo de la cuenta del hub, el PBX
+    «2223-8000» y la dirección de Santa Fe.
+  - La vista previa cambia al escribir.
+  - Un dato opcional vacío no deja su rótulo suelto («Móvil:» sin número).
+- **Va la firma de quien envía**, no la de quien armó el paquete. Se toma al enviar o al
+  descargar el `.eml`. También va en los correos de prueba.
+- **Sin firma, el correo sale igual.** El visor y el detalle del paquete avisan «No tienes firma»,
+  con el enlace para crearla.
+- **Logo:** es uno para todos y lo sube quien administra en *Aseguradoras y correo → Logo de la
+  firma* (PNG o JPG, hasta 1 MB). Se guarda en la base (`EXPEDIENTES_SEGUROS_ARCHIVOS`), así el
+  equipo local y el servidor de pruebas muestran el mismo. Sin logo, la firma sale solo con texto.
+- **Formato del correo:** pasó de solo texto a **texto + HTML**.
+  - La versión HTML lleva el cuerpo con sus saltos de línea y la firma en una tabla con estilos
+    en línea (Outlook ignora las hojas de estilo).
+  - El logo va incrustado en el mensaje (`cid:`), no como adjunto.
+  - El correo y el teléfono se pueden pulsar.
+  - Los programas que no muestran HTML ven la firma en texto.
+- **Defecto corregido de paso:** el cuerpo llegaba con cada salto de línea duplicado. El
+  formulario manda CRLF y, al guardarlo en Windows, quedaba CR CR LF. Desde ahora se normaliza al
+  generar el paquete.
+
 ## Si la sesión vence mientras se arma
 
 El visor guarda un **borrador** en el navegador (páginas marcadas, documento de cada página y el
@@ -245,8 +276,8 @@ errores y las páginas que ya estaban marcadas.
 
 | Actor | Puede |
 |---|---|
-| Cajero / Karen (operador con el módulo asignado) | Buscar, ver, marcar, generar, descargar y abrir el correo |
-| Administrador del hub | Además: aseguradoras, códigos y correo por defecto |
+| Cajero / Karen (operador con el módulo asignado) | Buscar, ver, marcar, generar, descargar y abrir el correo; su propia firma |
+| Administrador del hub | Además: aseguradoras, códigos, correo por defecto y logo de la firma |
 | Sin el módulo | Nada: ni pantallas ni imágenes de páginas (403) |
 
 ## Configuración
