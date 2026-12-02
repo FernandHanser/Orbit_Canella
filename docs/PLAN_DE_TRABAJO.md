@@ -11,7 +11,7 @@ prototipos no se modificaron: Corte de caja se reescribió en el hub con su lóg
 | 2 | Piezas compartidas para los módulos | Diseñada |
 | 3 | Módulo Corte de caja | **Implementado** (28/09/2026), 49 pruebas; migración aplicada en 128.1.200.70; leyendo el buzón real en modo simulación. Falta corrida en paralelo y corte → [PLAN_INTEGRACION_CORTE_DE_CAJA.md](PLAN_INTEGRACION_CORTE_DE_CAJA.md#paso-a-producción) |
 | 5 | Módulo Expedientes de Seguros (Taller) | **Implementado** (28/09/2026), 35 pruebas, migración aplicada; falta prueba con llamada real → [PLAN_EXPEDIENTES_SEGUROS.md](PLAN_EXPEDIENTES_SEGUROS.md) |
-| 4 | Módulo Contraseñas de pago | Diseñado → [PLAN_INTEGRACION_CONTRASENAS.md](PLAN_INTEGRACION_CONTRASENAS.md) |
+| 4 | Módulo Contraseñas de pago | **Auditado** (02/12/2026): 3 hallazgos críticos, plan en 8 fases y 5 decisiones pendientes → [PLAN_INTEGRACION_CONTRASENAS.md](PLAN_INTEGRACION_CONTRASENAS.md) |
 
 ## Decisiones tomadas
 

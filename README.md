@@ -75,7 +75,7 @@ procedimiento es el mismo para cualquier proyecto nuevo (skill `caddy-deploy`).
 | Expedientes de Seguros (Taller) | Arma el paquete para Cobros con las páginas del expediente en SAP y envía el correo | Implementado. Fuera de producción, el correo va en modo prueba | [PLAN_EXPEDIENTES_SEGUROS.md](docs/PLAN_EXPEDIENTES_SEGUROS.md) |
 | Corte de caja diario | Archiva los cortes que llegan por correo y rechaza los que no cumplen | Implementado (reglas y tablero del prototipo al 26/11/2026); falta el corte con el prototipo | [PLAN_INTEGRACION_CORTE_DE_CAJA.md](docs/PLAN_INTEGRACION_CORTE_DE_CAJA.md) |
 | Módulo de ejemplo | Plantilla técnica para crear módulos; no procesa datos contables | Referencia | [AGREGAR_MODULO.md](docs/AGREGAR_MODULO.md) |
-| Contraseñas de pago | Integración del proyecto `Automatizacion_Contrasenas` | Diseñado, sin implementar | [PLAN_INTEGRACION_CONTRASENAS.md](docs/PLAN_INTEGRACION_CONTRASENAS.md) |
+| Contraseñas de pago | Integración del proyecto `Automatizacion_Contrasenas` | Auditado (02/12/2026), sin implementar | [PLAN_INTEGRACION_CONTRASENAS.md](docs/PLAN_INTEGRACION_CONTRASENAS.md) |
 
 ---
 
@@ -347,7 +347,7 @@ submódulos; no lo son (la regla real la verifica `test_sin_ciclos_de_importacio
 | [Plan de trabajo](docs/PLAN_DE_TRABAJO.md) | Fases, decisiones tomadas, login con STOD, seguridad urgente y orden |
 | [Expedientes de Seguros (Taller)](docs/PLAN_EXPEDIENTES_SEGUROS.md) | Módulo `expedientes_seguros`: datos en SAP, visor, paquete, correo y configuración |
 | [Corte de caja diario](docs/PLAN_INTEGRACION_CORTE_DE_CAJA.md) | Módulo `corte_caja`: diseño, configuración, tarea programada y paso a producción |
-| [Plan: Contraseñas de pago](docs/PLAN_INTEGRACION_CONTRASENAS.md) | Análisis y diseño del módulo `contrasenas` (no ejecutado) |
+| [Plan: Contraseñas de pago](docs/PLAN_INTEGRACION_CONTRASENAS.md) | Auditoría del prototipo y plan de trabajo del módulo `contrasenas` (no ejecutado) |
 
 ---
 
