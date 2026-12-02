@@ -203,5 +203,6 @@ gerentes_de(filas, stod):
 | RF-17 | `views.detalle` emite el evento; prueba con `caplog` |
 | RF-18 | `views.inicio` emite `contrasenas.lista.consultada` con el rango y los filtros; prueba con `caplog` |
 | RF-19 | `stod.py` y `consulta`; prueba con STOD caído |
+| RF-21, RF-22 | Tarjetas como enlaces en `inicio.html` y `static/contrasenas.js` (`data-enviar-al-cambiar`), agregados tras la T15; pruebas de enlaces y e2e |
 | NF Rendimiento | `contar_consultas` y verificación manual con un día típico |
 | NF Datos | migración que adopta la tabla; prueba |
