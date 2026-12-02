@@ -16,7 +16,7 @@ from app.core.logs import buscar_logs
 from app.extensions import db
 from app.modulos.contrasenas import configuracion, consulta, reglas, views
 from app.modulos.contrasenas.stod import StodNoDisponible, StodPruebas
-from app.modulos.contrasenas.models import Solicitud
+from app.modulos.contrasenas.models import ProveedorTercero, Solicitud
 
 from .conftest import contar_consultas, crear_usuario
 from .test_migraciones import app_vacia  # noqa: F401  (hub sin tablas: las crean las migraciones)
@@ -790,8 +790,10 @@ def test_ninguna_ruta_acepta_cambios(app, tesoreria, stod_vista):
     for ruta in (INICIO, url):
         for metodo in ("post", "put", "patch", "delete"):
             assert getattr(tesoreria, metodo)(ruta).status_code == 405, (metodo, ruta)
-    reglas_del_modulo = [r for r in app.url_map.iter_rules() if r.endpoint.startswith("contrasenas.")]
-    assert reglas_del_modulo and all(r.methods <= {"GET", "HEAD", "OPTIONS"} for r in reglas_del_modulo)
+    # Las pantallas de consulta nunca aceptan cambios; solo la configuración (con nivel Administra) los acepta.
+    consulta_ = {"contrasenas.inicio", "contrasenas.detalle", "contrasenas.control_correos", "contrasenas.reporte_gerentes"}
+    reglas_consulta = [r for r in app.url_map.iter_rules() if r.endpoint in consulta_]
+    assert len(reglas_consulta) == len(consulta_) and all(r.methods <= {"GET", "HEAD", "OPTIONS"} for r in reglas_consulta)
 
 
 def test_quien_supervisa_no_ve_ningun_boton_de_accion(app, entrar_como, stod_vista):
@@ -995,3 +997,49 @@ def test_reporte_en_pantalla(app, tesoreria, monkeypatch):
                   "2 contraseñas · 2 facturas"):
         assert texto in html, texto
     assert ".pdf" not in html
+
+
+# ================================================================ configuración: facturas de terceros
+
+TERCEROS = "/m/contrasenas/terceros"
+
+
+def _con_nivel(nivel, nombre=None):
+    return crear_usuario(nombre or f"teso_{nivel}", modulos=["contrasenas"], nivel=nivel)
+
+
+@pytest.mark.parametrize("nivel", ["supervisa", "opera"])
+def test_facturas_de_terceros_es_solo_para_quien_administra(app, entrar_como, nivel):
+    c = entrar_como(_con_nivel(nivel))
+    assert c.get(TERCEROS).status_code == 403
+    assert c.post(TERCEROS, data={"nit": "1"}).status_code == 403
+    assert c.post(f"{TERCEROS}/1/quitar").status_code == 403
+    assert "Facturas de terceros" not in c.get(INICIO).get_data(as_text=True)
+
+
+def test_agregar_y_quitar_un_proveedor_de_terceros(app, entrar_como):
+    c = entrar_como(_con_nivel("administra"))
+    assert "Facturas de terceros" in c.get(INICIO).get_data(as_text=True)
+    r = c.post(TERCEROS, data={"nit": " 10947274-8 ", "nombre": "EMELY TOURS", "motivo": "Agencia de viajes"},
+               follow_redirects=True)
+    assert "Proveedor 10947274-8 agregado" in r.get_data(as_text=True)
+    p = db.session.get(ProveedorTercero, "10947274-8")
+    assert (p.nombre, p.motivo) == ("EMELY TOURS", "Agencia de viajes")
+    repetido = c.post(TERCEROS, data={"nit": "10947274-8"}).get_data(as_text=True)
+    assert "ya está en la lista" in repetido
+    r = c.post(f"{TERCEROS}/10947274-8/quitar", follow_redirects=True)
+    assert "quitado de la lista" in r.get_data(as_text=True) and db.session.get(ProveedorTercero, "10947274-8") is None
+    eventos = {e["evento"] for e in _eventos(app)}
+    assert {"contrasenas.tercero.agregado", "contrasenas.tercero.quitado"} <= eventos
+
+
+def test_el_nit_es_obligatorio(app, entrar_como):
+    html = entrar_como(_con_nivel("administra")).post(TERCEROS, data={"nit": ""}).get_data(as_text=True)
+    assert "Escriba el NIT del proveedor." in html and ProveedorTercero.query.count() == 0
+
+
+def test_quitar_pide_confirmacion(app, entrar_como):
+    db.session.add(ProveedorTercero(nit="5596357-9", nombre="DISTRIBUIDORA"))
+    db.session.commit()
+    html = entrar_como(_con_nivel("administra")).get(TERCEROS).get_data(as_text=True)
+    assert "data-confirmar-titulo=\"¿Quitar a 5596357-9 de la lista?\"" in html

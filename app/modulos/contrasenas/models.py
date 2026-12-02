@@ -4,9 +4,13 @@
 el módulo la adopta tal como está. Los atributos van en español y apuntan a las columnas
 originales, que están en inglés, para no cambiar la tabla compartida.
 """
+from datetime import datetime, timezone
+
 from sqlalchemy.dialects import mssql
 
 from app.extensions import db
+
+from . import reglas
 
 # En SQL Server las fechas del prototipo son DATETIME2; sin la variante, SQLAlchemy usaría DATETIME
 # y una comparación de Alembic contra la base real vería una diferencia que no existe.
@@ -41,3 +45,16 @@ class Solicitud(db.Model):
     facturas = db.Column("extracted_factura", db.UnicodeText)
     carpeta = db.Column("file_path", db.Unicode(500))
     creado_en = db.Column("created_at", _FECHA)  # hora de Guatemala, como lo guardaba el prototipo
+
+
+class ProveedorTercero(db.Model):
+    """Proveedor cuyas OC pueden incluir facturas emitidas por otro NIT (una agencia de viajes con boletos de la
+    aerolínea, por ejemplo). La tabla es la del prototipo, adoptada sin cambios."""
+
+    __tablename__ = "CONTRASENAS_PROVEEDORES_TERCEROS"
+    __table_args__ = (db.PrimaryKeyConstraint("nit_proveedor", name="PK_CONTRASENAS_PROVEEDORES_TERCEROS"),)
+
+    nit = db.Column("nit_proveedor", db.Unicode(50))
+    nombre = db.Column("nombre_proveedor", db.Unicode(200))
+    motivo = db.Column(db.Unicode(255))
+    creado_en = db.Column("created_at", _FECHA, default=lambda: reglas.a_hora_local(datetime.now(timezone.utc).replace(tzinfo=None)))

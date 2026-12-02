@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_macros.html" import encabezado, campo %}
+{% block titulo %}Facturas de terceros · Contraseñas de pago{% endblock %}
+{% block encabezado %}{{ encabezado("Contraseñas de pago", "Automatizaciones", "Configuración · proveedores autorizados a traer facturas de otro NIT") }}{% endblock %}
+{% block contenido %}
+{% include "contrasenas/_pestanas.html" %}
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Agregar proveedor</h3></div>
+  <div class="card-body">
+    <p class="text-secondary">
+      Las OC de estos proveedores pueden incluir facturas emitidas por otro NIT (por ejemplo, una agencia de viajes
+      con boletos facturados por la aerolínea). Esas facturas no se rechazan: quedan con alerta para que quien valida
+      confirme que corresponden. Para cualquier otro proveedor, una factura de otro NIT se rechaza.
+    </p>
+    <form method="post" class="row g-2 align-items-end">
+      {{ form.hidden_tag() }}
+      <div class="col-sm-3">{{ campo(form.nit) }}</div>
+      <div class="col-sm-4">{{ campo(form.nombre) }}</div>
+      <div class="col-sm-4">{{ campo(form.motivo) }}</div>
+      <div class="col-sm-1 mb-3"><button type="submit" class="btn btn-primary w-100">Agregar</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h3 class="card-title">Proveedores autorizados</h3></div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>NIT</th><th>Nombre</th><th>Motivo</th><th></th></tr></thead>
+      <tbody>
+        {% for p in lista %}
+          <tr>
+            <td class="text-nowrap">{{ p.nit }}</td>
+            <td>{{ p.nombre or "—" }}</td>
+            <td class="small text-secondary">{{ p.motivo or "—" }}</td>
+            <td class="text-end">
+              <form method="post" action="{{ url_for('contrasenas.tercero_quitar', nit=p.nit) }}" class="d-inline"
+                    data-confirmar-titulo="¿Quitar a {{ p.nit }} de la lista?"
+                    data-confirmar="Sus OC con facturas de otro NIT se volverán a rechazar."
+                    data-confirmar-boton="Sí, quitar">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-sm btn-outline-danger" aria-label="Quitar {{ p.nit }}">Quitar</button>
+              </form>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="4" class="text-center text-secondary py-4">Ningún proveedor autorizado todavía.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

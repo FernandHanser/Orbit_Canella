@@ -10,4 +10,15 @@
       </a>
     </li>
   {% endfor %}
+  {% if puede_administrar() %}
+    {# Configuración: solo quien administra el módulo (regla del hub). #}
+    {% for clave, titulo, icono, destino in (("terceros", "Facturas de terceros", "file-plus", "contrasenas.terceros"),) %}
+      <li class="nav-item{% if loop.first %} ms-auto{% endif %}">
+        <a class="nav-link{% if pestana == clave %} active{% endif %}" href="{{ url_for(destino) }}"
+           {% if pestana == clave %}aria-current="page"{% endif %}>
+          <i class="ti ti-{{ icono }} me-2"></i>{{ titulo }}
+        </a>
+      </li>
+    {% endfor %}
+  {% endif %}
 </ul>
