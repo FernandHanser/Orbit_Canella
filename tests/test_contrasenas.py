@@ -838,3 +838,36 @@ def test_si_stod_no_responde_el_detalle_usa_el_gerente_de_la_propuesta_y_avisa(a
     html = tesoreria.get(_detallada()).get_data(as_text=True)
     assert "ANA LOPEZ - COMPRAS" in html and consulta.AVISO_STOD in html
     assert "En la propuesta:" not in html
+
+
+# ---------------------------------------------------------------- tarjetas que filtran y gerente al elegirlo (RF-21, RF-22)
+
+def _enlace_tarjeta(html, titulo):
+    tarjeta = next(t for t in re.findall(r'<a [^>]*class="[^"]*tarjeta-filtro.*?</a>', html, re.S) if titulo in t)
+    return re.search(r'href="([^"]+)"', tarjeta).group(1).replace("&amp;", "&"), tarjeta
+
+
+def test_las_tarjetas_filtran_por_estado_con_las_mismas_fechas_y_sin_gerente(app, tesoreria, stod_vista):
+    _guardar(1, gerente=ANA)
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&gerente=15").get_data(as_text=True)
+    enlace, tarjeta = _enlace_tarjeta(html, "Correos aceptados")
+    assert enlace == "/m/contrasenas/?desde=2026-12-01&hasta=2026-12-01&estado=Aceptada"
+    assert 'aria-current' not in tarjeta
+    enlace, _ = _enlace_tarjeta(html, "Correos rechazados")
+    assert enlace == "/m/contrasenas/?desde=2026-12-01&hasta=2026-12-01&estado=Rechazada"
+
+
+def test_la_tarjeta_activa_se_distingue_y_al_pulsarla_quita_el_filtro(app, tesoreria, stod_vista):
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&estado=Aceptada").get_data(as_text=True)
+    enlace, tarjeta = _enlace_tarjeta(html, "Correos aceptados")
+    assert enlace == "/m/contrasenas/?desde=2026-12-01&hasta=2026-12-01"
+    assert 'aria-current="true"' in tarjeta and "ver todas" in tarjeta
+    assert 'aria-current' not in _enlace_tarjeta(html, "Correos rechazados")[1]
+
+
+def test_el_filtro_de_gerente_se_aplica_al_elegirlo_y_filtrar_sigue_funcionando(app, tesoreria, stod_vista):
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    assert re.search(r'<select[^>]*id="f-gerente"[^>]*data-enviar-al-cambiar', html)
+    assert re.search(r'<script src="/m/contrasenas/static/contrasenas\.js[^"]*"></script>', html)
+    assert "Filtrar" in html
+    assert tesoreria.get("/m/contrasenas/static/contrasenas.js").status_code == 200

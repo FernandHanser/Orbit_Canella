@@ -1,5 +1,6 @@
 """Contraseñas de pago en un navegador real: filtrar, abrir un detalle y volver con los filtros."""
 import json
+import re
 from datetime import datetime
 
 from playwright.sync_api import Page, expect
@@ -48,3 +49,32 @@ def test_filtrar_abrir_un_detalle_y_volver_con_los_filtros(page: Page, servidor,
     expect(page).to_have_url(f"{servidor.url}/m/contrasenas/?desde={DIA}&hasta={DIA}&estado=Aceptada&gerente=")
     expect(page.get_by_label("Estado")).to_have_value("Aceptada")
     expect(filas).to_have_count(2)
+
+
+def test_elegir_un_gerente_filtra_sin_pulsar_filtrar(page: Page, servidor, errores_js):
+    _sembrar(servidor)
+    from app.extensions import db
+    from app.modulos.contrasenas.models import Solicitud
+
+    with servidor.app.app_context():
+        for ident in (9001, 9002):
+            s = db.session.get(Solicitud, ident)
+            s.propuesta = json.dumps({"estado": "LISTA", "alertas": [], "lineas": [], "encabezado": {
+                "autorizador_codigo": 15 if ident == 9001 else 20,
+                "autorizador_nombre": "ANA QA" if ident == 9001 else "LUIS QA"}})
+        db.session.commit()
+    entrar(page, servidor.url, "qa_operador")
+    page.goto(f"{servidor.url}/m/contrasenas/?desde={DIA}&hasta={DIA}")
+    page.get_by_label("Gerente autorizador").select_option("15")
+    expect(page).to_have_url(re.compile(r"gerente=15"))
+    expect(page.locator("tbody tr", has_text="QA E2E")).to_have_count(1)
+
+
+def test_pulsar_una_tarjeta_filtra_y_volver_a_pulsarla_quita_el_filtro(page: Page, servidor, errores_js):
+    _sembrar(servidor)
+    entrar(page, servidor.url, "qa_operador")
+    page.goto(f"{servidor.url}/m/contrasenas/?desde={DIA}&hasta={DIA}")
+    page.get_by_role("link", name=re.compile("Correos rechazados")).click()
+    expect(page.locator("tbody tr", has_text="QA E2E")).to_have_count(1)
+    page.get_by_role("link", name=re.compile("Correos rechazados")).click()
+    expect(page.locator("tbody tr", has_text="QA E2E")).to_have_count(3)

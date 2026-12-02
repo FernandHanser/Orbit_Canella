@@ -81,6 +81,10 @@ Es el primer paso del traslado. **Esta entrega no cambia nada:**
   - **Aceptados:** correos en los que todas sus solicitudes se aceptaron.
   - **Rechazados:** correos en los que no se aceptó ninguna.
   - **Mixtos:** los correos con solicitudes aceptadas y rechazadas no van en ninguna de las dos tarjetas; se indican en una nota con el total de correos de la tabla.
+- **RF-21:** CUANDO la persona pulse la tarjeta de correos aceptados o la de rechazados, el sistema DEBERÁ mostrar solo las solicitudes de ese estado, en las mismas fechas y sin filtro de gerente, como el prototipo.
+  - SI esa tarjeta ya es el filtro activo, ENTONCES al pulsarla DEBERÁ quitar el filtro de estado.
+  - La tarjeta activa DEBERÁ distinguirse a la vista y para los lectores de pantalla.
+- **RF-22:** CUANDO la persona elija un gerente en el filtro, el sistema DEBERÁ aplicarlo sin que tenga que pulsar «Filtrar», como el prototipo. Sin JavaScript, el botón «Filtrar» sigue funcionando.
 - **RF-12:** CUANDO la persona abra una solicitud y vuelva a la lista, el sistema DEBERÁ conservar el rango de fechas y los filtros que tenía.
 - **RF-20:** El sistema DEBERÁ mostrar los estados de la solicitud y de la contraseña con los mismos nombres y la misma distinción visual (lista, revisar, bloqueada, generada) que el panel del prototipo.
 
@@ -158,3 +162,4 @@ conservando todas sus validaciones.
 - P: ¿Cómo se compara contra el prototipo, que está apagado? → R: El responsable enciende solo su página, sin el robot, en su equipo y por un rato. Claude compara el mismo día en las dos pantallas.
 - P (QA, T13): ¿Qué gerente muestra el detalle? → R: El mismo que la lista, con su nombre; si cambió, también el de la propuesta original. Un cambio de gerente en las correcciones se ve con su nombre (RF-14, RF-15).
 - P (QA, T13): ¿Tema oscuro? → R: ORBIT no lo tiene; se quita del requisito de consistencia.
+- P (T15): ¿Las tarjetas filtran y el gerente se aplica al elegirlo, como en el prototipo? → R: Sí, se agregan antes de publicar la spec 001 (RF-21, RF-22).

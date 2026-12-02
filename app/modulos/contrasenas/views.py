@@ -11,7 +11,8 @@ from . import configuracion, consulta, reglas
 from .models import Solicitud
 from .stod import StodPruebas
 
-bp = Blueprint("contrasenas", __name__, template_folder="templates")
+bp = Blueprint("contrasenas", __name__, template_folder="templates",
+               static_folder="static", static_url_path="/static")
 log = get_logger("contrasenas")
 
 

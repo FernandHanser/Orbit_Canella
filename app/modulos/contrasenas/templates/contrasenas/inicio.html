@@ -11,20 +11,24 @@
 </div>
 {% endif %}
 
-{# Cuentan correos, no solicitudes, sobre todo el rango (como el panel del prototipo). #}
+{# Cuentan correos, no solicitudes, sobre todo el rango. Como en el prototipo, cada tarjeta filtra por su
+   estado con las mismas fechas y sin gerente; la activa quita el filtro. #}
 <div class="row row-cards mb-3">
-  <div class="col-sm-6">
-    <div class="card card-sm"><div class="card-body">
-      <div class="subheader">Correos aceptados · {{ rango }}</div>
-      <div class="h1 mb-0 text-green">{{ p.conteos.aceptados }}</div>
-    </div></div>
-  </div>
-  <div class="col-sm-6">
-    <div class="card card-sm"><div class="card-body">
-      <div class="subheader">Correos rechazados · {{ rango }}</div>
-      <div class="h1 mb-0 text-red">{{ p.conteos.rechazados }}</div>
-    </div></div>
-  </div>
+  {% for estado, titulo, valor, color in (("Aceptada", "Correos aceptados", p.conteos.aceptados, "green"),
+                                         ("Rechazada", "Correos rechazados", p.conteos.rechazados, "red")) %}
+    {% set activa = p.estado == estado %}
+    <div class="col-sm-6">
+      <a class="card card-sm card-link tarjeta-filtro{% if activa %} border-primary border-2{% endif %}"
+         href="{{ url_for('contrasenas.inicio', desde=p.desde.isoformat(), hasta=p.hasta.isoformat(), estado=None if activa else estado) }}"
+         {% if activa %}aria-current="true"{% endif %}>
+        <div class="card-body">
+          <div class="subheader">{{ titulo }} · {{ rango }}</div>
+          <div class="h1 mb-0 text-{{ color }}">{{ valor }}</div>
+          <div class="small text-secondary mt-1">{% if activa %}<i class="ti ti-filter-off me-1"></i>Filtrando · pulse para ver todas{% else %}Pulse para ver solo estos{% endif %}</div>
+        </div>
+      </a>
+    </div>
+  {% endfor %}
 </div>
 
 <div class="card">
@@ -47,7 +51,7 @@
       </div>
       <div class="col-sm-4">
         <label class="form-label" for="f-gerente">Gerente autorizador</label>
-        <select class="form-select" name="gerente" id="f-gerente">
+        <select class="form-select" name="gerente" id="f-gerente" data-enviar-al-cambiar>
           <option value="">Todos</option>
           {% for o in p.opciones %}
             <option value="{{ o.codigo }}"{% if p.gerente and p.gerente.codigo == o.codigo %} selected{% endif %}>
@@ -115,3 +119,4 @@
   {{ pie_paginacion(p.pagina, "solicitudes") }}
 </div>
 {% endblock %}
+{% block scripts %}<script src="{{ url_for('contrasenas.static', filename='contrasenas.js') }}"></script>{% endblock %}
