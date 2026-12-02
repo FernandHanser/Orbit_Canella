@@ -1,14 +1,19 @@
 """Armado de la consulta de solicitudes: lo que depende de STOD o de la base.
 
-El gerente de cada solicitud sigue ``_gerentes_de_registros`` de ``panel_views.py`` del prototipo
-(commit ``6e6193b``).
+Sigue el panel del prototipo (``dashboard`` y ``_gerentes_de_registros`` de ``panel_views.py``,
+commit ``6e6193b``).
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import date
+
+from app.core.paginacion import POR_PAGINA, PaginaLista
 
 from . import reglas
+from .configuracion import ConfiguracionIncompleta
+from .models import Solicitud
 from .stod import FuenteStod, StodNoDisponible
 
 AVISO_STOD = "No se pudo leer de STOD el gerente de las contraseñas generadas."
@@ -69,3 +74,73 @@ def gerentes_de(solicitudes: Iterable, stod: FuenteStod) -> Gerentes:
                 r.gerentes[i] = (int(fila["Autorizador"]),
                                  (fila["AutorizadorNombre"] or f"Autorizador {fila['Autorizador']}").strip())
     return r
+
+
+class _SinStod:
+    """STOD sin configurar: se comporta como caído, sin intentar conectarse."""
+
+    def contrasenas_actuales(self, ids):
+        raise StodNoDisponible(AVISO_STOD)
+
+    def autorizadores(self, id_empresa):
+        raise StodNoDisponible(AVISO_STOD)
+
+
+@dataclass
+class Pantalla:
+    desde: date
+    hasta: date
+    estado: str | None
+    gerente: dict | None
+    opciones: list[dict]
+    pagina: PaginaLista
+    conteos: dict[str, int]
+    correos_tabla: int
+    gerentes: dict[int, tuple[int, str]]
+    vigentes: dict[int, dict]
+    aviso: str | None
+
+
+def _entero(texto) -> int | None:
+    try:
+        return int(texto)
+    except (TypeError, ValueError):
+        return None
+
+
+def pantalla(args: Mapping[str, str], hoy: date, obtener_stod: Callable[[], FuenteStod]) -> Pantalla:
+    """Lista de solicitudes del rango con sus filtros. Las tarjetas y las opciones de gerente cuentan
+    todo el rango; la tabla, solo lo filtrado."""
+    desde, hasta = reglas.rango(args.get("desde"), args.get("hasta"), hoy)
+    inicio, fin = reglas.limites_utc(desde, hasta)
+    todas = (Solicitud.query.filter(Solicitud.recibido >= inicio, Solicitud.recibido < fin)
+             .order_by(Solicitud.recibido.desc(), Solicitud.id).all())
+
+    aviso_configuracion = None
+    try:
+        stod = obtener_stod()
+    except ConfiguracionIncompleta as exc:
+        stod, aviso_configuracion = _SinStod(), f"STOD de pruebas no está configurado ({exc})."
+    g = gerentes_de(todas, stod)
+    aviso = aviso_configuracion if g.aviso and aviso_configuracion else g.aviso
+
+    por_codigo: dict[int, dict] = {}
+    for s in todas:
+        if s.id in g.gerentes:
+            codigo, nombre = g.gerentes[s.id]
+            opcion = por_codigo.setdefault(codigo, {"codigo": codigo, "nombre": nombre, "generadas": 0, "pendientes": 0})
+            opcion["generadas" if s.id in g.vigentes else "pendientes"] += 1
+    opciones = sorted(por_codigo.values(), key=lambda o: o["nombre"])
+
+    estado = args.get("estado") if args.get("estado") in ("Aceptada", "Rechazada") else None
+    gerente = por_codigo.get(_entero(args.get("gerente")))
+    lista = [s for s in todas if not estado or s.estado == estado]
+    if gerente:
+        lista = [s for s in lista if g.gerentes.get(s.id, (None,))[0] == gerente["codigo"]]
+    lista = reglas.ordenar(lista)
+
+    return Pantalla(
+        desde=desde, hasta=hasta, estado=estado, gerente=gerente, opciones=opciones,
+        pagina=PaginaLista(lista, _entero(args.get("pagina")) or 1, POR_PAGINA),
+        conteos=reglas.contar_correos(todas), correos_tabla=reglas.correos_distintos(lista),
+        gerentes=g.gerentes, vigentes=g.vigentes, aviso=aviso)

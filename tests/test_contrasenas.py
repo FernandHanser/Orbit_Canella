@@ -15,7 +15,7 @@ from app.modulos.contrasenas import configuracion, consulta, reglas
 from app.modulos.contrasenas.stod import StodNoDisponible, StodPruebas
 from app.modulos.contrasenas.models import Solicitud
 
-from .conftest import crear_usuario
+from .conftest import contar_consultas, crear_usuario
 from .test_migraciones import app_vacia  # noqa: F401  (hub sin tablas: las crean las migraciones)
 
 INICIO = "/m/contrasenas/"
@@ -486,3 +486,95 @@ def test_sin_generadas_no_consulta_stod():
     stod = StodSimulado()
     consulta.gerentes_de([_solicitud(1, encabezado={"autorizador_codigo": 15, "autorizador_nombre": "ANA"})], stod)
     assert stod.consultas == []
+
+
+# ---------------------------------------------------------------- armado de la lista (RF-8, RF-9, RF-10)
+
+DIA = date(2026, 12, 1)   # 06:00 UTC del 01/12 a 06:00 UTC del 02/12
+
+
+def _guardar(ident, hora=15, estado="Aceptada", estado_contrasena="PENDIENTE", gerente=None, contrasena=None,
+             msg_id=None, dia=1):
+    encabezado = {"autorizador_codigo": gerente[0], "autorizador_nombre": gerente[1]} if gerente else None
+    validacion = {"stod": {"contrasena": contrasena, "serie": "A", "numero": ident}} if contrasena else None
+    db.session.add(Solicitud(
+        id=ident, msg_id=msg_id or f"M{ident}", remitente="p@x.test", asunto=f"Trámite {ident}",
+        recibido=datetime(2026, 12, dia, hora, 0), estado=estado, estado_contrasena=estado_contrasena,
+        propuesta=json.dumps({"encabezado": encabezado, "alertas": [], "lineas": []}) if encabezado else None,
+        validacion=json.dumps(validacion) if validacion else None))
+    db.session.commit()
+
+
+ANA, LUIS = (15, "ANA - COMPRAS"), (20, "LUIS - VENTAS")
+
+
+def _pantalla(stod=None, **args):
+    args.setdefault("desde", "2026-12-01")
+    args.setdefault("hasta", "2026-12-01")
+    return consulta.pantalla(args, hoy=DIA, obtener_stod=lambda: stod or StodSimulado())
+
+
+def test_lista_del_dia_con_conteos(app):
+    _guardar(1, msg_id="A#1"), _guardar(2, msg_id="A#2", estado="Rechazada"), _guardar(3, estado="Rechazada")
+    _guardar(4, dia=2, hora=7)   # 01:00 del 02/12 en Guatemala: otro día
+    p = _pantalla()
+    assert (p.desde, p.hasta) == (DIA, DIA)
+    assert sorted(s.id for s in p.pagina.items) == [1, 2, 3]
+    assert p.conteos == {"aceptados": 0, "rechazados": 1, "mixtos": 1} and p.correos_tabla == 2
+    assert p.aviso is None
+
+
+def test_filtro_por_estado(app):
+    _guardar(1), _guardar(2, estado="Rechazada")
+    assert [s.id for s in _pantalla(estado="Rechazada").pagina.items] == [2]
+    assert [s.id for s in _pantalla(estado="Aceptada").pagina.items] == [1]
+    assert len(_pantalla(estado="Otra cosa").pagina.items) == 2   # estado desconocido: sin filtro
+    assert _pantalla(estado="Rechazada").conteos == {"aceptados": 1, "rechazados": 1, "mixtos": 0}
+
+
+def test_opciones_de_gerente_con_generadas_y_pendientes(app):
+    _guardar(1, gerente=LUIS), _guardar(2, gerente=ANA)
+    _guardar(3, estado_contrasena="GENERADA", gerente=ANA, contrasena=900)
+    _guardar(4, estado="Rechazada")
+    stod = StodSimulado({900: dict(VIGENTE, Autorizador=15, AutorizadorNombre="ANA - COMPRAS")})
+    p = _pantalla(stod)
+    assert p.opciones == [{"codigo": 15, "nombre": "ANA - COMPRAS", "generadas": 1, "pendientes": 1},
+                          {"codigo": 20, "nombre": "LUIS - VENTAS", "generadas": 0, "pendientes": 1}]
+
+
+def test_filtro_por_gerente_y_combinado_con_estado(app):
+    _guardar(1, gerente=LUIS), _guardar(2, gerente=ANA), _guardar(3, estado="Rechazada")
+    assert [s.id for s in _pantalla(gerente="15").pagina.items] == [2]
+    assert _pantalla(gerente="15").gerente["nombre"] == "ANA - COMPRAS"
+    assert _pantalla(gerente="15", estado="Rechazada").pagina.items == []
+    p = _pantalla(gerente="99")   # gerente que no está en el rango: se ignora, como en el prototipo
+    assert p.gerente is None and len(p.pagina.items) == 3
+
+
+def test_paginacion(app):
+    for i in range(1, 21):
+        _guardar(i, hora=8 + i % 12)
+    assert (len(_pantalla().pagina.items), _pantalla(pagina="2").pagina.page) == (15, 2)
+    assert len(_pantalla(pagina="2").pagina.items) == 5
+    assert _pantalla(pagina="99").pagina.page == 2
+
+
+def test_las_consultas_a_la_base_no_crecen_con_las_filas(app):
+    for i in range(1, 4):
+        _guardar(i, gerente=ANA)
+    with contar_consultas() as pocas:
+        _pantalla()
+    for i in range(4, 40):
+        _guardar(i, gerente=ANA, estado_contrasena="GENERADA", contrasena=900 + i)
+    with contar_consultas() as muchas:
+        _pantalla()
+    assert muchas[0] == pocas[0]
+
+
+def test_sin_configuracion_de_stod_avisa_cual_falta_y_no_se_conecta(app):
+    _guardar(1, estado_contrasena="GENERADA", gerente=ANA, contrasena=900)
+
+    def sin_configurar():
+        raise configuracion.ConfiguracionIncompleta("Faltan variables en .env: CONTRASENAS_STOD_BASE")
+    p = consulta.pantalla({"desde": "2026-12-01"}, hoy=DIA, obtener_stod=sin_configurar)
+    assert "CONTRASENAS_STOD_BASE" in p.aviso and p.gerentes == {}

@@ -56,7 +56,7 @@ Reglas:
 
 ## Pantallas
 
-- [ ] **T7** — Armado de la lista · RF: RF-8, RF-9, RF-10
+- [x] **T7** — Armado de la lista · RF: RF-8, RF-9, RF-10
   - `consulta.pantalla`: filtros por estado y gerente, opciones de gerente con generadas y pendientes, y paginación.
   - Hecho cuando hay pruebas de cada filtro y sus combinaciones, de los números de cada gerente, y de que `contar_consultas` no crece con las filas.
 - [ ] **T8** — Pantalla de la lista y su registro · RF: RF-4 a RF-12, RF-18, RF-20
