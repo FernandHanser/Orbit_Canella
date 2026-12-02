@@ -187,3 +187,90 @@ plan:** cada interruptor se enciende con la autorización del responsable, como 
 | Doble grabación en STOD durante el corte | Prototipo apagado antes de la tarea, `UPDATE` condicional (C3) y revalidación en STOD antes de grabar |
 | Instalación de `torch` y Crystal en el 70 bajo SYSTEM | Se verifica en la fase 0, antes de escribir código que dependa de eso |
 | Dos escritores sobre `CONTRASENAS_*` | El panel del prototipo se apaga en la fase 6 junto con el robot |
+
+---
+
+## 7. Lo apagado y las conexiones: pruebas y producción
+
+Inventario del 02/12/2026, **verificado** contra el `.env` de pruebas del prototipo (el que se usa),
+su plantilla `.env.produccion`, STOD de pruebas y el código. Aquí no van usuarios, contraseñas ni
+direcciones de correo: viven en los `.env`, que no se versionan.
+
+### 7.1 Qué puede afectar la vida real hoy
+
+| Pieza | Estado | Verificado |
+|---|---|---|
+| Robot y panel del prototipo | **Apagados** desde el 02/12/2026 a las 09:00. Nadie lee el buzón ni graba en STOD | Sin proceso ni tarea programada; puerto 5002 cerrado en el equipo y en el .70; último registro en `CONTRASENAS_SOLICITUDES` a las 09:00 |
+| Módulo `contrasenas` de ORBIT | **Solo lectura** y sin publicar (rama `feature/contrasenas-consulta`) | Ninguna ruta acepta cambios (prueba `test_ninguna_ruta_acepta_cambios`) |
+| Lo único que escribe el módulo | Sus eventos de consulta en el log central | Spec 001, RF-17 y RF-18 |
+| Al arrancar ORBIT con el módulo contra la base compartida | El núcleo lo anota en el catálogo de módulos (sin usuarios). Para quien no tenga el código aparece como «sin código»; no borra nada | `app/core/catalogo.py` |
+| Migración `03faba6c56e6` | **Sin aplicar.** La base sigue en `c2e8b5a41f07` | Tabla `alembic_version` |
+
+### 7.2 Interruptores del prototipo
+
+Todo lo que sale hacia afuera o graba está detrás de un interruptor. En ORBIT pasarán a llamarse
+`CONTRASENAS_*`, con los mismos valores por defecto (apagados).
+
+| Interruptor | Qué hace si se enciende | Pruebas (`.env` en uso) | Plantilla de producción |
+|---|---|---|---|
+| `NOTIFICACIONES_MODO` | Interruptor general de correos hacia afuera: `log` no envía nada, `prueba` desvía todo a una dirección de prueba, `produccion` envía a los destinatarios reales | `log` | `log` |
+| `NOTIFICACIONES_CORREO_PRUEBA` | Dirección a la que se desvía todo en modo `prueba` | **No está:** el modo `prueba` no tendría a quién enviar | Definida |
+| `AVISOS_PROVEEDOR` | Avisos de rechazo al proveedor (monto, NIT, duplicados…) | Vacío: ninguno | Vacío |
+| `ENVIAR_CONTRASENA_PROVEEDOR` | Correo de la contraseña al proveedor, como STOD | `false` | `false` |
+| `CORREO_MOVER_GENERADOS` | Mueve en el buzón real los correos ya generados | `false` | `false` |
+| `CORREO_MARCAR_LEIDOS` | Marca como leídos los correos en el buzón real | `false` | `false` |
+| `CORREO_DESDE` | Desde cuándo se leen correos | `2026-11-05T08:12` | `PENDIENTE_FECHA_DE_SALIDA` |
+| `STOD_GRABAR_CONTRASENAS` | Graba P1/P2 en STOD al pulsar Aceptar | `true` (STOD de pruebas) | `false` |
+| `EMISION_AUTOMATICA` y `_MAX_POR_DIA` | Graba sola, sin Aceptar, la contraseña sin alertas | `true`, 30 por día (STOD de pruebas) | `false`, 30 |
+| `STORAGE_PRODUCCION_ACTIVA` | Guarda los documentos en la carpeta de producción | `false` | `false` |
+
+### 7.3 Mapa de conexiones
+
+| Sistema | En pruebas (hoy) | En producción | Acceso | Qué toca |
+|---|---|---|---|---|
+| **Buzón de Tesorería** (OWA, `owa.canella.com.gt`) | **El buzón real** de Tesorería | El mismo (la plantilla no lo cambia). El buzón oficial de proveedores sigue pendiente | Lectura. Mover y marcar están apagados | Correos de los proveedores |
+| **SMTP** (`srv-ex2010`, remitente `stod@`) | Bloqueado por `NOTIFICACIONES_MODO=log` | El mismo | Envío | Avisos y contraseñas al proveedor |
+| **STOD** (`STOD_SAPBONE`) | **Pruebas:** SRV-DESAIT5, 128.1.200.70 | **Producción:** 128.1.200.180. El login del robot no existe allí (Login failed 18456) | Lectura y, en pruebas, escritura con 4 procedimientos | Ver 7.4 |
+| **SAP Business One** (servidores vinculados según `CPRO_Empresa` de STOD) | **SAP de producción:** CANELLA en 128.1.200.167 `SBO_CANELLA`, el mismo que usa Expedientes. TALLER, SCR y VESA en 128.1.200.74; MAQUIPOS e INVERCA en 128.1.200.85 | El que diga `CPRO_Empresa` de STOD de producción (por confirmar que sea el mismo) | **Solo lectura:** `OPOR`, `POR1`, `OVPM`, `OPCH`, `PCH1`, `OCRD`, `OCTG`, `OUSR`, `OUDP` | OC, pagos, facturas, condiciones de pago y quién hizo la OC |
+| **Formatos Crystal** (`.rpt`) | La carpeta de **STOD de producción** (servidor 128.1.200.180, sitio `STODNET`) | La misma | Solo lectura (copia el `.rpt` si cambió) | PDF oficial de la contraseña y reporte por gerente |
+| **Carpeta de documentos** | Recurso `AUTOMATIZACION_CONTRASEÑAS` del 128.1.200.70 (y su temporal `_T`) | Unidad `F$\Contraseñas` del 128.1.200.171 (apagada) | Escritura | Facturas, OC y PDF de cada trámite |
+| **AUTOMATE_CANELLA** (tablas `CONTRASENAS_*`) | 128.1.200.70, la base que comparten ORBIT y el prototipo | Servidor pendiente (`PENDIENTE_SERVIDOR_AUTOMATE_PRODUCCION`) | Lectura y escritura | Solicitudes, autorizadores, anulaciones… |
+| **Microsoft Graph** | Código sin uso (hallazgo M2) | No aplica | — | — |
+| **Módulo `contrasenas` de ORBIT** | STOD de pruebas (`CONTRASENAS_STOD_*`) y `CONTRASENAS_SOLICITUDES` | Se decide al pasar a producción | **Solo lectura** | Gerente vigente y su nombre; las solicitudes |
+
+### 7.4 Qué graba el prototipo en STOD de pruebas
+
+Leído del texto de cada procedimiento el 02/12/2026 (`OBJECT_DEFINITION`, sin ejecutarlos):
+
+| Procedimiento | Escribe en | ¿Toca SAP u otra base? |
+|---|---|---|
+| `CPRO_InsertarContrasenasP1` | `CPRO_ContrasenasMaestro`, `CPRO_Parametros` y `CONT_Parametros` (numeración) | No |
+| `CPRO_InsertarContrasenasP2` | `CPRO_ContrasenasDetalle` | No |
+| `CPRO_AnularContrasenas` | `CPRO_ContrasenasMaestro` | No |
+| `CPRO_CambiarAutorizador` | `CPRO_ContrasenasMaestro` | No |
+
+Esas cuatro tablas **no tienen disparadores**. Las 224 contraseñas que generó el prototipo existen
+solo en STOD de pruebas: no son compromisos de pago reales.
+
+### 7.5 Lo que en «pruebas» ya es producción
+
+1. **El buzón es el real de Tesorería.** Hoy solo se lee; encender `CORREO_MOVER_GENERADOS` o `CORREO_MARCAR_LEIDOS` cambia el buzón que usa la gente.
+2. **SAP es el de producción.** Solo se lee, pero las consultas cargan el SAP real.
+3. **Los formatos Crystal se leen del servidor de STOD de producción.**
+4. **`NOTIFICACIONES_MODO` es lo único que impide que salgan correos reales.** En pruebas no hay dirección de desvío definida.
+
+### 7.6 Lista para pasar a producción
+
+Cada punto requiere la autorización del responsable. Nada de esto se hace dentro de la spec 001.
+
+| # | Qué cambia | Quién |
+|---|---|---|
+| 1 | Login del robot en STOD de producción (128.1.200.180), con permiso solo de ejecución sobre los 4 procedimientos | TI/DBA |
+| 2 | Conexión a STOD de producción y candado de grabación apuntando a producción | Desarrollo, con autorización |
+| 3 | Confirmar que `CPRO_Empresa` de producción apunta a los mismos SAP | TI/DBA |
+| 4 | Buzón oficial y `CORREO_DESDE` con la fecha de salida | TI y Tesorería |
+| 5 | Correos al proveedor: `NOTIFICACIONES_MODO`, `AVISOS_PROVEEDOR`, `ENVIAR_CONTRASENA_PROVEEDOR` | Tesorería |
+| 6 | Carpeta de producción: `STORAGE_PRODUCCION_ACTIVA` y permisos de la cuenta del servicio | TI |
+| 7 | Servidor de AUTOMATE_CANELLA de producción y sus migraciones | TI/DBA |
+| 8 | Cambios de los procedimientos del reporte por gerente en STOD de producción (`tools/stod_reporte_fecha_pago/` del prototipo) | DBA |
+| 9 | Emisión automática en producción | Decisión de Tesorería |
