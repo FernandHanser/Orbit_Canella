@@ -1,6 +1,6 @@
 # Plan de integración: Contraseñas de pago
 
-Estado: **auditado el 02/12/2026, sin implementar.** Reemplaza la versión del 24/09/2026, que se
+Estado: **fase 1 implementada (consulta de solicitudes, [spec 001](../specs/001-contrasenas-consulta/spec.md)), sin publicar.** Auditado el 02/12/2026. Reemplaza la versión del 24/09/2026, que se
 basaba en un prototipo mucho más chico (hoy graba en STOD, emite solo y genera el PDF oficial).
 Fuente: prototipo `AUTOMATIZACION_CONTRASEÑAS`, commit `6e6193b` (01/12/2026) más cambios sin
 commit en `ocr_service.py`, `contrasena_service.py` y sus pruebas. Lo común a los módulos está en
@@ -156,7 +156,7 @@ STOD ni lee el buzón real hasta la fase 6.**
 | Fase | Contenido | Hecho cuando | Tamaño |
 |---|---|---|---|
 | **0. Preparación** (sin código) | Confirmar las decisiones de la sección 5. Commit de los cambios pendientes del prototipo, y fijar ese commit como la versión que se traslada. Confirmar en el 70 el runtime de Crystal, el espacio para `torch` y el acceso de SYSTEM a la carpeta de contraseñas | Decisiones anotadas en [PLAN_DE_TRABAJO.md](PLAN_DE_TRABAJO.md) | S |
-| **1. Esqueleto y datos** | Módulo, niveles, modelos que adoptan las tablas, migración y una pantalla de trámites **de solo lectura** con los datos reales del prototipo | Juego mínimo de AGREGAR_MODULO.md §9 y la migración probada en SQLite con las tablas ya creadas y sin ellas | M |
+| **1. Esqueleto y datos** ✅ spec 001 | Módulo, niveles, modelos que adoptan las tablas, migración y una pantalla de trámites **de solo lectura** con los datos reales del prototipo | Juego mínimo de AGREGAR_MODULO.md §9 y la migración probada en SQLite con las tablas ya creadas y sin ellas | M |
 | **2. Lógica trasladada** | `servicios/` (extracción, conciliación, propuesta, fecha de cheque, emisión), copiados con sus pruebas unitarias adaptadas a los fixtures del hub | Las ~594 pruebas pasan en ORBIT | L |
 | **3. Adaptadores** | Buzón, STOD (lectura), carpeta y Crystal, con `Protocol` y simulados. Se corrigen **C2** (nombres de adjuntos) y **A6** (sin respaldo local silencioso) | Pruebas de nombres maliciosos, de STOD caído y de carpeta no disponible | M |
 | **4. Tarea `procesar`** | Un correo de principio a fin, con la ejecución exclusiva y logs del hub, y sin commits propios salvo el de `GRABANDO` (documentado) | Pruebas de proceso de correo trasladadas y una ejecución en el tablero de ejecuciones | M |

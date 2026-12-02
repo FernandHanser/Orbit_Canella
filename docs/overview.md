@@ -32,7 +32,7 @@ ORBIT es el hub web de las automatizaciones contables de Canella:
 | `app/modulos/corte_caja/` | Recibe por correo los cortes de caja, los archiva en la carpeta de red y arma el cuadre mensual | [PLAN_INTEGRACION_CORTE_DE_CAJA.md](PLAN_INTEGRACION_CORTE_DE_CAJA.md) |
 | `app/modulos/expedientes_seguros/` | Expedientes de seguros del Taller: datos de SAP, visor, paquete y envío por correo | [PLAN_EXPEDIENTES_SEGUROS.md](PLAN_EXPEDIENTES_SEGUROS.md) |
 | `app/modulos/ejemplo/` | Módulo de referencia para crear módulos nuevos | [AGREGAR_MODULO.md](AGREGAR_MODULO.md) |
-| (pendiente) `contrasenas` | Contraseñas de pago. Hoy es un prototipo aparte | [PLAN_INTEGRACION_CONTRASENAS.md](PLAN_INTEGRACION_CONTRASENAS.md) |
+| `app/modulos/contrasenas/` | Contraseñas de pago: consulta de las solicitudes del prototipo, con el gerente vigente de STOD de pruebas (solo lectura). El procesamiento sigue pendiente | [PLAN_INTEGRACION_CONTRASENAS.md](PLAN_INTEGRACION_CONTRASENAS.md) |
 
 ## Flujo principal
 
@@ -47,7 +47,7 @@ ORBIT es el hub web de las automatizaciones contables de Canella:
 
 | Sistema | Tipo | Dónde se usa |
 |---|---|---|
-| STOD (SQL Server) | Lectura | `app/integraciones/stod.py`: inicio de sesión y validación de usuarios |
+| STOD (SQL Server) | Lectura | • `app/integraciones/stod.py`: inicio de sesión y validación de usuarios (producción)<br>• `contrasenas/stod.py`: gerente vigente de las contraseñas (pruebas) |
 | SAP (SQL Server) | Lectura | `expedientes_seguros` |
 | AUTOMATE_CANELLA (SQL Server, 128.1.200.70) | Lectura y escritura | Base propia del hub. La **comparten** los equipos de desarrollo y el servidor de pruebas, y las migraciones solo las aplica el responsable |
 | Exchange (EWS) | Lectura y escritura | `corte_caja`: lee el buzón, mueve correos y responde los rechazos |
@@ -64,5 +64,5 @@ ORBIT es el hub web de las automatizaciones contables de Canella:
 
 ## Historial de specs
 
-Ver [specs/](../specs/). Todavía no hay ninguna: SDD se adopta el 02/12/2026. Lo anterior a esa
+Ver [specs/](../specs/). Última: [`001-contrasenas-consulta`](../specs/001-contrasenas-consulta/spec.md). SDD se adopta el 02/12/2026. Lo anterior a esa
 fecha está documentado en las guías de cada módulo.

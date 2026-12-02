@@ -80,7 +80,7 @@ Reglas:
 
 ## Configuración y documentación
 
-- [ ] **T12** — Variables, despliegue y guías · RF: —
+- [x] **T12** — Variables, despliegue y guías · RF: —
   - `.env.example` con `CONTRASENAS_STOD_*` sin valores.
   - `scripts/despliegue.psd1` → `Env` con el servidor y la base de STOD de pruebas, sin secretos.
   - Sección en `docs/GLOSARIO.md`.
