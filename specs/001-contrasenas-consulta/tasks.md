@@ -74,7 +74,7 @@ Reglas:
     - Ninguna ruta acepta POST (405).
     - Con Supervisa no aparece ningún botón de acción.
     - Un `volver` a otro sitio regresa al inicio del módulo.
-- [ ] **T11** — Prueba en navegador · RF: RF-5, RF-8, RF-12
+- [x] **T11** — Prueba en navegador · RF: RF-5, RF-8, RF-12
   - `tests/e2e/test_contrasenas.py`: abrir la lista, filtrar por fecha y estado, abrir un detalle y volver con los filtros.
   - Hecho cuando: `python -m pytest --e2e tests/e2e` pasa.
 
