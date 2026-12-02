@@ -11,6 +11,10 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from datetime import date, datetime, time, timedelta, timezone
+
+# Guatemala no tiene horario de verano: la diferencia con UTC es fija (igual que en corte_caja).
+ZONA_GUATEMALA = timezone(timedelta(hours=-6))
 
 # Minuta con Tesorería del 27/11/2026 (confirmado el 30/11): solo las contraseñas con condición de pago
 # CONTADO u 8 días se revisan a mano; las demás se crean automáticamente.
@@ -139,3 +143,65 @@ def tipo_emision_de(propuesta_texto, validacion_texto):
     if estado_actual == "REVISAR" and correcciones.get("revisado"):
         return "MANUAL", "Tenía alertas que se marcaron como revisadas: se crea con Aceptar."
     return tipo_emision(p, estado_actual)
+
+
+# ---------------------------------------------------------------- lista: rango, orden y conteos
+# Mismo comportamiento que el panel del prototipo (dashboard y _rango_panel en panel_views.py).
+
+def hoy_guatemala(ahora_utc: datetime | None = None) -> date:
+    ahora = (ahora_utc or datetime.now(timezone.utc).replace(tzinfo=None)).replace(tzinfo=timezone.utc)
+    return ahora.astimezone(ZONA_GUATEMALA).date()
+
+
+def _fecha(texto: str | None, hoy: date) -> date:
+    try:
+        return date.fromisoformat(texto or "")
+    except ValueError:
+        return hoy
+
+
+def rango(desde: str | None, hasta: str | None, hoy: date) -> tuple[date, date]:
+    """Fechas del filtro: sin fecha o con una inválida, hoy; si vienen al revés, se intercambian."""
+    d, h = _fecha(desde, hoy), _fecha(hasta, hoy)
+    return (h, d) if d > h else (d, h)
+
+
+def limites_utc(desde: date, hasta: date) -> tuple[datetime, datetime]:
+    """``[inicio, fin)`` en UTC sin zona, como se guarda la llegada del correo, para los días completos
+    de Guatemala entre ``desde`` y ``hasta``."""
+    def utc(dia: date) -> datetime:
+        return datetime.combine(dia, time.min, ZONA_GUATEMALA).astimezone(timezone.utc).replace(tzinfo=None)
+    return utc(desde), utc(hasta + timedelta(days=1))
+
+
+def a_hora_local(utc: datetime) -> datetime:
+    return utc.replace(tzinfo=timezone.utc).astimezone(ZONA_GUATEMALA).replace(tzinfo=None)
+
+
+def ordenar(solicitudes):
+    """Por día de llegada, del más reciente al más antiguo; dentro de cada día las que ya tienen la
+    contraseña generada van al final, porque ya están completas."""
+    def clave(s):
+        local = a_hora_local(s.recibido)
+        return (-local.date().toordinal(), s.estado_contrasena == "GENERADA", -local.timestamp())
+    return sorted(solicitudes, key=clave)
+
+
+def _correo(msg_id: str) -> str:
+    """Un correo con varias contraseñas tiene una solicitud por cada una: ``<id del correo>#OC-…``."""
+    return msg_id.split("#")[0]
+
+
+def contar_correos(solicitudes) -> dict[str, int]:
+    """Las tarjetas cuentan correos: aceptado si todas sus solicitudes se aceptaron, rechazado si ninguna;
+    el resto (unas aceptadas y otras no) es mixto."""
+    estados: dict[str, set[str]] = {}
+    for s in solicitudes:
+        estados.setdefault(_correo(s.msg_id), set()).add(s.estado)
+    aceptados = sum(1 for e in estados.values() if e == {"Aceptada"})
+    rechazados = sum(1 for e in estados.values() if "Aceptada" not in e)
+    return {"aceptados": aceptados, "rechazados": rechazados, "mixtos": len(estados) - aceptados - rechazados}
+
+
+def correos_distintos(solicitudes) -> int:
+    return len({_correo(s.msg_id) for s in solicitudes})

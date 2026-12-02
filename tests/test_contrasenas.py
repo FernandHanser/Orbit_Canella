@@ -3,7 +3,8 @@
 Nunca se conectan a STOD, a la base compartida ni a la carpeta de red: SQLite temporal y STOD simulado.
 """
 import json
-from datetime import datetime
+from datetime import date, datetime
+from types import SimpleNamespace
 
 import pytest
 from flask_migrate import downgrade, upgrade
@@ -234,3 +235,66 @@ def test_json_ilegible_se_lee_como_vacio(texto):
 
 def test_normal_quita_tildes_y_signos():
     assert reglas.normal("  8 días, ¡Ya!  ") == "8 DIAS YA"
+
+
+# ---------------------------------------------------------------- rango, orden y conteos (RF-4, RF-5, RF-7, RF-11)
+
+HOY = date(2026, 12, 2)
+
+
+@pytest.mark.parametrize("desde, hasta, esperado", [
+    (None, None, (HOY, HOY)),                                   # sin fechas: hoy (RF-4)
+    ("2026-11-28", "2026-12-01", (date(2026, 11, 28), date(2026, 12, 1))),
+    ("2026-12-01", "2026-11-28", (date(2026, 11, 28), date(2026, 12, 1))),   # al revés: se intercambian
+    ("no-es-fecha", "2026-02-31", (HOY, HOY)),                  # fechas inválidas, se toma hoy
+    ("2026-11-30", "", (date(2026, 11, 30), HOY)),
+])
+def test_rango_de_fechas(desde, hasta, esperado):
+    assert reglas.rango(desde, hasta, HOY) == esperado
+
+
+def test_el_rango_cubre_los_dias_completos_de_guatemala_en_utc():
+    assert reglas.limites_utc(date(2026, 12, 1), date(2026, 12, 1)) == (
+        datetime(2026, 12, 1, 6, 0), datetime(2026, 12, 2, 6, 0))
+
+
+def test_borde_de_medianoche():
+    # 05:59 UTC del 02/12 son las 23:59 del 01/12 en Guatemala: es del día 01/12.
+    inicio, fin = reglas.limites_utc(date(2026, 12, 1), date(2026, 12, 1))
+    recibido = datetime(2026, 12, 2, 5, 59)
+    assert inicio <= recibido < fin
+    assert reglas.a_hora_local(recibido) == datetime(2026, 12, 1, 23, 59)
+    assert reglas.hoy_guatemala(datetime(2026, 12, 2, 5, 59)) == date(2026, 12, 1)
+
+
+def _s(ident, recibido, estado_contrasena=None, msg_id=None, estado="Aceptada"):
+    return SimpleNamespace(id=ident, recibido=recibido, estado_contrasena=estado_contrasena,
+                           msg_id=msg_id or f"M{ident}", estado=estado)
+
+
+def test_orden_por_dia_y_las_generadas_al_final_de_cada_dia():
+    filas = [
+        _s(1, datetime(2026, 12, 1, 15, 0), "GENERADA"),
+        _s(2, datetime(2026, 12, 1, 14, 0)),
+        _s(3, datetime(2026, 12, 2, 16, 0), "GENERADA"),
+        _s(4, datetime(2026, 12, 2, 15, 0), "PENDIENTE"),
+        _s(5, datetime(2026, 12, 2, 17, 0)),
+        _s(6, datetime(2026, 12, 2, 5, 0)),   # 23:00 del 01/12 en Guatemala: es del día 01/12
+    ]
+    assert [f.id for f in reglas.ordenar(filas)] == [5, 4, 3, 6, 2, 1]
+
+
+def test_cuenta_correos_y_no_solicitudes():
+    filas = [
+        _s(1, None, msg_id="A#OC-1"), _s(2, None, msg_id="A#OC-2"),                     # aceptado
+        _s(3, None, msg_id="B", estado="Rechazada"),                                    # rechazado
+        _s(4, None, msg_id="C#OC-1", estado="Rechazada"), _s(5, None, msg_id="C#OC-2", estado="Rechazada"),
+        _s(6, None, msg_id="D#OC-1"), _s(7, None, msg_id="D#OC-2", estado="Rechazada"),  # mixto
+    ]
+    assert reglas.contar_correos(filas) == {"aceptados": 1, "rechazados": 2, "mixtos": 1}
+    assert reglas.correos_distintos(filas) == 4
+
+
+def test_sin_solicitudes_los_conteos_son_cero():
+    assert reglas.contar_correos([]) == {"aceptados": 0, "rechazados": 0, "mixtos": 0}
+    assert reglas.correos_distintos([]) == 0

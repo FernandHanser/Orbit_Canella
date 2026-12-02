@@ -34,7 +34,7 @@ Reglas:
 - [x] **T3** — Copiar las reglas puras del prototipo · RF: RF-20
   - `json_cargar`, `normal`, `nivel`, `estado`, `exigir_forma_de_pago`, `condiciones_manuales`, `tipo_emision`, `estado_propuesta` y `tipo_emision_de`.
   - Hecho cuando: los casos de esas funciones en `test_contrasena_propuesta.py` del prototipo, trasladados, pasan sin cambiar ningún resultado esperado.
-- [ ] **T4** — Rango de fechas, orden y conteo de correos · RF: RF-4, RF-5, RF-7, RF-11
+- [x] **T4** — Rango de fechas, orden y conteo de correos · RF: RF-4, RF-5, RF-7, RF-11
   - Hecho cuando hay pruebas de:
     - Hoy por defecto, fecha inválida e intercambio desde > hasta.
     - Borde de medianoche (UTC contra hora de Guatemala).
