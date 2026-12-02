@@ -11,7 +11,7 @@ from flask_migrate import downgrade, upgrade
 from sqlalchemy import inspect, text
 
 from app.extensions import db
-from app.modulos.contrasenas import configuracion, reglas
+from app.modulos.contrasenas import configuracion, consulta, reglas
 from app.modulos.contrasenas.stod import StodNoDisponible, StodPruebas
 from app.modulos.contrasenas.models import Solicitud
 
@@ -398,3 +398,91 @@ def test_si_stod_no_responde_el_error_es_claro_y_sin_datos_tecnicos(config_stod)
         stod.contrasenas_actuales([1])
     assert str(error.value) == "No se pudo consultar STOD de pruebas."
     assert "secreta" not in str(error.value) and "ODBC" not in str(error.value)
+
+
+# ---------------------------------------------------------------- gerente de cada solicitud (RF-9, RF-10, RF-19)
+
+class StodSimulado:
+    """Doble de FuenteStod: contraseñas vigentes y autorizadores por empresa, o caído."""
+
+    def __init__(self, contrasenas=None, autorizadores=None, caido=False):
+        self.contrasenas, self.por_empresa, self.caido = contrasenas or {}, autorizadores or {}, caido
+        self.consultas = []
+
+    def contrasenas_actuales(self, ids):
+        ids = list(ids)
+        self.consultas.append(("contrasenas", ids))
+        if self.caido:
+            raise StodNoDisponible("No se pudo consultar STOD de pruebas.")
+        return {i: self.contrasenas[i] for i in ids if i in self.contrasenas}
+
+    def autorizadores(self, id_empresa):
+        self.consultas.append(("autorizadores", id_empresa))
+        if self.caido:
+            raise StodNoDisponible("No se pudo consultar STOD de pruebas.")
+        return self.por_empresa.get(id_empresa, [])
+
+
+def _solicitud(ident, estado="Aceptada", estado_contrasena="PENDIENTE", encabezado=None, validacion=None):
+    propuesta = {"encabezado": encabezado, "alertas": [], "lineas": []} if encabezado is not None else None
+    return SimpleNamespace(id=ident, estado=estado, estado_contrasena=estado_contrasena,
+                           propuesta=json.dumps(propuesta) if propuesta else None,
+                           validacion=json.dumps(validacion) if validacion else None)
+
+
+def _generada(ident, contrasena):
+    return _solicitud(ident, estado_contrasena="GENERADA", encabezado={"autorizador_codigo": 15},
+                      validacion={"stod": {"contrasena": contrasena, "serie": "A", "numero": 1}})
+
+
+VIGENTE = {"Contrasena": 900, "Estado": "P ", "Autorizador": 20, "AutorizadorNombre": "LUIS PAZ - VENTAS"}
+
+
+def test_generada_toma_el_gerente_vigente_en_stod():
+    r = consulta.gerentes_de([_generada(1, 900)], StodSimulado({900: VIGENTE}))
+    assert r.gerentes == {1: (20, "LUIS PAZ - VENTAS")} and r.vigentes == {1: VIGENTE} and r.aviso is None
+
+
+def test_generada_anulada_en_stod_no_tiene_gerente():
+    anulada = dict(VIGENTE, Estado="A")
+    r = consulta.gerentes_de([_generada(1, 900), _generada(2, 901)], StodSimulado({900: anulada}))
+    assert r.gerentes == {} and r.vigentes == {}
+
+
+def test_pendiente_usa_el_gerente_de_la_propuesta():
+    s = _solicitud(1, encabezado={"autorizador_codigo": 15, "autorizador_nombre": " ana lopez - compras "})
+    stod = StodSimulado()
+    assert consulta.gerentes_de([s], stod).gerentes == {1: (15, "ANA LOPEZ - COMPRAS")}
+    assert stod.consultas == []
+
+
+def test_gerente_elegido_por_quien_valida_busca_su_nombre_en_stod():
+    s = _solicitud(1, encabezado={"autorizador_codigo": 15, "autorizador_nombre": "ANA", "id_empresa": 3},
+                   validacion={"correcciones": {"autorizador_codigo": 20}})
+    stod = StodSimulado(autorizadores={3: [{"Autorizador": 20, "Nombre": "Luis Paz - Ventas "}]})
+    assert consulta.gerentes_de([s], stod).gerentes == {1: (20, "LUIS PAZ - VENTAS")}
+
+
+def test_si_no_encuentra_el_nombre_queda_con_su_codigo():
+    s = _solicitud(1, encabezado={"autorizador_codigo": 15, "id_empresa": 3},
+                   validacion={"correcciones": {"autorizador_codigo": 20}})
+    assert consulta.gerentes_de([s], StodSimulado()).gerentes == {1: (20, "AUTORIZADOR 20")}
+    assert consulta.gerentes_de([s], StodSimulado(caido=True)).gerentes == {1: (20, "AUTORIZADOR 20")}
+
+
+def test_rechazadas_y_sin_propuesta_no_tienen_gerente():
+    filas = [_solicitud(1, estado="Rechazada", encabezado={"autorizador_codigo": 15}), _solicitud(2)]
+    assert consulta.gerentes_de(filas, StodSimulado()).gerentes == {}
+
+
+def test_si_stod_no_responde_las_generadas_quedan_sin_gerente_y_se_avisa():
+    pendiente = _solicitud(2, encabezado={"autorizador_codigo": 15, "autorizador_nombre": "ANA"})
+    r = consulta.gerentes_de([_generada(1, 900), pendiente], StodSimulado(caido=True))
+    assert r.gerentes == {2: (15, "ANA")} and r.vigentes == {}
+    assert r.aviso == "No se pudo leer de STOD el gerente de las contraseñas generadas."
+
+
+def test_sin_generadas_no_consulta_stod():
+    stod = StodSimulado()
+    consulta.gerentes_de([_solicitud(1, encabezado={"autorizador_codigo": 15, "autorizador_nombre": "ANA"})], stod)
+    assert stod.consultas == []

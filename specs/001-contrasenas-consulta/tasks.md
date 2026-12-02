@@ -50,7 +50,7 @@ Reglas:
     - Un SQL que no es SELECT se rechaza.
     - 1,200 ids se consultan en 3 lotes.
     - Un fallo de conexión da un error propio sin datos técnicos.
-- [ ] **T6** — Gerente de cada solicitud · RF: RF-9, RF-10, RF-19
+- [x] **T6** — Gerente de cada solicitud · RF: RF-9, RF-10, RF-19
   - `gerentes_de`: generada vigente, anulada, pendiente con corrección, nombre buscado en STOD y «AUTORIZADOR <código>».
   - Hecho cuando hay pruebas de cada caso y de STOD caído: las generadas quedan sin gerente y hay aviso claro.
 
