@@ -1918,17 +1918,17 @@ def _acumulada(nit, factura):
                                     monto_esperado=1, monto_pendiente=0, estado="COMPLETA"))
 
 
-def test_rechazar_exige_motivo_y_libera_solo_sus_facturas(app, opera, validar):
+def test_rechazar_sin_motivo_y_libera_solo_sus_facturas(app, opera, validar):
     url = _pendiente()
+    assert 'name="motivo"' not in opera.get(url).get_data(as_text=True)
     for nit, factura in (("5596357-9", "928661614"), ("5596357-9", "928661615"), ("5596357-9", "otra"), ("111", "928661614")):
         _acumulada(nit, factura)
     db.session.commit()
-    assert "Escriba el motivo" in _accion(opera, url, "rechazar", motivo="  ")
-    html = _accion(opera, url, "rechazar", motivo="Factura con error")
+    html = _accion(opera, url, "rechazar")
     assert "facturas quedaron liberadas" in html
     s, v = _recargar()
-    assert (s.estado_contrasena, s.estado, s.motivo) == ("RECHAZADA", "Rechazada", "Rechazada al validar: Factura con error")
-    assert v["motivo_rechazo"] == "Factura con error" and v["usuario"] == "valida"
+    assert (s.estado_contrasena, s.estado, s.motivo) == ("RECHAZADA", "Rechazada", "Rechazada al validar.")
+    assert "motivo_rechazo" not in v and v["usuario"] == "valida"
     assert sorted(f.id_transaccion for f in FacturaAcumulada.query.all()) == ["111_928661614", "5596357-9_otra"]
 
 

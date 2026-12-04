@@ -380,3 +380,7 @@ puesto el sugerido por STOD (o el que ya tiene la persona) y se puede cambiar po
 está activo se conserva y se marca «(no activo en STOD)». Sin respuesta de STOD vuelve el campo de texto.
 
 **Mismo estándar en todo el módulo.** Todo lugar donde se elige un gerente usa esa lista desplegable (sin las sugerencias del navegador): Asignar, «Cambiar a otro gerente…» (el gerente actual aparece sin poder elegirse), cada persona, Empleados nuevos, Cambiar autorizador y la validación. Todas empiezan con «Elija el gerente…».
+
+**Rechazar sin motivo (04/12/2026).** En «Validar», Rechazar es solo un botón con su confirmación: no pide motivo.
+La solicitud queda con «Rechazada al validar.» y en su validación quedan quién y cuándo. Prueba:
+`test_rechazar_sin_motivo_y_libera_solo_sus_facturas`.
