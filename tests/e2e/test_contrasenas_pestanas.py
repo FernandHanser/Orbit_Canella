@@ -147,17 +147,13 @@ def test_autorizadores_asignar_desde_stod_y_quitar(page: Page, servidor, errores
     entrar(page, servidor.url, "qa_super")
     page.goto(f"{servidor.url}/m/contrasenas/autorizadores")
     page.locator("#a-persona").fill("Persona QA Pestañas")
-    page.locator("#a-gerente").fill("luis paz - ventas")
+    page.get_by_role("button", name="Asignar").click()
+    expect(page).to_have_url(re.compile(r"/autorizadores$"))   # sin gerente elegido, el navegador no deja enviar
+    page.get_by_label("Gerente autorizador en STOD").select_option("LUIS PAZ - VENTAS")
     page.get_by_role("button", name="Asignar").click()
     expect(page.get_by_text("Persona QA Pestañas quedó asignada a LUIS PAZ - VENTAS")).to_be_visible()
 
-    page.locator("#a-persona").fill("Otra QA")
-    page.locator("#a-gerente").fill("GERENTE INVENTADO")
-    page.get_by_role("button", name="Asignar").click()
-    expect(page.get_by_text("no es un autorizador activo en STOD")).to_be_visible()
-
-    _gerente(page, "LUIS PAZ - VENTAS").locator("summary").click()   # tras el error vuelve plegado
-    page.get_by_role("button", name="Quitar a Persona QA Pestañas").click()
+    page.get_by_role("button", name="Quitar a Persona QA Pestañas").click()   # su gerente quedó desplegado
     page.locator("#modal-confirmar").get_by_role("button", name="Sí, quitar").click()
     expect(page.get_by_role("button", name="Quitar a Persona QA Pestañas")).to_have_count(0)
 
@@ -241,3 +237,21 @@ def test_autorizadores_cambiar_el_gerente_de_una_persona_desde_la_lista(page: Pa
     page.locator("tr", has=lista).get_by_role("button", name="Guardar").click()
     expect(page.get_by_text("Asignación actualizada.")).to_be_visible()
     expect(_gerente(page, "LUIS PAZ - VENTAS", abierto=True).get_by_label("Gerente de QA Lista")).to_have_value("LUIS PAZ - VENTAS")
+
+
+def test_autorizadores_cambiar_todas_las_personas_a_otro_gerente_desde_la_lista(page: Page, servidor, errores_js, stod):
+    from app.extensions import db
+    from app.modulos.contrasenas.models import Autorizador
+    with servidor.app.app_context():
+        Autorizador.query.filter(Autorizador.persona.like("QA Mover%")).delete()
+        db.session.add(Autorizador(persona="QA Mover", gerente="ANA LOPEZ - COMPRAS"))
+        db.session.commit()
+    entrar(page, servidor.url, "qa_super")
+    page.goto(f"{servidor.url}/m/contrasenas/autorizadores")
+    _gerente(page, "ANA LOPEZ - COMPRAS").locator("summary").click()
+    lista = page.get_by_label("Nuevo gerente para las personas de ANA LOPEZ - COMPRAS")
+    expect(lista.locator("option", has_text="ANA LOPEZ - COMPRAS")).to_be_disabled()
+    lista.select_option("LUIS PAZ - VENTAS")
+    lista.locator("xpath=..").get_by_role("button", name="Cambiar").click()
+    expect(page.get_by_text("Gerente actualizado a LUIS PAZ - VENTAS.")).to_be_visible()
+    expect(_gerente(page, "LUIS PAZ - VENTAS", abierto=True).get_by_label("Gerente de QA Mover")).to_have_value("LUIS PAZ - VENTAS")
