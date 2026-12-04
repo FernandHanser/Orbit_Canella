@@ -1,0 +1,14 @@
+# Dependencias livianas del módulo contrasenas: las instala el servidor (requirements-contrasenas.txt) y también
+# las pruebas (requirements-dev.txt). El OCR con torch queda fuera: en las pruebas se simula.
+# pypdf arma el paquete de impresión; pypdfium2 + Pillow dibujan las miniaturas (sin Poppler);
+# fpdf2 escribe sobre la hoja las notas del lápiz.
+pypdf==6.19.0
+pypdfium2==5.13.0
+pillow==12.3.0
+fpdf2==2.8.9
+# Robot (spec 005): texto directo de los PDF, páginas a imagen (Poppler aparte en CONTRASENAS_POPPLER_DIR),
+# caché del OCR y buzón por OWA.
+pdf2image==1.17.0
+PyPDF2==3.0.1
+numpy==2.5.5
+exchangelib==5.6.0

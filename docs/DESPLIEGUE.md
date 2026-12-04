@@ -41,7 +41,7 @@ usan `C:\ORBIT`; cámbialas si el hub vive en otra carpeta.
    git clone -b main git@github.com:FernandHanser/Orbit_Canella.git C:\ORBIT
    cd C:\ORBIT
    python -m venv .venv
-   .venv\Scripts\python -m pip install -r requirements.txt -r requirements-corte_caja.txt -r requirements-expedientes_seguros.txt -r requirements-contrasenas.txt
+   .venv\Scripts\python -m pip install -r requirements.txt -r requirements-corte_caja.txt -r requirements-expedientes_seguros.txt -r requirements-contrasenas.txt   # incluye requirements-contrasenas-base.txt
    ```
 
 3. Crear `C:\ORBIT\.env` a partir de `.env.example`. Lo propio de producción:

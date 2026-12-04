@@ -1,3 +1,4 @@
 -r requirements.txt
 pytest==8.4.2
 -r requirements-expedientes_seguros.txt   # las pruebas del módulo generan PDF y miniaturas
+-r requirements-contrasenas-base.txt      # el robot de contraseñas; su OCR (torch) se simula en las pruebas
