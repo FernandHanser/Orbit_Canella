@@ -1185,6 +1185,10 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
     for e in oc_entries:
         if e.get("oc") and e["oc"] not in ocs_por_pdf.setdefault(e["pdf"], []):
             ocs_por_pdf[e["pdf"]].append(e["oc"])
+    # Hojas de OC (con su número) y los PDF que son parejas OC + factura: varias OC y una factura por cada OC
+    oc_de_hoja = {(e["pdf"], e["idx"]): e["oc"] for e in oc_entries if e.get("oc")}
+    pdfs_en_parejas = {pdf for pdf, ocs in ocs_por_pdf.items()
+                       if len(ocs) > 1 and len(ocs) == sum(1 for e in entradas_a_buscar if e["pdf"] == pdf)}
     # Texto de cada OC, para las OC que nombran su factura en los comentarios ("Comentarios:4EDC85AC-3110159251")
     texto_por_oc = {}
     for e in oc_entries:
@@ -1293,6 +1297,11 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
         elif match_segun_oc:
             oc_de_esta_factura = match_segun_oc.group(1)
             log.info(f"  🔗 Plan A: Factura vinculada a OC {oc_de_esta_factura} por campo 'SEGUN OC'")
+        elif (entrada["pdf"], entrada["idx"] - 1) in oc_de_hoja and entrada["pdf"] in pdfs_en_parejas:
+            # Plan B2: PDF de parejas intercaladas OC, factura, OC, factura… (Accesorios Ilimitados): la factura es
+            # de la OC de la hoja anterior. Solo si el PDF trae tantas facturas como OC; si no, el orden no prueba nada
+            oc_de_esta_factura = oc_de_hoja[(entrada["pdf"], entrada["idx"] - 1)]
+            log.info(f"  🔗 Plan B2: Factura vinculada a OC {oc_de_esta_factura} (la OC de la hoja anterior)")
         else:
             # Fallback: usar la OC global encontrada en los documentos OC
             # (después se intenta corregir por monto, ver Plan C)
