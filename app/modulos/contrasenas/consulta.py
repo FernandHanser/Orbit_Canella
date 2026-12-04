@@ -11,7 +11,7 @@ from datetime import date
 
 from app.core.paginacion import POR_PAGINA, PaginaLista
 
-from . import reglas
+from . import configuracion, reglas
 from .configuracion import ConfiguracionIncompleta
 from .models import Solicitud
 from .stod import FuenteStod, StodNoDisponible
@@ -99,6 +99,21 @@ class Pantalla:
     gerentes: dict[int, tuple[int, str]]
     vigentes: dict[int, dict]
     aviso: str | None
+    reportes: list[dict] = field(default_factory=list)
+
+
+def reportes_del_gerente(solicitudes, g: Gerentes, codigo: int) -> list[dict]:
+    """Un «Reporte del gerente» por empresa y moneda, sobre las fechas en que se grabaron sus contraseñas generadas
+    (como el paquete del gerente)."""
+    grupos: dict[tuple, list] = {}
+    for s in solicitudes:
+        fila = g.vigentes.get(s.id)
+        if fila and g.gerentes.get(s.id, (None,))[0] == codigo:
+            moneda = "$" if str(fila.get("Moneda") or "").strip() in ("$", "USD") else "Q"
+            fecha = fila.get("Fecha")
+            grupos.setdefault((fila.get("IdEmpresa") or 1, moneda), []).append(fecha.date() if hasattr(fecha, "date") else fecha)
+    return [{"empresa": empresa, "moneda": "USD" if moneda == "$" else "Q", "desde": min(f for f in fechas if f),
+             "hasta": max(f for f in fechas if f)} for (empresa, moneda), fechas in sorted(grupos.items()) if any(fechas)]
 
 
 def _gerentes_con_aviso(solicitudes, obtener_stod: Callable[[], FuenteStod]) -> tuple[Gerentes, str | None]:
@@ -170,7 +185,8 @@ def pantalla(args: Mapping[str, str], hoy: date, obtener_stod: Callable[[], Fuen
         desde=desde, hasta=hasta, estado=estado, gerente=gerente, opciones=opciones,
         pagina=PaginaLista(lista, _entero(args.get("pagina")) or 1, POR_PAGINA),
         conteos=reglas.contar_correos(todas), correos_tabla=reglas.correos_distintos(lista),
-        gerentes=g.gerentes, vigentes=g.vigentes, aviso=aviso)
+        gerentes=g.gerentes, vigentes=g.vigentes, aviso=aviso,
+        reportes=reportes_del_gerente(todas, g, gerente["codigo"]) if gerente else [])
 
 
 def control(args: Mapping[str, str], hoy: date) -> dict:
@@ -284,3 +300,153 @@ def asignar_gerente(usuario_sap: str, gerente: str, mapeo) -> str:
     persona = usuario_sap.rsplit(" - ", 1)[-1].strip() or usuario_sap.strip()
     db.session.add(Autorizador(persona=persona, gerente=gerente))
     return persona
+
+
+# ---------------------------------------------------------------- validación (como contrasena_service del prototipo)
+
+def validar_en_stod(lineas, ocs, nit, id_empresa, stod: FuenteStod) -> list[dict]:
+    """Alertas de facturas que ya tienen contraseña vigente y de OC con anticipo en SAP (solo lectura)."""
+    alertas = []
+    refs = {l["referencia"] for l in lineas if l.get("referencia")} | {l["referencia_stod"] for l in lineas if l.get("referencia_stod")}
+    for fila in stod.contrasenas_de_facturas(list(refs)):
+        contrasena = f"{fila['Serie']}-{fila['Numero']}" if fila.get("Serie") else f"ID {fila['Contrasena']}"
+        ref = next((l["referencia"] for l in lineas if fila["Referencia"] in (l.get("referencia"), l.get("referencia_stod"))
+                    or str(fila["Referencia"]).endswith("-" + str(l.get("referencia")))), fila["Referencia"])
+        if reglas.nit_limpio(fila.get("Proveedor")) == reglas.nit_limpio(nit):
+            alertas.append({"nivel": "bloqueo", "tipo": "duplicado", "referencia": ref,
+                            "mensaje": f"La factura {fila['Referencia']} ya tiene la contraseña {contrasena} (vigente)."})
+        else:
+            alertas.append({"nivel": "revisar", "tipo": "duplicado", "referencia": ref,
+                            "mensaje": f"La factura {fila['Referencia']} aparece en la contraseña {contrasena} de otro "
+                                       f"proveedor (NIT {fila.get('Proveedor')}); confirme que no es la misma."})
+    anticipos = stod.anticipos_de_ocs(ocs, id_empresa)
+    for oc in ocs:
+        for pago in anticipos.get(str(oc), []):
+            alertas.append({"nivel": "bloqueo", "tipo": "anticipo", "referencia": None,
+                            "mensaje": f"La OC {oc} ya tiene un anticipo en SAP (DocNum {pago['DocNum']}, total {pago['DocTotal']})."})
+    return alertas
+
+
+def revalidar_en_stod(propuesta: dict, stod: FuenteStod) -> dict:
+    """STOD pudo cambiar desde que se armó la propuesta: se vuelven a buscar duplicados y anticipos."""
+    import copy
+    p = copy.deepcopy(propuesta)
+    e = p["encabezado"]
+    if not e.get("id_empresa"):
+        return p
+    ocs = sorted({str(l["orden_compra"]) for l in p["lineas"] if l.get("orden_compra")})
+    p["alertas"] = [a for a in p["alertas"] if a.get("tipo") not in ("duplicado", "anticipo")]
+    p["alertas"].extend(validar_en_stod(p["lineas"], ocs, e.get("proveedor_nit"), e["id_empresa"], stod))
+    p["estado"] = reglas.estado(p["alertas"])
+    return p
+
+
+def aplicar_correcciones(propuesta: dict, correcciones: dict, stod: FuenteStod) -> tuple[dict, list[str]]:
+    """Lo que quien valida puede corregir: el autorizador (de la lista de STOD), la fecha de cheque y quitar
+    facturas. Los montos y números de factura nunca se cambian. Devuelve (propuesta corregida, errores)."""
+    import copy
+    from datetime import datetime as _dt
+    p = copy.deepcopy(propuesta)
+    errores = []
+    e = p["encabezado"]
+    for a in p["alertas"]:
+        a["nivel"] = reglas.nivel(a)
+    codigo = correcciones.get("autorizador_codigo")
+    if codigo and str(codigo) != str(e.get("autorizador_codigo") or ""):
+        try:
+            elegido = next((a for a in stod.autorizadores(e["id_empresa"]) if str(a["Autorizador"]) == str(codigo)), None) \
+                if e.get("id_empresa") else None
+        except StodNoDisponible:
+            elegido = False
+        if elegido is False:
+            errores.append("No se pudo consultar STOD para comprobar el autorizador elegido.")
+        elif not elegido:
+            errores.append("El autorizador elegido no es un autorizador activo en STOD.")
+        else:
+            e["autorizador_codigo"], e["autorizador_nombre"] = elegido["Autorizador"], elegido["Nombre"].strip()
+            p["alertas"] = [a for a in p["alertas"] if a.get("tipo") != "autorizador"]
+    fecha = correcciones.get("fecha_cheque")
+    if fecha and fecha != e.get("fecha_cheque"):
+        try:
+            _dt.strptime(fecha, "%Y-%m-%d")
+            e["fecha_cheque"] = fecha
+            p["alertas"] = [a for a in p["alertas"] if a.get("tipo") != "fecha_cheque"]
+        except ValueError:
+            errores.append("La fecha de cheque no es válida.")
+    quitar = set(correcciones.get("lineas_quitadas") or [])
+    if quitar:
+        p["lineas"] = [l for l in p["lineas"] if l["referencia"] not in quitar]
+        p["alertas"] = [a for a in p["alertas"] if not (a.get("referencia") and a["referencia"] in quitar)]
+        if not p["lineas"]:
+            errores.append("La contraseña debe tener al menos una factura.")
+    if correcciones.get("revisado"):
+        # Quien valida ya aplicó sus cambios: las alertas «revisar» quedan como revisadas
+        for a in p["alertas"]:
+            if a["nivel"] == "revisar":
+                a["nivel"] = "revisada"
+    p["total"] = round(sum(reglas.monto(l["total"]) for l in p["lineas"]), 2)
+    p["estado"] = reglas.estado(p["alertas"])
+    return p, errores
+
+
+def propuesta_vigente(solicitud, stod: FuenteStod | None) -> tuple[dict | None, dict, list[str]]:
+    """La propuesta con las correcciones que guardó quien valida: (vigente, validación, errores). Sin STOD se
+    aplican igual la fecha y las facturas quitadas; el cambio de autorizador queda como error."""
+    base = reglas.exigir_forma_de_pago(reglas.json_cargar(solicitud.propuesta))
+    validacion = reglas.json_cargar(solicitud.validacion) or {}
+    correcciones = validacion.get("correcciones") or {}
+    if not base or not correcciones:
+        if base:   # propuestas anteriores guardaban la falta de gerente como «bloqueo»
+            for a in base.get("alertas") or []:
+                a["nivel"] = reglas.nivel(a)
+            base["estado"] = reglas.estado(base.get("alertas") or [])
+        return base, validacion, []
+    vigente, errores = aplicar_correcciones(base, correcciones, stod or _SinStod())
+    return vigente, validacion, errores
+
+
+def tercero_registrado(nit) -> bool:
+    """El proveedor ya está en Facturas de terceros (con o sin guion en el NIT)."""
+    from .models import ProveedorTercero
+    nit = reglas.nit_limpio(nit)
+    return bool(nit) and any(reglas.nit_limpio(p.nit) == nit for p in ProveedorTercero.query.all())
+
+
+def datos_del_detalle(s, propuesta: dict | None, validacion: dict | None,
+                      obtener_stod: Callable[[], FuenteStod | None]) -> dict:
+    """Lo que la pantalla de detalle necesita para validar: la propuesta con las correcciones guardadas, la lista de
+    gerentes de STOD (primero los de la cartera de Tesorería) y si se graba o es simulación."""
+    from app.core.permisos import puede_operar
+    d = {"puede_operar": puede_operar(), "editable": False, "vigente": None, "errores": [], "autorizadores": [],
+         "cartera": [], "persona_sin_gerente": None, "tercero_registrado": False, "grabacion": False, "aviso_stod": None}
+    if (validacion or {}).get("propuesta_validada") and s.estado_contrasena in ("VALIDADA", "GENERADA"):
+        d["vigente"] = validacion["propuesta_validada"]
+    if propuesta and any(a.get("tipo") == "tercero" for a in propuesta.get("alertas") or []):
+        d["tercero_registrado"] = tercero_registrado((propuesta.get("encabezado") or {}).get("proveedor_nit") or s.nit)
+    if not (propuesta and d["puede_operar"] and s.estado_contrasena in ("PENDIENTE", "ERROR")):
+        return d
+    d["editable"] = True
+    stod = obtener_stod()
+    try:
+        d["vigente"], _, d["errores"] = propuesta_vigente(s, stod)
+    except (KeyError, TypeError, ValueError):
+        d["errores"] = ["No se pudieron aplicar las correcciones guardadas: revise y vuelva a aplicarlas."]
+    from .models import Autorizador
+    mapeo = Autorizador.query.all()
+    d["persona_sin_gerente"] = reglas.persona_sin_gerente(s.propuesta, mapeo)
+    id_empresa = (propuesta.get("encabezado") or {}).get("id_empresa")
+    if stod is None:
+        d["aviso_stod"] = "STOD de pruebas no está configurado: no se puede elegir el gerente ni aceptar."
+    elif id_empresa:
+        try:
+            cartera = {reglas.normal(m.gerente) for m in mapeo}
+            lista = sorted(stod.autorizadores(id_empresa), key=lambda a: a["Nombre"])
+            d["cartera"] = [a for a in lista if reglas.normal(a["Nombre"]) in cartera]
+            d["autorizadores"] = [a for a in lista if reglas.normal(a["Nombre"]) not in cartera]
+        except StodNoDisponible as exc:
+            d["aviso_stod"] = f"{exc} No se puede elegir el gerente ahora."
+    try:
+        d["grabacion"] = configuracion.leer().grabar
+    except ConfiguracionIncompleta:
+        pass
+    return d

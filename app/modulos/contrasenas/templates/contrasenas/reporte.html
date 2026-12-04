@@ -39,6 +39,11 @@
         <button type="submit" class="btn btn-primary">Consultar</button>
         <a class="btn btn-link" href="{{ url_for('contrasenas.reporte_gerentes', empresa=r.id_empresa, moneda='USD' if r.moneda == '$' else 'Q') }}">Hoy</a>
       </div>
+      <div class="col-auto ms-sm-auto">
+        <a class="btn{{ ' disabled' if not r.gerentes }}" target="_blank" rel="noopener" {% if not r.gerentes %}aria-disabled="true"{% endif %}
+           href="{{ url_for('contrasenas.reporte_gerentes_pdf', moneda='USD' if r.moneda == '$' else 'Q', **filtros) }}">
+          <i class="ti ti-file-type-pdf me-2"></i>Reporte en PDF</a>
+      </div>
     </div>
   </form>
   <div class="card-footer">
@@ -73,6 +78,9 @@
       <span class="fw-bold">{{ g.nombre }}</span>
       <span class="ms-auto text-secondary small">{{ g.contrasenas|length }} contraseña{{ "s" if g.contrasenas|length != 1 }} · {{ n_facturas }} factura{{ "s" if n_facturas != 1 }}</span>
       <strong>{{ simbolo }}{{ "{:,.2f}".format(g.total) }}</strong>
+      <a class="btn btn-sm" target="_blank" rel="noopener" title="Hoja de este gerente con el formato de STOD"
+         href="{{ url_for('contrasenas.reporte_gerentes_pdf', moneda='USD' if r.moneda == '$' else 'Q', autorizador=g.codigo, **filtros) }}">
+        <i class="ti ti-file-type-pdf me-1"></i>PDF</a>
     </summary>
     <div class="table-responsive">
       <table class="table table-vcenter card-table">

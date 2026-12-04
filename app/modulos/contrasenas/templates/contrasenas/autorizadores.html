@@ -41,30 +41,44 @@
   </form>
 </div>
 
+<form method="get" class="d-flex flex-wrap align-items-center gap-2 mb-2" role="search">
+  <label class="visually-hidden" for="buscar-gerente">Buscar gerente o persona</label>
+  <div class="input-icon flex-grow-1">
+    <span class="input-icon-addon"><i class="ti ti-search"></i></span>
+    <input class="form-control" type="search" id="buscar-gerente" name="buscar" value="{{ buscar }}"
+           placeholder="Buscar gerente o persona…" autocomplete="off" maxlength="100" data-filtro-gerentes>
+  </div>
+  <button type="submit" class="btn">Buscar</button>
+  {% if buscar %}<a class="btn btn-link" href="{{ url_for('contrasenas.autorizadores') }}">Limpiar</a>{% endif %}
+</form>
+<div class="small text-secondary mb-2" data-conteo-gerentes data-total="{{ total_gerentes }}" aria-live="polite">
+  {% if buscar %}{{ agrupados|length }} de {{ total_gerentes }} gerentes{% else %}{{ total_gerentes }} gerente{{ "s" if total_gerentes != 1 }} · toque uno para ver sus personas{% endif %}
+</div>
+
 {% for gerente, personas in agrupados.items() %}
-  <div class="card mb-2">
-    <div class="card-header flex-wrap gap-2">
-      <h3 class="card-title">{{ gerente }}
-        <span class="text-secondary small ms-2">{{ personas|length }} persona{{ "s" if personas|length != 1 }}</span>
-        {% if gerente in no_en_stod %}<span class="badge bg-red-lt ms-2" title="Sus contraseñas quedarían bloqueadas">No está activo en STOD</span>{% endif %}
-      </h3>
-      <div class="card-actions d-flex flex-wrap gap-2">
-        <form method="post" action="{{ url_for('contrasenas.gerente_cambiar') }}" class="d-flex gap-1">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <input type="hidden" name="anterior" value="{{ gerente }}">
-          <input class="form-control form-control-sm" name="nuevo" list="gerentes-stod" placeholder="Cambiar a otro gerente…"
-                 aria-label="Nuevo gerente para las personas de {{ gerente }}" required autocomplete="off">
-          <button type="submit" class="btn btn-sm">Cambiar</button>
-        </form>
-        <form method="post" action="{{ url_for('contrasenas.gerente_quitar') }}"
-              data-confirmar-titulo="¿Quitar a {{ gerente }}?"
-              data-confirmar="Se quitan también sus {{ personas|length }} persona(s). Sus próximas OC quedarán sin gerente."
-              data-confirmar-boton="Sí, quitar">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <input type="hidden" name="gerente" value="{{ gerente }}">
-          <button type="submit" class="btn btn-sm btn-outline-danger" aria-label="Quitar a {{ gerente }}">Quitar gerente</button>
-        </form>
-      </div>
+  <details class="card mb-2" data-gerente="{{ gerente }} {{ personas|map(attribute='persona')|join(' ') }}"
+           {% if buscar or gerente == abrir %}open{% endif %}>
+    <summary class="card-header d-flex flex-wrap gap-2 align-items-center" style="cursor: pointer">
+      <span class="fw-bold">{{ gerente }}</span>
+      <span class="text-secondary small">{{ personas|length }} persona{{ "s" if personas|length != 1 }}</span>
+      {% if gerente in no_en_stod %}<span class="badge bg-red-lt" title="Sus contraseñas quedarían bloqueadas">No está activo en STOD</span>{% endif %}
+    </summary>
+    <div class="card-body border-bottom d-flex flex-wrap gap-2 justify-content-end">
+      <form method="post" action="{{ url_for('contrasenas.gerente_cambiar') }}" class="d-flex gap-1">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="anterior" value="{{ gerente }}">
+        <input class="form-control form-control-sm" name="nuevo" list="gerentes-stod" placeholder="Cambiar a otro gerente…"
+               aria-label="Nuevo gerente para las personas de {{ gerente }}" required autocomplete="off">
+        <button type="submit" class="btn btn-sm">Cambiar</button>
+      </form>
+      <form method="post" action="{{ url_for('contrasenas.gerente_quitar') }}"
+            data-confirmar-titulo="¿Quitar a {{ gerente }}?"
+            data-confirmar="Se quitan también sus {{ personas|length }} persona(s). Sus próximas OC quedarán sin gerente."
+            data-confirmar-boton="Sí, quitar">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="gerente" value="{{ gerente }}">
+        <button type="submit" class="btn btn-sm btn-outline-danger" aria-label="Quitar a {{ gerente }}">Quitar gerente</button>
+      </form>
     </div>
     <div class="table-responsive">
       <table class="table table-vcenter card-table">
@@ -95,10 +109,12 @@
         </tbody>
       </table>
     </div>
-  </div>
+  </details>
 {% else %}
-  <div class="card"><div class="card-body text-center text-secondary py-4">Todavía no hay personas asignadas.</div></div>
+  <div class="card"><div class="card-body text-center text-secondary py-4">
+    {{ "Ningún gerente ni persona coincide con «" ~ buscar ~ "»." if buscar else "Todavía no hay personas asignadas." }}</div></div>
 {% endfor %}
+<div class="card d-none" data-sin-resultados><div class="card-body text-center text-secondary py-4">Ningún gerente ni persona coincide con la búsqueda.</div></div>
 
 {% else %}
 <div class="card">
@@ -126,6 +142,15 @@
                        aria-label="Gerente de {{ n.nombre }}" required autocomplete="off">
                 <button type="submit" class="btn btn-sm btn-primary">Registrar</button>
               </form>
+              <form method="post" action="{{ url_for('contrasenas.empleado_rechazar') }}" class="mt-2"
+                    data-confirmar-titulo="¿Rechazar las solicitudes de {{ n.nombre }}?"
+                    data-confirmar="Sus {{ n.registros|length }} solicitud(es) pendientes quedan rechazadas (no es de Tesorería). No se avisa al proveedor y no se registra en Autorizadores."
+                    data-confirmar-boton="Sí, rechazar">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="persona" value="{{ n.nombre }}">
+                {% for i in n.registros %}<input type="hidden" name="registros" value="{{ i }}">{% endfor %}
+                <button type="submit" class="btn btn-sm btn-outline-danger">Rechazar: no es de Tesorería</button>
+              </form>
             </td>
           </tr>
         {% else %}
@@ -137,3 +162,4 @@
 </div>
 {% endif %}
 {% endblock %}
+{% block scripts %}<script src="{{ url_for('contrasenas.static', filename='contrasenas.js') }}"></script>{% endblock %}

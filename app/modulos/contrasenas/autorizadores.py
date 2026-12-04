@@ -20,8 +20,9 @@ from .views import bp
 log = get_logger("contrasenas")
 
 
-def _volver(pestana: str = "mapeo"):
-    return redirect(url_for("contrasenas.autorizadores", pestana=pestana))
+def _volver(pestana: str = "mapeo", abrir: str | None = None):
+    """``abrir``: el gerente que se acaba de tocar queda desplegado para ver el resultado."""
+    return redirect(url_for("contrasenas.autorizadores", pestana=pestana, abrir=abrir))
 
 
 def _gerente(texto: str, gerentes, actual: str | None = None) -> str | None:
@@ -55,12 +56,19 @@ def autorizadores():
     agrupados: dict[str, list] = {}
     for m in mapeo:
         agrupados.setdefault(m.gerente, []).append(m)
+    total_gerentes = len(agrupados)
+    buscar = " ".join((request.args.get("buscar") or "").split())[:100]
+    if buscar:   # sin JavaScript la búsqueda llega aquí; con él, contrasenas.js filtra mientras se escribe
+        texto = reglas.normal(buscar)
+        agrupados = {g: p for g, p in agrupados.items()
+                     if texto in reglas.normal(g) or any(texto in reglas.normal(m.persona) for m in p)}
     pendientes = (Solicitud.query.filter(Solicitud.estado == "Aceptada",
                                          Solicitud.estado_contrasena.in_(("PENDIENTE", "ERROR")))
                   .order_by(Solicitud.id).all())
     return render_template(
         "contrasenas/autorizadores.html", pestana="autorizadores", vista=request.args.get("pestana", "mapeo"),
-        agrupados=agrupados, gerentes=gerentes,
+        abrir=request.args.get("abrir"),
+        agrupados=agrupados, gerentes=gerentes, buscar=buscar, total_gerentes=total_gerentes,
         no_en_stod={g for g in agrupados if gerentes and not reglas.gerente_valido(g, gerentes)},
         nuevos=reglas.empleados_nuevos(pendientes, mapeo), sin_stod=not gerentes)
 
@@ -85,7 +93,7 @@ def autorizador_agregar():
                                             "datos": {"persona": persona, "gerente": gerente}})
     flash(f"{persona} quedó asignada a {gerente}.", "success")
     _despues_de_guardar(stod)
-    return _volver(pestana)
+    return _volver(pestana, abrir=gerente)
 
 
 @bp.route("/autorizadores/<int:mapeo_id>/editar", methods=["POST"])
@@ -111,7 +119,7 @@ def autorizador_editar(mapeo_id: int):
                                               "datos": {"antes": antes, "despues": {"persona": persona, "gerente": gerente}}})
     flash("Asignación actualizada.", "success")
     _despues_de_guardar(stod)
-    return _volver()
+    return _volver(abrir=gerente)
 
 
 @bp.route("/autorizadores/<int:mapeo_id>/quitar", methods=["POST"])
@@ -124,6 +132,7 @@ def autorizador_quitar(mapeo_id: int):
         db.session.commit()
         log.info("Autorizador quitado", extra={"evento": "contrasenas.autorizador.quitado", "datos": datos})
         flash(f"{datos['persona']} ya no está asignada a {datos['gerente']}.", "success")
+        return _volver(abrir=datos["gerente"])
     return _volver()
 
 
@@ -147,7 +156,7 @@ def gerente_cambiar():
                                            "datos": {"anterior": anterior, "nuevo": nuevo}})
     flash(f"Gerente actualizado a {nuevo}.", "success")
     _despues_de_guardar(stod)
-    return _volver()
+    return _volver(abrir=nuevo)
 
 
 @bp.route("/autorizadores/gerente/quitar", methods=["POST"])

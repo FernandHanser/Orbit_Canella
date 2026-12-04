@@ -1,4 +1,5 @@
-"""STOD de pruebas, solo lectura: el gerente vigente de las contraseñas que grabó el prototipo.
+"""STOD de pruebas, solo lectura: el gerente vigente de las contraseñas que grabó el prototipo y lo que el robot
+consulta de STOD y de SAP.
 
 Las consultas son las del prototipo (``stod_db_service.contrasenas_actuales`` y
 ``autorizadores_stod``, commit ``6e6193b``). Como allí, ``_consultar`` rechaza todo lo que no sea un
@@ -73,6 +74,10 @@ class FuenteStod(Protocol):
 
     def creadores_de_ocs(self, ocs, id_empresa: int) -> list[str]: ...
 
+    def contrasenas_de_facturas(self, referencias) -> list[dict]: ...
+
+    def anticipos_de_ocs(self, ordenes_compra, id_empresa: int) -> dict[str, list[dict]]: ...
+
 
 def _conectar_pyodbc(cadena: str, timeout: int):
     import pyodbc
@@ -80,7 +85,299 @@ def _conectar_pyodbc(cadena: str, timeout: int):
     return pyodbc.connect(cadena, timeout=timeout)
 
 
-class StodPruebas:
+# ---------------------------------------------------------------- consultas del robot (spec 005)
+# Copia de stod_db_service.py del prototipo. Además de los SELECT, el robot llama dos procedimientos de lectura de
+# STOD (los mismos que usa su pantalla de contraseñas). Se ejecutan solo esos dos, dentro de una transacción que
+# siempre se revierte: aunque un procedimiento escribiera algo, no queda en STOD.
+_PROCEDIMIENTOS_DE_LECTURA = {
+    "CPRO_ValidarProveedor": (
+        "DECLARE @MensajeTipo INT; DECLARE @MensajeDescripcion VARCHAR(200); "
+        "EXEC CPRO_ValidarProveedor @NIT = ?, @IDEMPRESA = ?, @Usuario = ?, "
+        "@MensajeTipo = @MensajeTipo OUTPUT, @MensajeDescripcion = @MensajeDescripcion OUTPUT;"),
+    "CPRO_ObtenerDiasPagoCode": (
+        "DECLARE @MensajeTipo INT; DECLARE @MensajeDescripcion VARCHAR(200); "
+        "EXEC CPRO_ObtenerDiasPagoCode @CODE = ?, @IDEMPRESA = ?, @Usuario = ?, "
+        "@MensajeTipo = @MensajeTipo OUTPUT, @MensajeDescripcion = @MensajeDescripcion OUTPUT;"),
+}
+
+# Tabla de correos de proveedores según la empresa (misma lógica que CPRO_ObtenerCorreoProveedor)
+_TABLAS_CORREO = {1: "CPRO_ContrasenasProveedores", 2: "CPRO_ContrasenasProveedores_TALLER",
+                  3: "CPRO_ContrasenasProveedores_SOLUCIONES", 4: "CPRO_ContrasenasProveedores_MAQUIPOS",
+                  5: "CPRO_ContrasenasProveedores_Vesa", 6: "CPRO_ContrasenasProveedores_INVERCA"}
+
+
+def _normal_empresa(texto) -> str:
+    import unicodedata
+    texto = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode().upper()
+    return re.sub(r"[^A-Z0-9]+", " ", texto).strip()
+
+
+class ConsultasRobot:
+    """Lo que el robot lee de STOD y de SAP (por los servidores vinculados de STOD). Se mezcla en ``StodPruebas``."""
+
+    def _procedimiento(self, nombre: str, params: Iterable[Any]) -> dict | None:
+        """Primera fila de uno de los procedimientos de lectura permitidos, o None."""
+        sql = _PROCEDIMIENTOS_DE_LECTURA[nombre]
+        try:
+            conexion = self._conectar(self._cadena(), self._config.timeout)
+        except Exception as exc:
+            raise StodNoDisponible("No se pudo consultar STOD de pruebas.") from exc
+        try:
+            conexion.autocommit = False
+            cursor = conexion.cursor()
+            cursor.execute(sql, tuple(params))
+            fila = cursor.fetchone() if cursor.description else None
+            return dict(zip([d[0] for d in cursor.description], fila)) if fila else None
+        except Exception as exc:
+            raise StodNoDisponible("No se pudo consultar STOD de pruebas.") from exc
+        finally:
+            for paso in (conexion.rollback, conexion.close):
+                try:
+                    paso()
+                except Exception:
+                    pass
+
+    def obtener_empresas(self) -> dict[str, int]:
+        """Catálogo de CPRO_Empresa: nombre en mayúsculas → Id_Empresa. Vacío si STOD no responde."""
+        try:
+            return {str(f["Nombre"]).strip().upper(): f["Id_Empresa"]
+                    for f in self._consultar("SELECT Id_Empresa, Nombre FROM CPRO_Empresa")}
+        except StodNoDisponible:
+            return {}
+
+    def buscar_id_empresa(self, nombre_empresa_ocr) -> int:
+        """Id_Empresa del nombre leído en la OC; si no se reconoce, 1 (Canella), como el prototipo."""
+        if not nombre_empresa_ocr or nombre_empresa_ocr == "EMPRESA_DESCONOCIDA":
+            return 1
+        empresas = self.obtener_empresas()
+        ocr_upper = nombre_empresa_ocr.upper()
+        if ocr_upper in empresas:
+            return empresas[ocr_upper]
+        for nombre_db, id_emp in empresas.items():
+            if nombre_db in ocr_upper or ocr_upper in nombre_db:
+                return id_emp
+        return 1
+
+    def validar_proveedor_por_nit(self, nit, nombre_empresa_ocr) -> dict:
+        """CPRO_ValidarProveedor con el NIT tal como se leyó, sin signos y con el guion antes del último dígito.
+        Devuelve ``{exito, nombre_proveedor, codigo_proveedor}`` o ``{exito: False, error}``."""
+        id_empresa = self.buscar_id_empresa(nombre_empresa_ocr)
+        try:
+            nit_limpio = "".join(c for c in nit if c.isalnum())
+            intentos = [nit] + ([nit_limpio] if nit_limpio else []) + \
+                ([nit_limpio[:-1] + "-" + nit_limpio[-1]] if len(nit_limpio) > 1 else [])
+            for valor in intentos:
+                fila = self._procedimiento("CPRO_ValidarProveedor", (valor, id_empresa, self.usuario_robot))
+                if fila and fila.get("STOD_Mensaje") and str(fila["STOD_Mensaje"]).strip() != "":
+                    return {"exito": True, "nombre_proveedor": fila["STOD_Mensaje"], "codigo_proveedor": fila.get("Codigo")}
+            return {"exito": False, "error": "Proveedor no encontrado o inactivo en STOD."}
+        except StodNoDisponible as exc:
+            return {"exito": False, "error": str(exc)}
+
+    def obtener_condiciones_por_codigo(self, codigo, nombre_empresa_ocr) -> dict:
+        """CPRO_ObtenerDiasPagoCode: días de crédito, forma de pago y moneda del proveedor."""
+        id_empresa = self.buscar_id_empresa(nombre_empresa_ocr)
+        try:
+            fila = self._procedimiento("CPRO_ObtenerDiasPagoCode", (codigo, id_empresa, self.usuario_robot))
+        except StodNoDisponible as exc:
+            return {"exito": False, "error": str(exc)}
+        if not fila:
+            return {"exito": False, "error": "No se encontraron condiciones para este Código."}
+        return {"exito": True, "dias_credito": fila.get("Dias"), "forma_pago": fila.get("STOD_Mensaje"),
+                "moneda": fila.get("Moneda")}
+
+    def empresa_stod(self, nombre_empresa_ocr) -> dict | None:
+        """Empresa de STOD del nombre leído en la OC, o None si no se reconoce (sin suponer Canella)."""
+        nombre = _normal_empresa(nombre_empresa_ocr)
+        if not nombre or nombre == "EMPRESA DESCONOCIDA":
+            return None
+        empresas = self._consultar("SELECT Id_Empresa, Nombre FROM CPRO_Empresa WHERE Status <> 3")
+        for e in empresas:
+            if _normal_empresa(e["Nombre"]) == nombre:
+                return e
+        # Por la palabra principal ("CANELLA S.A." y "CANELLA SOCIEDAD ANONIMA")
+        for e in empresas:
+            principal = _normal_empresa(e["Nombre"]).split(" ")[0]
+            if len(principal) >= 4 and principal in nombre.split(" "):
+                return e
+        return None
+
+    def autorizadores_stod(self, id_empresa: int) -> list[dict]:
+        return self.autorizadores(id_empresa)
+
+    def datos_ocs_sap(self, ocs, id_empresa: int) -> dict[str, dict]:
+        """Datos de las OC en SAP: quién la hizo, total, moneda, condición de pago, proveedor (NIT = OCRD.AddID, el
+        campo con que CPRO_ValidarProveedor busca al proveedor) y el monto por centro de beneficio. Las que no están
+        en SAP no aparecen."""
+        ocs = sorted({int(oc) for oc in ocs if re.fullmatch(r"[0-9]{1,9}", str(oc or ""))})
+        sap = self._sap_empresa(id_empresa) if ocs else None
+        if not sap:
+            return {}
+        datos: dict[str, dict] = {}
+        for inicio in range(0, len(ocs), LOTE):
+            bloque = ocs[inicio:inicio + LOTE]
+            for f in self._consultar(
+                    f"SELECT O.DocNum, O.DocCur, O.DocTotal, O.DocTotalFC, O.CardCode, O.CardName, U.U_NAME, C.AddID, "
+                    f"O.DocStatus, O.DocDate, CAST(O.Comments AS NVARCHAR(254)) AS Comentario, T.PymntGroup "
+                    f"FROM {sap}.OPOR O WITH (NOLOCK) LEFT JOIN {sap}.OUSR U WITH (NOLOCK) ON U.USERID = O.UserSign "
+                    f"LEFT JOIN {sap}.OCRD C WITH (NOLOCK) ON C.CardCode = O.CardCode "
+                    f"LEFT JOIN {sap}.OCTG T WITH (NOLOCK) ON T.GroupNum = O.GroupNum "
+                    f"WHERE O.CANCELED = 'N' AND O.DocNum IN ({','.join('?' * len(bloque))})", bloque):
+                local = str(f["DocCur"] or "").strip().upper() in ("GTQ", "QTZ", "Q", "")
+                total = f["DocTotal"] if local or not f["DocTotalFC"] else f["DocTotalFC"]
+                datos[str(f["DocNum"])] = {"realizada_por": str(f["U_NAME"] or "").strip() or None,
+                                           "total": float(total or 0), "moneda": str(f["DocCur"] or "").strip(),
+                                           "codigo_proveedor": str(f["CardCode"] or "").strip(),
+                                           "proveedor": str(f["CardName"] or "").strip(),
+                                           "nit_proveedor": str(f["AddID"] or "").strip(),
+                                           "abierta": str(f["DocStatus"] or "").strip().upper() == "O",
+                                           "fecha": f["DocDate"], "comentario": str(f["Comentario"] or "").strip(),
+                                           "condicion_pago": str(f["PymntGroup"] or "").strip() or None,
+                                           "centros": {}}
+            for f in self._consultar(
+                    f"SELECT O.DocNum, L.OcrCode, SUM(ABS(L.LineTotal)) AS Monto FROM {sap}.POR1 L WITH (NOLOCK) "
+                    f"JOIN {sap}.OPOR O WITH (NOLOCK) ON O.DocEntry = L.DocEntry "
+                    f"WHERE O.CANCELED = 'N' AND O.DocNum IN ({','.join('?' * len(bloque))}) "
+                    f"GROUP BY O.DocNum, L.OcrCode", bloque):
+                centro = str(f["OcrCode"] or "").strip()
+                if str(f["DocNum"]) in datos and centro:
+                    datos[str(f["DocNum"])]["centros"][centro] = float(f["Monto"] or 0)
+        return datos
+
+    def facturas_sap_de_ocs(self, ocs, id_empresa: int) -> dict[str, list[dict]]:
+        """Facturas de proveedor ya registradas en SAP (OPCH no canceladas) que vienen de esas OC:
+        ``{oc: [{numero, serie, total, texto}]}``. El total incluye las retenciones, como el de la factura."""
+        ocs = sorted({str(int(oc)) for oc in ocs if re.fullmatch(r"[0-9]{1,9}", str(oc or ""))})
+        sap = self._sap_empresa(id_empresa) if ocs else None
+        if not sap:
+            return {}
+        salida: dict[str, list[dict]] = {}
+        for inicio in range(0, len(ocs), LOTE):
+            bloque = ocs[inicio:inicio + LOTE]
+            for f in self._consultar(
+                    f"SELECT DISTINCT P.BaseRef, O.DocEntry, O.NumAtCard, O.DocCur, O.DocTotal, O.DocTotalFC, O.WTSum, O.WTSumFC "
+                    f"FROM {sap}.PCH1 P WITH (NOLOCK) JOIN {sap}.OPCH O WITH (NOLOCK) ON O.DocEntry = P.DocEntry "
+                    f"WHERE P.BaseType = 22 AND O.CANCELED = 'N' AND P.BaseRef IN ({','.join('?' * len(bloque))})", bloque):
+                texto = str(f["NumAtCard"] or "").strip().upper()
+                numero = re.search(r"(\d+)\s*$", texto)
+                serie = re.match(r"^([0-9A-F]{8})\W", texto)
+                local = str(f["DocCur"] or "").strip().upper() in ("GTQ", "QTZ", "Q", "")
+                total = (float(f["DocTotal"] or 0) + float(f["WTSum"] or 0)) if local else \
+                    (float(f["DocTotalFC"] or 0) + float(f["WTSumFC"] or 0))
+                salida.setdefault(str(f["BaseRef"]).strip(), []).append({
+                    "numero": numero.group(1).lstrip("0") if numero else None, "serie": serie.group(1) if serie else None,
+                    "total": round(total, 2), "texto": texto})
+        return salida
+
+    def ocs_parecidas_sap(self, oc, codigo_proveedor, fecha, comentario, id_empresa: int) -> list[dict]:
+        """OC abiertas con total del mismo proveedor, día y comentario: pista cuando llega una OC en cero (suele
+        tener una «gemela» con el total real). Hasta 5."""
+        sap = self._sap_empresa(id_empresa) if codigo_proveedor and fecha else None
+        if not sap:
+            return []
+        filas = self._consultar(
+            f"SELECT TOP 5 O.DocNum, O.DocCur, O.DocTotal, O.DocTotalFC FROM {sap}.OPOR O WITH (NOLOCK) "
+            f"WHERE O.CANCELED = 'N' AND O.DocStatus = 'O' AND O.DocTotal > 0 AND O.CardCode = ? AND O.DocDate = ? "
+            f"AND ISNULL(CAST(O.Comments AS NVARCHAR(254)), '') = ? AND O.DocNum <> ? ORDER BY O.DocNum",
+            (codigo_proveedor, fecha, comentario or "", int(oc)))
+        salida = []
+        for f in filas:
+            local = str(f["DocCur"] or "").strip().upper() in ("GTQ", "QTZ", "Q", "")
+            salida.append({"oc": str(f["DocNum"]), "moneda": str(f["DocCur"] or "").strip(),
+                           "total": float((f["DocTotal"] if local or not f["DocTotalFC"] else f["DocTotalFC"]) or 0)})
+        return salida
+
+    def autorizador_sugerido(self, ocs, id_empresa: int) -> dict | None:
+        """Gerente para las OC de una persona sin gerente en Autorizadores: el más usado en las contraseñas vigentes de
+        sus OC de los últimos 2 años o, si no hay, la unidad de STOD de su departamento en SAP si tiene un solo
+        autorizador activo."""
+        import unicodedata
+        ocs = [int(oc) for oc in ocs if re.fullmatch(r"[0-9]{1,9}", str(oc or ""))]
+        sap = self._sap_empresa(id_empresa) if ocs else None
+        if not sap:
+            return None
+        creadores = self._consultar(
+            f"SELECT DISTINCT O.UserSign, U.U_NAME, D.Name AS Depto FROM {sap}.OPOR O WITH (NOLOCK) "
+            f"LEFT JOIN {sap}.OUSR U WITH (NOLOCK) ON U.USERID = O.UserSign "
+            f"LEFT JOIN {sap}.OUDP D WITH (NOLOCK) ON D.Code = U.Department "
+            f"WHERE O.DocNum IN ({','.join('?' * len(ocs))})", ocs)
+        if len(creadores) != 1:
+            return None
+        creador = creadores[0]
+        realizador = str(creador["U_NAME"] or "").strip()
+        activos = {a["Autorizador"]: a["Nombre"].strip() for a in self.autorizadores_stod(id_empresa)}
+        historia = self._consultar(
+            "SELECT M.Autorizador, COUNT(DISTINCT M.Contrasena) AS Veces, MAX(M.Fecha) AS Ultima "
+            "FROM CPRO_ContrasenasDetalle D WITH (NOLOCK) "
+            "INNER JOIN CPRO_ContrasenasMaestro M WITH (NOLOCK) ON M.Contrasena = D.Contrasena "
+            "WHERE M.IdEmpresa = ? AND M.Estado = 'P' AND D.OrdenCompra IN ("
+            f"  SELECT DocNum FROM {sap}.OPOR WITH (NOLOCK) WHERE UserSign = ? AND DocDate >= DATEADD(YEAR, -2, GETDATE())) "
+            "GROUP BY M.Autorizador ORDER BY COUNT(DISTINCT M.Contrasena) DESC, MAX(M.Fecha) DESC",
+            (id_empresa, creador["UserSign"]))
+        total = sum(h["Veces"] for h in historia)
+        for h in historia:
+            if h["Autorizador"] in activos:
+                return {"codigo": h["Autorizador"], "nombre": activos[h["Autorizador"]], "fuente": "historial",
+                        "realizador": realizador, "veces": h["Veces"], "total": total}
+
+        def palabras(texto):
+            texto = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode().upper()
+            return set(re.sub(r"[^A-Z0-9]+", " ", texto).split())
+        area = palabras(creador["Depto"]) | palabras(realizador.split(" - ")[0] if " - " in realizador else "")
+        unidades: dict[str, list] = {}
+        for f in self._consultar(
+                "SELECT T1.Nombre AS Unidad, T0.Autorizador FROM CPRO_Autorizadores T0 WITH (NOLOCK) "
+                "INNER JOIN CPRO_Unidades T1 WITH (NOLOCK) ON T0.Unidad = T1.Unidad "
+                "WHERE T0.Tipo = 'A' AND T0.Estado = 'A' AND T0.Id_Empresa = ? AND T0.UsuarioBaja IS NULL", (id_empresa,)):
+            unidades.setdefault(f["Unidad"].strip(), []).append(f["Autorizador"])
+        # Gana la unidad de más palabras cuyo nombre completo está en el área ("MERCADEO ISUZU" sobre "ISUZU")
+        candidatas = [u for u in unidades if palabras(u) and palabras(u) <= area]
+        mayor = max((len(palabras(u)) for u in candidatas), default=0)
+        candidatas = [u for u in candidatas if len(palabras(u)) == mayor]
+        if len(candidatas) == 1 and len(unidades[candidatas[0]]) == 1:
+            codigo = unidades[candidatas[0]][0]
+            return {"codigo": codigo, "nombre": activos.get(codigo, candidatas[0]), "fuente": "unidad",
+                    "realizador": realizador, "departamento": str(creador["Depto"] or "").strip(), "unidad": candidatas[0]}
+        return None
+
+    def correos_proveedor(self, codigo_proveedor, nit, id_empresa) -> list[str]:
+        return self.datos_correo_proveedor(codigo_proveedor, nit, id_empresa)["correos"]
+
+    def datos_correo_proveedor(self, codigo_proveedor, nit, id_empresa) -> dict:
+        """Nombre y correos del proveedor de la tabla por empresa que lee CPRO_ObtenerCorreoProveedor."""
+        tabla = _TABLAS_CORREO.get(int(id_empresa or 0))
+        if not tabla:
+            return {"nombre": None, "correos": []}
+        filas = self._consultar(
+            f"SELECT TOP 1 NombreProveedor, CorreoElectronico FROM {tabla} WITH (NOLOCK) "
+            "WHERE CodigoProveedor = ? AND Id_Empresa = ? AND (Nit = ? OR Nit IS NULL)", (codigo_proveedor, id_empresa, nit))
+        texto = str(filas[0]["CorreoElectronico"] or "") if filas else ""
+        return {"nombre": str(filas[0]["NombreProveedor"] or "").strip() or None if filas else None,
+                "correos": [c.strip() for c in texto.replace(";", ",").split(",") if "@" in c]}
+
+    def correo_usuario_stod(self, usuario) -> str | None:
+        """Correo del usuario de STOD, como lo busca CPRO_ObtenerCorreoProveedor."""
+        if not usuario:
+            return None
+        filas = self._consultar(
+            "SELECT TOP 1 T1.Email FROM aspnet_Users T0 WITH (NOLOCK) "
+            "INNER JOIN aspnet_Membership T1 WITH (NOLOCK) ON T1.UserId = T0.UserId WHERE T0.LoweredUserName = ?",
+            (str(usuario).strip().lower(),))
+        return (str(filas[0]["Email"] or "").strip() or None) if filas else None
+
+    def formato_referencia_empresa(self, id_empresa) -> str:
+        """'SERIE-NUMERO' o 'NUMERO': el formato de referencia que más usa la empresa en sus últimas contraseñas."""
+        filas = self._consultar(
+            "SELECT SUM(CASE WHEN X.Referencia LIKE '%-%' THEN 1 ELSE 0 END) AS con_serie, COUNT(*) AS total "
+            "FROM (SELECT TOP 300 T0.Referencia FROM CPRO_ContrasenasDetalle T0 WITH (NOLOCK) "
+            "INNER JOIN CPRO_ContrasenasMaestro T1 WITH (NOLOCK) ON T1.Contrasena = T0.Contrasena "
+            "WHERE T1.IdEmpresa = ? AND T1.Serie IS NOT NULL ORDER BY T1.Contrasena DESC) X", (id_empresa,))
+        if not filas or not filas[0]["total"]:
+            return "NUMERO"
+        return "SERIE-NUMERO" if filas[0]["con_serie"] * 2 > filas[0]["total"] else "NUMERO"
+
+
+class StodPruebas(ConsultasRobot):
     def __init__(self, config: ConfiguracionStod, conectar: Callable[..., Any] | None = None):
         self._config = config
         self._conectar = conectar or _conectar_pyodbc
@@ -184,3 +481,36 @@ class StodPruebas:
             f"INNER JOIN {sap}.OUSR U WITH (NOLOCK) ON U.USERID = O.UserSign "
             f"WHERE O.DocNum IN ({','.join('?' * len(ocs))})", ocs)
         return sorted({str(f["U_NAME"]).strip() for f in filas if str(f["U_NAME"] or "").strip()})
+
+    def contrasenas_de_facturas(self, referencias) -> list[dict]:
+        """Contraseñas vigentes (Estado 'P') que ya incluyen alguna de las facturas, con la referencia exacta o
+        con el formato «SERIE-NÚMERO»."""
+        refs = [str(r).strip() for r in referencias if str(r or "").strip()]
+        filas = []
+        for inicio in range(0, len(refs), LOTE // 2):   # dos parámetros por factura
+            lote = refs[inicio:inicio + LOTE // 2]
+            condiciones = " OR ".join(["LTRIM(RTRIM(T0.Referencia)) = ? OR LTRIM(RTRIM(T0.Referencia)) LIKE ?"] * len(lote))
+            filas += self._consultar(
+                "SELECT T1.Contrasena, T1.IdEmpresa, T1.Serie, T1.Numero, T1.Proveedor, T1.Fecha, "
+                "LTRIM(RTRIM(T0.Referencia)) AS Referencia, T0.Total, T0.OrdenCompra "
+                "FROM CPRO_ContrasenasDetalle T0 WITH (NOLOCK) "
+                "INNER JOIN CPRO_ContrasenasMaestro T1 WITH (NOLOCK) ON T1.Contrasena = T0.Contrasena "
+                f"WHERE T1.Estado = 'P' AND ({condiciones})", [p for r in lote for p in (r, f"%-{r}")])
+        return filas
+
+    def anticipos_de_ocs(self, ordenes_compra, id_empresa: int) -> dict[str, list[dict]]:
+        """Pagos (anticipos) no cancelados en SAP por OC, como CPRO_FacturaContrasenaDetalle_vali de STOD:
+        ``{oc: [hasta 5 pagos]}``."""
+        ocs = sorted({str(oc) for oc in ordenes_compra if str(oc or "").strip()})
+        sap = self._sap_empresa(id_empresa) if ocs else None
+        if not sap:
+            return {}
+        anticipos: dict[str, list[dict]] = {}
+        for inicio in range(0, len(ocs), LOTE):
+            lote = ocs[inicio:inicio + LOTE]
+            for fila in self._consultar(f"SELECT DocNum, DocTotal, DocDate, U_OCDocNum FROM {sap}.OVPM WITH (NOLOCK) "
+                                        f"WHERE Canceled = 'N' AND U_OCDocNum IN ({','.join('?' * len(lote))})", lote):
+                pagos = anticipos.setdefault(str(fila.pop("U_OCDocNum")).strip(), [])
+                if len(pagos) < 5:
+                    pagos.append(fila)
+        return anticipos

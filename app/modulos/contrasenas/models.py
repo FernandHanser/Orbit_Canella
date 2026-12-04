@@ -110,3 +110,55 @@ class AnulacionContrasena(db.Model):
     log_id = db.Column(db.Integer)                                   # solicitud del módulo, si la generó el robot
     equipo = db.Column(db.Unicode(60))
     fecha = db.Column(_FECHA, default=lambda: reglas.a_hora_local(datetime.now(timezone.utc).replace(tzinfo=None)))
+
+
+class FacturaAcumulada(db.Model):
+    """Cada factura recibida por NIT y número (para los duplicados) y lo recibido por OC (entregas parciales). La
+    llena el robot; al rechazar una solicitud se borran aquí sus facturas para que el proveedor pueda reenviarlas.
+    La tabla es la del prototipo, adoptada sin cambios."""
+
+    __tablename__ = "CONTRASENAS_FACTURAS_BACKLOG"
+    __table_args__ = (db.PrimaryKeyConstraint("id_transaccion", name="PK_CONTRASENAS_FACTURAS_BACKLOG"),)
+
+    id_transaccion = db.Column(db.Unicode(150))                      # "<NIT>_<factura>"
+    nit_proveedor = db.Column(db.Unicode(50), nullable=False)
+    numero_factura = db.Column(db.Unicode(100), nullable=False)
+    orden_compra = db.Column(db.Unicode(100))
+    monto_esperado = db.Column(db.Numeric(18, 2), nullable=False)
+    monto_recibido_acumulado = db.Column(db.Numeric(18, 2))
+    monto_pendiente = db.Column(db.Numeric(18, 2), nullable=False)
+    estado = db.Column(db.Unicode(50), nullable=False)
+    fecha_ultimo_ingreso = db.Column(_FECHA)
+
+
+class CorreoProcesado(db.Model):
+    """Correo del buzón que un robot ya tomó. ``msg_id`` es único: el robot reserva el correo aquí antes de
+    procesarlo, así no lo toma dos veces ni lo toman a la vez el de ORBIT y el del prototipo. La tabla es la del
+    prototipo, adoptada sin cambios."""
+
+    __tablename__ = "CONTRASENAS_CORREOS_PROCESADOS"
+    __table_args__ = (
+        db.PrimaryKeyConstraint("id", name="PK_CONTRASENAS_CORREOS_PROCESADOS"),
+        db.UniqueConstraint("msg_id", name="UQ_CONTRASENAS_CORREOS_PROCESADOS_msg_id"),
+        db.Index("IX_CONTRASENAS_CORREOS_PROCESADOS_internet_message_id", "internet_message_id"),
+    )
+
+    id = db.Column(db.Integer)
+    msg_id = db.Column(db.Unicode(255), nullable=False)
+    internet_message_id = db.Column(db.Unicode(450))   # Message-ID: no cambia aunque el correo se mueva de carpeta
+    remitente = db.Column(db.Unicode(255))
+    asunto = db.Column(db.Unicode(500))
+    fecha_recibido = db.Column(_FECHA)
+    fecha_procesado = db.Column(_FECHA, default=lambda: reglas.a_hora_local(datetime.now(timezone.utc).replace(tzinfo=None)))
+
+
+class ReglaProveedor(db.Model):
+    """Expresiones con que se leen el número y el total de las facturas: la fila ``DEFAULT`` y las especiales por
+    NIT. La tabla es la del prototipo (``CONTRASENAS_PROVEEDORES_CONFIG``), adoptada sin cambios."""
+
+    __tablename__ = "CONTRASENAS_PROVEEDORES_CONFIG"
+    __table_args__ = (db.PrimaryKeyConstraint("nit_proveedor", name="PK_CONTRASENAS_PROVEEDORES_CONFIG"),)
+
+    nit_proveedor = db.Column(db.Unicode(50))
+    nombre_proveedor = db.Column(db.Unicode(200))
+    reglas_json = db.Column(db.UnicodeText)

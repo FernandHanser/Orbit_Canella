@@ -1,0 +1,91 @@
+{# Ventanas del panel del prototipo (spec 006) con el diseño de ORBIT: archivos del trámite, correo rechazado,
+   selector de hojas con su vista ampliada y PDF de la contraseña. Las maneja ventanas.js. #}
+<div class="modal modal-blur fade" id="ventana-archivos" tabindex="-1" aria-labelledby="ventana-archivos-titulo" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="ventana-archivos-titulo">Archivos guardados</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+      </div>
+      <div class="list-group list-group-flush" data-lista-archivos></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal modal-blur fade" id="ventana-correo" tabindex="-1" aria-labelledby="ventana-correo-titulo" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div class="text-break">
+          <h5 class="modal-title" id="ventana-correo-titulo"></h5>
+          <div class="small text-secondary" data-correo-asunto></div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+      </div>
+      <div class="modal-body">
+        <div class="d-flex align-items-center gap-2 mb-2">
+          <strong data-correo-oc></strong><span class="badge bg-red-lt">Rechazada</span>
+        </div>
+        <p class="mb-1" data-correo-facturas></p>
+        <div class="alert alert-danger py-2" data-correo-motivo></div>
+        <p class="mb-2" data-correo-detalle hidden><a href="#">Ver contraseña <i class="ti ti-arrow-right"></i></a></p>
+        <div class="list-group" data-lista-archivos></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal modal-blur fade" id="ventana-selector" tabindex="-1" aria-labelledby="selector-titulo" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-fullscreen-lg-down modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h5 class="modal-title" id="selector-titulo">Elegir páginas para imprimir</h5>
+          <div class="small text-secondary" data-selector-sub></div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+      </div>
+      <div class="px-3 py-2 border-bottom d-flex flex-wrap gap-2 align-items-center">
+        <button type="button" class="btn btn-sm" data-selector-todas="1">Seleccionar todas</button>
+        <button type="button" class="btn btn-sm" data-selector-todas="0">Quitar selección</button>
+        <label class="form-check form-switch mb-0 ms-sm-2" data-selector-compaginar
+               title="Ordena las hojas como se engrapan: la contraseña, luego las facturas y su orden de compra">
+          <input class="form-check-input" type="checkbox" checked>
+          <span class="form-check-label">Compaginar: cada factura junto a su OC</span>
+        </label>
+      </div>
+      <div class="modal-body" data-selector-hojas></div>
+      <div class="modal-footer">
+        <span class="me-auto text-secondary" data-selector-conteo aria-live="polite">Ninguna hoja seleccionada</span>
+        <button type="button" class="btn" data-bs-dismiss="modal">Cancelar</button>
+        <button type="button" class="btn btn-primary" data-selector-imprimir disabled>
+          <i class="ti ti-printer me-1"></i>Imprimir las seleccionadas</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal modal-blur fade" id="ventana-ampliada" tabindex="-1" aria-labelledby="ampliada-titulo" aria-hidden="true">
+  <div class="modal-dialog modal-fullscreen">
+    <div class="modal-content">
+      <div class="modal-header flex-wrap gap-2">
+        <div class="btn-list">
+          <button type="button" class="btn btn-sm" data-ampliada-mover="-1" aria-label="Hoja anterior"><i class="ti ti-chevron-left"></i>Anterior</button>
+          <button type="button" class="btn btn-sm" data-ampliada-mover="1" aria-label="Hoja siguiente">Siguiente<i class="ti ti-chevron-right"></i></button>
+        </div>
+        <h5 class="modal-title flex-grow-1 text-truncate" id="ampliada-titulo"></h5>
+        <div class="btn-list">
+          <button type="button" class="btn btn-sm" data-ampliada-lapiz aria-pressed="false"
+                  title="Escribir en la hoja (p. ej. la fecha): haga clic donde quiera el texto; se imprime con la hoja">
+            <i class="ti ti-pencil me-1"></i>Escribir</button>
+          <button type="button" class="btn btn-sm" data-ampliada-marcar aria-pressed="false"></button>
+          <button type="button" class="btn-close ms-2" data-bs-dismiss="modal" aria-label="Cerrar vista ampliada"></button>
+        </div>
+      </div>
+      <div class="modal-body bg-body-secondary text-center">
+        <div class="text-secondary py-5" data-ampliada-cargando>Cargando…</div>
+        <div class="hoja-ampliada" data-ampliada-hoja><img alt="" data-ampliada-imagen></div>
+      </div>
+    </div>
+  </div>
+</div>

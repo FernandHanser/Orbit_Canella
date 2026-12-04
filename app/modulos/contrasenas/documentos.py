@@ -6,8 +6,8 @@ ya usa el hub: pypdf arma el PDF y pypdfium2 dibuja las miniaturas (sin Poppler)
 lápiz. Solo lee la carpeta del trámite: el PDF impreso se arma en memoria y las miniaturas se guardan en la
 carpeta temporal del equipo.
 
-Diferencia con el prototipo: si la contraseña oficial no tiene su PDF en la carpeta, el paquete se arma sin
-ella y se avisa (generarlo necesita Crystal Reports, spec aparte).
+Si la contraseña oficial no tiene su PDF en la carpeta, la pantalla lo genera con Crystal (``pdf_oficial``); si
+Crystal no está disponible, el paquete se arma sin ella y se avisa.
 """
 from __future__ import annotations
 
@@ -71,6 +71,31 @@ def pdf_contrasena(solicitud) -> Path | None:
         return None
     ruta = carpeta_de(solicitud) / f"Contrasena_STOD_{numero}.pdf"
     return ruta if ruta.is_file() else None
+
+
+def pdf_oficial(solicitud, obtener_generador, reutilizar: bool = True) -> Path:
+    """Genera con Crystal el PDF oficial de la contraseña grabada, en la carpeta del trámite (o en la temporal del
+    equipo si no la tiene), como ``pdf_oficial`` del prototipo. Con ``reutilizar`` usa el que ya esté: Crystal
+    tarda unos segundos. Lanza ``CrystalNoDisponible`` con un mensaje que se puede mostrar."""
+    from .crystal import CrystalNoDisponible
+    validacion = reglas.json_cargar(solicitud.validacion) or {}
+    stod = validacion.get("stod") or {}
+    numero = reglas.numero_contrasena(solicitud.validacion)
+    if solicitud.estado_contrasena != "GENERADA" or not stod.get("contrasena") or not numero:
+        raise CrystalNoDisponible("Esta contraseña todavía no está grabada en STOD.")
+    try:
+        carpeta = carpeta_de(solicitud)
+    except CarpetaNoDisponible:
+        carpeta = Path(tempfile.gettempdir()) / "orbit_contrasenas"
+    salida = carpeta / f"Contrasena_STOD_{numero}.pdf"
+    if reutilizar and salida.is_file():
+        return salida
+    generador = obtener_generador()
+    id_empresa = (((validacion.get("propuesta_validada") or {}).get("encabezado") or {}).get("id_empresa")
+                  or ((reglas.json_cargar(solicitud.propuesta) or {}).get("encabezado") or {}).get("id_empresa"))
+    if not id_empresa:
+        raise CrystalNoDisponible("La solicitud no tiene la empresa de la contraseña.")
+    return generador.pdf_contrasena(int(stod["contrasena"]), int(id_empresa), salida)
 
 
 def _hojas_guardadas(carpeta: Path) -> dict:
@@ -225,3 +250,66 @@ def miniatura(hoja: dict, grande: bool = False) -> bytes:
                 documento.close()
         imagen.save(cache, "PNG")
     return cache.read_bytes()
+
+
+def _latin(texto) -> str:
+    """Las fuentes base del PDF solo tienen latin-1: lo demás se reemplaza en vez de fallar."""
+    return str(texto if texto is not None else "").encode("latin-1", "replace").decode("latin-1")
+
+
+def vista_previa_pdf(propuesta: dict, leyenda: str) -> bytes:
+    """PDF con los datos exactos de la contraseña, con el formato de la pantalla de STOD (``generar_vista_previa_pdf``
+    del prototipo). Se arma en memoria."""
+    from fpdf import FPDF
+    e = propuesta.get("encabezado") or {}
+    simbolo = e.get("moneda") or "Q"
+    pdf = FPDF()
+    pdf.set_auto_page_break(True, margin=15)
+    pdf.add_page()
+    pdf.set_font("helvetica", "B", 15)
+    pdf.cell(0, 10, "Contrasenas de Pago para Proveedores", align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(4)
+    pdf.set_font("helvetica", "B", 10)
+    pdf.set_text_color(200, 30, 30)
+    pdf.cell(0, 8, _latin(leyenda), align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_text_color(0, 0, 0)
+    filas = [
+        ("Empresa", e.get("empresa")),
+        ("Codigo Proveedor", e.get("codigo_proveedor")),
+        ("NIT", e.get("proveedor_nit")),
+        ("Nombre", e.get("proveedor_nombre")),
+        ("Autorizador", f"{e.get('autorizador_codigo') or 'SIN CODIGO'} - {e.get('autorizador_nombre') or ''}"),
+        ("Fecha Cheque", e.get("fecha_cheque")),
+        ("Condiciones de pago", e.get("condiciones_pago")),
+        ("Forma de pago", e.get("forma_pago")),
+        ("Moneda", "Quetzales" if simbolo == "Q" else "Dolares"),
+    ]
+    for etiqueta, valor in filas:
+        pdf.set_font("helvetica", "B", 10)
+        pdf.cell(50, 9, etiqueta)
+        pdf.set_font("helvetica", "", 10)
+        pdf.cell(140, 9, _latin(valor or "--Seleccione una opcion--"), border=1, new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(2)
+    pdf.ln(6)
+    pdf.set_fill_color(83, 192, 222)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("helvetica", "B", 11)
+    pdf.cell(50, 8, "Listado de Facturas", align="C", fill=True, new_x="LMARGIN", new_y="NEXT")
+    pdf.set_text_color(0, 0, 0)
+    pdf.ln(3)
+    pdf.set_font("helvetica", "B", 9)
+    for texto, ancho in (("Referencia", 60), ("Total", 60), ("Orden_De_Compra", 70)):
+        pdf.cell(ancho, 8, texto, border="B", align="C")
+    pdf.ln(8)
+    pdf.set_font("helvetica", "", 9)
+    suma = 0.0
+    for l in propuesta.get("lineas") or []:
+        total = reglas.monto(l.get("total"))
+        suma += total
+        pdf.cell(60, 9, _latin(l.get("referencia_stod") or l.get("referencia")), border="B", align="C")
+        pdf.cell(60, 9, f"{total:,.2f}", border="B", align="C")
+        pdf.cell(70, 9, _latin(l.get("orden_compra")), border="B", align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("helvetica", "B", 9)
+    pdf.cell(60, 8, "Totales:", align="R")
+    pdf.cell(60, 8, _latin(f"{simbolo}{suma:,.2f}"), align="C", new_x="LMARGIN", new_y="NEXT")
+    return bytes(pdf.output())

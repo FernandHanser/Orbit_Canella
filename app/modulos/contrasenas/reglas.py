@@ -292,6 +292,8 @@ def mes_elegido(texto: str | None, hoy: date) -> tuple[int, int]:
     try:
         anio, mes = (int(x) for x in (texto or "").split("-"))
         date(anio, mes, 1)
+        if not 2000 <= anio <= 2100:   # en los bordes del calendario el mes siguiente o el paso a UTC no existen
+            raise ValueError
         return anio, mes
     except ValueError:
         return hoy.year, hoy.month
@@ -489,3 +491,39 @@ def oc_de_hoja(texto: str, nombre: str, ocs_registro, oc_de_factura) -> tuple[st
     if m and m.group(1) in oc_de_factura:
         return oc_de_factura[m.group(1)], "FAC"
     return None, clase
+
+
+# ---------------------------------------------------------------- validación (contrasena_service del prototipo)
+
+def nit_limpio(texto) -> str:
+    """NIT solo con dígitos y K: «5596357-9» y «55963579» son el mismo proveedor."""
+    return re.sub(r"[^0-9K]", "", str(texto or "").upper())
+
+
+def monto(valor) -> float:
+    """Monto de una factura de la propuesta (número, o texto con comas de miles)."""
+    return float(str(valor or 0).replace(",", ""))
+
+
+def parametros_stod(propuesta: dict, usuario: str) -> dict:
+    """Parámetros exactos de CPRO_InsertarContrasenasP1 y CPRO_InsertarContrasenasP2, en el orden y formato de la
+    pantalla CPRO_Contrasenas.aspx de STOD. No ejecuta nada: es lo que se graba, o se grabaría en simulación."""
+    e = propuesta["encabezado"]
+    p1 = {
+        "@IdEmpresa": e.get("id_empresa"),
+        "@Autorizador": e.get("autorizador_codigo"),
+        "@Proveedor": e.get("proveedor_nit"),
+        "@Nombre": e.get("proveedor_nombre"),
+        "@UsuarioP": usuario,
+        "@FechaEntregaCheque": e.get("fecha_cheque"),
+        "@usuario": usuario,
+        "@Moneda": e.get("moneda"),
+    }
+    p2 = [{
+        "@Contrasena": "(ID devuelto por P1)",
+        "@Referencia": l.get("referencia_stod"),
+        "@Total": l.get("total"),
+        "@OrdenCompra": int(l["orden_compra"]) if re.fullmatch(r"[0-9]{1,9}", str(l.get("orden_compra") or "")) else 0,
+        "@usuario": usuario,
+    } for l in propuesta["lineas"]]
+    return {"p1": p1, "p2": p2}

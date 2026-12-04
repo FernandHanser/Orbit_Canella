@@ -1,7 +1,8 @@
-"""Escrituras en STOD de PRUEBAS: cambiar el autorizador y anular una contraseña.
+"""Escrituras en STOD de PRUEBAS: cambiar el autorizador, anular una contraseña y grabar una nueva.
 
 Copia fiel de ``cambiar_autorizador`` y ``anular_contrasena`` de ``stod_db_service.py`` del prototipo (commit
 ``6e6193b``). Autorizado por el responsable el 02/12/2026, solo para STOD de pruebas (constitución, principio 5).
+``grabar_contrasena`` (P1 + P2, copia de la del prototipo) solo se usa con ``CONTRASENAS_STOD_GRABAR`` encendido.
 
 Los procedimientos oficiales (``CPRO_CambiarAutorizador``, ``CPRO_AnularContrasenas``) buscan la contraseña por
 «Serie-Número» sin mirar empresa ni estado, y el de anular responde «satisfactoriamente» aunque no anule nada. Por
@@ -14,6 +15,8 @@ SRV-DESAIT5/STOD_SAPBONE. Contra cualquier otro servidor no se ejecuta ningún p
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from .configuracion import ConfiguracionStod
@@ -154,9 +157,80 @@ class GrabadorStodPruebas:
         finally:
             conn.close()
 
+    def grabar_contrasena(self, parametros: dict) -> dict:
+        """Crea la contraseña con CPRO_InsertarContrasenasP1 y una CPRO_InsertarContrasenasP2 por factura, en una
+        transacción. Antes comprueba que el usuario del robot tenga una sola serie en la empresa; después, que el
+        encabezado y cada factura grabada (número, monto y OC) sean exactamente los validados. Devuelve
+        ``{"contrasena", "serie", "numero", "total", "facturas"}``; lanza ``EscrituraBloqueada`` si no se grabó."""
+        p1, p2 = parametros["p1"], parametros["p2"]
+        usuario = p1["@usuario"]
+        if not p2:
+            raise EscrituraBloqueada("La contraseña no tiene facturas.")
+        conn, cur = self._abrir("Grabación")
+        try:
+            cur.execute("SELECT T0.Serie, T0.Numero FROM CPRO_Parametros T0 "
+                        "INNER JOIN CPRO_ParametrosDetalle T1 ON T0.Id_Parametro = T1.Id_Parametro "
+                        "WHERE UPPER(T1.Numero) = UPPER(?) AND T0.Id_Empresa = ?", (usuario, p1["@IdEmpresa"]))
+            series = cur.fetchall()
+            if len(series) != 1:
+                raise EscrituraBloqueada(f"El usuario {usuario} debe tener exactamente una serie en la empresa "
+                                         f"{p1['@IdEmpresa']} de STOD (tiene {len(series)}).")
+            serie, numero = str(series[0][0]).strip(), int(series[0][1])
+            cur.execute("SET NOCOUNT ON; DECLARE @t INT, @d VARCHAR(200); "
+                        "EXEC dbo.CPRO_InsertarContrasenasP1 @IdEmpresa = ?, @Autorizador = ?, @Proveedor = ?, @Nombre = ?, "
+                        "@UsuarioP = ?, @FechaEntregaCheque = ?, @usuario = ?, @Moneda = ?, "
+                        "@MensajeTipo = @t OUTPUT, @MensajeDescripcion = @d OUTPUT; SELECT @t, @d;",
+                        (int(p1["@IdEmpresa"]), int(p1["@Autorizador"]), p1["@Proveedor"], p1["@Nombre"], p1["@UsuarioP"],
+                         datetime.strptime(p1["@FechaEntregaCheque"], "%Y-%m-%d"), usuario, p1["@Moneda"]))
+            salida = self._salida_sp(cur)
+            if not salida or salida[0] != 1 or not str(salida[1]).strip().isdigit():
+                raise EscrituraBloqueada(f"P1 no creó la contraseña: {salida[1] if salida else 'sin respuesta'}")
+            contrasena = int(salida[1])
+            cur.execute("SELECT Serie, Numero, IdEmpresa, Proveedor, Usuario FROM CPRO_ContrasenasMaestro WHERE Contrasena = ?",
+                        (contrasena,))
+            maestro = cur.fetchone()
+            if (not maestro or str(maestro[0]).strip() != serie or int(maestro[1]) != numero
+                    or int(maestro[2]) != int(p1["@IdEmpresa"]) or str(maestro[4]).upper() != usuario.upper()):
+                raise EscrituraBloqueada(f"El encabezado grabado no coincide con lo esperado ({serie}-{numero}).")
+            total = Decimal("0")
+            for linea in p2:
+                monto = Decimal(str(linea["@Total"])).quantize(Decimal("0.01"))
+                cur.execute("SET NOCOUNT ON; DECLARE @t INT, @d VARCHAR(200); "
+                            "EXEC dbo.CPRO_InsertarContrasenasP2 @Contrasena = ?, @Referencia = ?, @Total = ?, @OrdenCompra = ?, "
+                            "@usuario = ?, @MensajeTipo = @t OUTPUT, @MensajeDescripcion = @d OUTPUT; SELECT @t, @d;",
+                            (contrasena, str(linea["@Referencia"]), monto, int(linea["@OrdenCompra"] or 0), usuario))
+                salida = self._salida_sp(cur)
+                if not salida or salida[0] != 1:
+                    raise EscrituraBloqueada(f"P2 no grabó la factura {linea['@Referencia']}: {salida[1] if salida else 'sin respuesta'}")
+                total += monto
+            cur.execute("SELECT COUNT(*), ISNULL(SUM(Total), 0) FROM CPRO_ContrasenasDetalle WHERE Contrasena = ?", (contrasena,))
+            cantidad, suma = cur.fetchone()
+            if cantidad != len(p2) or Decimal(str(suma)).quantize(Decimal("0.01")) != total:
+                raise EscrituraBloqueada(f"El detalle grabado no cuadra ({cantidad} facturas por {suma}; "
+                                         f"se esperaban {len(p2)} por {total}).")
+            cur.execute("SELECT LTRIM(RTRIM(Referencia)), Total, OrdenCompra FROM CPRO_ContrasenasDetalle WHERE Contrasena = ?",
+                        (contrasena,))
+            grabado = sorted(_linea_comparable(*f) for f in cur.fetchall())
+            esperado = sorted(_linea_comparable(l["@Referencia"], l["@Total"], l["@OrdenCompra"]) for l in p2)
+            if grabado != esperado:
+                raise EscrituraBloqueada(f"El detalle grabado no coincide con lo validado: {sorted(set(grabado) ^ set(esperado))[:3]}")
+            conn.commit()
+            return {"contrasena": contrasena, "serie": serie, "numero": numero, "total": float(total), "facturas": cantidad}
+        except Exception:
+            _deshacer(conn)
+            raise
+        finally:
+            conn.close()
+
 
 def _deshacer(conn) -> None:
     try:
         conn.rollback()
     except Exception:   # si el procedimiento ya hizo ROLLBACK, no queda transacción abierta
         pass
+
+
+def _linea_comparable(referencia, total, orden_compra):
+    """(referencia, total a 2 decimales, OC): para comparar lo grabado con lo validado."""
+    return (str(referencia or "").strip().upper(), str(Decimal(str(total or 0)).quantize(Decimal("0.01"))),
+            int(orden_compra or 0))

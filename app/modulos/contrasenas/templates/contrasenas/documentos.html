@@ -89,27 +89,6 @@
 {% endblock %}
 
 {% block modales %}
-<div class="modal modal-blur fade" id="modal-hoja" tabindex="-1" aria-labelledby="modal-hoja-titulo" aria-hidden="true">
-  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h5 class="modal-title" id="modal-hoja-titulo">Hoja</h5>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
-      </div>
-      <div class="modal-body">
-        <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
-          <div class="flex-grow-1">
-            <label class="form-label" for="nota-texto"><i class="ti ti-pencil me-1"></i>Nota (escriba y luego haga clic en la hoja donde quiere ponerla)</label>
-            <input class="form-control" id="nota-texto" maxlength="80" placeholder="Ej. Recibido 02/12/2026">
-          </div>
-          <button type="button" class="btn" data-borrar-notas>Quitar las notas de esta hoja</button>
-        </div>
-        <div class="position-relative d-inline-block w-100" data-lienzo-hoja style="cursor: crosshair">
-          <img class="w-100 border" alt="" data-imagen-hoja>
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
+{% include "contrasenas/_modal_hoja.html" %}
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('contrasenas.static', filename='contrasenas.js') }}"></script>{% endblock %}

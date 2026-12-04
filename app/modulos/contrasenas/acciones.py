@@ -5,8 +5,9 @@ Traslado de ``cambiar_autorizador`` y ``anular_contrasena`` de ``panel_views.py`
 autorización del responsable (02/12/2026), solo en pruebas (``stod_escritura.py``). Piden el nivel *Administra*:
 cambiar o anular un compromiso de pago es más delicado que crearlo. Cada acción queda en su historial y en el log.
 
-Diferencia con el prototipo: al cambiar el autorizador no se regenera el PDF oficial de la contraseña, porque
-necesita Crystal Reports (spec aparte).
+Al cambiar el autorizador se vuelve a generar el PDF oficial de la contraseña para que muestre al nuevo gerente.
+Diferencia con el prototipo: se genera dentro de la misma petición (el prototipo lo hacía en un hilo aparte), así
+el aviso de que no se pudo llega a quien hizo el cambio.
 """
 from __future__ import annotations
 
@@ -33,6 +34,12 @@ log = get_logger("contrasenas")
 def _quien() -> str:
     """Quién hizo la acción: el usuario de ORBIT y su equipo (el prototipo solo guardaba el equipo)."""
     return f"{current_user.usuario_stod} · {request.remote_addr or ''}"[:60]
+
+
+def _id_stod(nombre: str) -> int | None:
+    """Un id de STOD (columna ``int``) del formulario; fuera de rango, el driver fallaría en vez de STOD."""
+    valor = request.form.get(nombre, type=int)
+    return valor if valor and 0 < valor < 2**31 else None
 
 
 def _buscar(stod, serie: str, numero: str) -> tuple[list[dict], str | None]:
@@ -80,8 +87,8 @@ def cambiar_autorizador():
     volver = redirect(url_for("contrasenas.cambiar_autorizador", serie=serie, numero=numero))
 
     if request.method == "POST":
-        contrasena_id = request.form.get("contrasena_id", type=int)
-        codigo = request.form.get("autorizador", type=int)
+        contrasena_id = _id_stod("contrasena_id")
+        codigo = _id_stod("autorizador")
         if not contrasena_id or not codigo:
             flash("Elija el nuevo autorizador.", "danger")
             return volver
@@ -115,6 +122,9 @@ def cambiar_autorizador():
         flash(f"Autorizador de la contraseña {serie}-{numero} cambiado a {gerente} en STOD de pruebas.", "success")
         if personas:
             flash(f"Autorizadores: {', '.join(personas)} queda(n) con {gerente} para sus próximas OC.", "success")
+        falla = views.generar_pdf_oficial(s, reutilizar=False) if s else None
+        if falla:
+            flash(f"No se pudo volver a generar el PDF de la contraseña: {falla}", "warning")
         return volver
 
     resultados, error = _buscar(stod, serie, numero)
@@ -142,7 +152,7 @@ def anular_contrasena():
     volver = redirect(url_for("contrasenas.anular_contrasena", serie=serie, numero=numero))
 
     if request.method == "POST":
-        contrasena_id = request.form.get("contrasena_id", type=int)
+        contrasena_id = _id_stod("contrasena_id")
         motivo = (request.form.get("motivo") or "").strip()
         if not contrasena_id or not motivo:
             flash("Escriba el motivo de la anulación.", "danger")

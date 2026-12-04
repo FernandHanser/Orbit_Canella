@@ -95,7 +95,8 @@
                     {% else %}
                       <a href="{{ url_for('contrasenas.control_correos', mes=c.mes_valor, dia=d, estado=c.estado) }}"
                          class="d-block rounded py-1 fw-bold text-decoration-none bg-{{ colores[color] }}-lt{% if d == c.dia %} border border-2 border-primary{% endif %}"
-                         title="{{ n }} correo{{ 's' if n != 1 }}" {% if d == c.dia %}aria-current="date"{% endif %}>
+                         title="{{ n }} correo{{ 's' if n != 1 }}" aria-label="Día {{ d }}, {{ n }} correo{{ 's' if n != 1 }}"
+                         {% if d == c.dia %}aria-current="date"{% endif %}>
                         {{ d }}{% if n %}<sup class="ms-1 small">{{ n }}</sup>{% endif %}
                       </a>
                     {% endif %}

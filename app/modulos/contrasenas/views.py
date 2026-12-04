@@ -2,7 +2,7 @@
 
 El núcleo verifica sesión y permiso del módulo antes de cualquier ruta de este Blueprint.
 """
-from flask import Blueprint, abort, render_template, request, url_for
+from flask import Blueprint, abort, jsonify, render_template, request, url_for
 
 from app.core.logs import get_logger
 from app.extensions import db
@@ -16,24 +16,48 @@ bp = Blueprint("contrasenas", __name__, template_folder="templates",
 log = get_logger("contrasenas")
 
 
+# Los PDF y archivos del módulo se muestran dentro de sus propias páginas (visor del detalle e impresión sin salir de
+# la lista, como el prototipo): solo desde el mismo origen. El resto del hub sigue sin poder mostrarse en un marco.
+_CSP_MARCO = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
+              "font-src 'self'; connect-src 'self'; frame-ancestors 'self'; form-action 'self'; base-uri 'self'; "
+              "object-src 'none'")
+
+
+def en_marco(respuesta):
+    respuesta.headers["X-Frame-Options"] = "SAMEORIGIN"
+    respuesta.headers["Content-Security-Policy"] = _CSP_MARCO
+    return respuesta
+
+
+def hojas_json(hojas: list[dict], miniatura) -> list[dict]:
+    """Hojas del paquete para el selector: ``miniatura(n)`` da la dirección de la imagen de la hoja n."""
+    return [{"n": n, "tipo": h["tipo"], "documento": h["nombre"], "pagina": h["i"] + 1, "de": h["total"],
+             "oc": h.get("oc"), "grupo": h.get("grupo"), "clave": f"{h['nombre']}#{h['i']}", "miniatura": miniatura(n)}
+            for n, h in enumerate(hojas, 1)]
+
+
 def fuente_stod() -> StodPruebas:
     return StodPruebas(configuracion.leer())
 
 
 @bp.route("/")
 def inicio():
-    p = consulta.pantalla(request.args, hoy=reglas.hoy_guatemala(), obtener_stod=fuente_stod)
-    # Registro de quién consulta qué (spec 001, RF-18): con los valores que de verdad se aplicaron.
-    log.info("Lista de solicitudes consultada", extra={"evento": "contrasenas.lista.consultada", "datos": {
-        "desde": p.desde.isoformat(), "hasta": p.hasta.isoformat(), "estado": p.estado,
-        "gerente": p.gerente["codigo"] if p.gerente else None, "pagina": p.pagina.page}})
+    hoy = reglas.hoy_guatemala()
+    p = consulta.pantalla(request.args, hoy=hoy, obtener_stod=fuente_stod)
+    # Registro de quién consulta qué (spec 001, RF-18): con los valores que de verdad se aplicaron. La actualización
+    # automática de la lista (cada 3 s, spec 006) no es una consulta nueva: no se anota.
+    if request.headers.get("X-Contrasenas-Refresco") != "1":
+        log.info("Lista de solicitudes consultada", extra={"evento": "contrasenas.lista.consultada", "datos": {
+            "desde": p.desde.isoformat(), "hasta": p.hasta.isoformat(), "estado": p.estado,
+            "gerente": p.gerente["codigo"] if p.gerente else None, "pagina": p.pagina.page}})
     filas = [{
         "s": s,
         "hora": reglas.a_hora_local(s.recibido),
         "insignia": reglas.insignia_contrasena(s.estado_contrasena, s.propuesta, s.validacion),
         "numero": reglas.numero_contrasena(s.validacion),
     } for s in p.pagina.items]
-    return render_template("contrasenas/inicio.html", p=p, filas=filas, volver=request.full_path, pestana="solicitudes")
+    return render_template("contrasenas/inicio.html", p=p, filas=filas, hoy=hoy, volver=request.full_path,
+                           pestana="solicitudes")
 
 
 @bp.route("/solicitudes/<int:solicitud_id>")
@@ -44,6 +68,13 @@ def detalle(solicitud_id: int):
                                             "datos": {"solicitud_id": s.id}})
     inicio_modulo = url_for("contrasenas.inicio")
     propuesta, validacion = reglas.json_cargar(s.propuesta), reglas.json_cargar(s.validacion)
+    from . import documentos
+    try:
+        # El visor deja fuera el comprobante interno y el correo guardado, como el prototipo
+        archivos = [n for n in (documentos.archivos(s) if s.carpeta else [])
+                    if "Comprobante_STOD" not in n and not n.lower().endswith(".eml")]
+    except documentos.CarpetaNoDisponible:
+        archivos = []
     return render_template(
         "contrasenas/detalle.html", s=s, hora=reglas.a_hora_local(s.recibido),
         propuesta=propuesta, propuesta_ilegible=bool(s.propuesta) and propuesta is None,
@@ -51,7 +82,8 @@ def detalle(solicitud_id: int):
         insignia=reglas.insignia_contrasena(s.estado_contrasena, s.propuesta, s.validacion),
         numero=reglas.numero_contrasena(s.validacion), nivel_alerta=reglas.nivel_alerta,
         gerente=consulta.gerente_del_detalle(s, fuente_stod),
-        fecha=reglas.fecha_legible,
+        fecha=reglas.fecha_legible, v=consulta.datos_del_detalle(s, propuesta, validacion, fuente_stod_o_nada),
+        archivos=archivos,
         volver=reglas.volver_seguro(request.args.get("volver"), inicio_modulo, inicio_modulo))
 
 @bp.route("/control-correos")
@@ -92,6 +124,68 @@ def fuente_grabador():
     return GrabadorStodPruebas(configuracion.leer())
 
 
+def fuente_crystal():
+    """PDF con los formatos Crystal de STOD de pruebas. Lanza ConfiguracionIncompleta si falta."""
+    from .crystal import CrystalStod
+    return CrystalStod(configuracion.leer(), configuracion.leer_crystal())
+
+
+def generar_pdf_oficial(s: Solicitud, reutilizar: bool = True) -> str | None:
+    """Genera el PDF oficial de la contraseña; devuelve el motivo si no se pudo (la contraseña sigue grabada)."""
+    from . import documentos
+    from .crystal import CrystalNoDisponible
+    try:
+        documentos.pdf_oficial(s, fuente_crystal, reutilizar)
+    except (CrystalNoDisponible, configuracion.ConfiguracionIncompleta) as exc:
+        return str(exc)
+    except Exception:
+        log.exception("No se generó el PDF oficial", extra={"evento": "contrasenas.crystal.error",
+                                                            "datos": {"solicitud_id": s.id}})
+        return "Crystal no respondió."
+    return None
+
+
+@bp.route("/solicitudes/<int:solicitud_id>/contrasena.pdf")
+def contrasena_oficial(solicitud_id: int):
+    """PDF oficial de la contraseña grabada: el que se generó al aceptar o, si no está, uno nuevo."""
+    from flask import send_file
+    from . import documentos
+    from .crystal import CrystalNoDisponible
+    s = db.session.get(Solicitud, solicitud_id) or abort(404)
+    if s.estado_contrasena != "GENERADA":
+        return "Esta contraseña todavía no está grabada en STOD.", 404
+    try:
+        ruta = documentos.pdf_oficial(s, fuente_crystal)
+    except (CrystalNoDisponible, configuracion.ConfiguracionIncompleta) as exc:
+        return f"No se pudo generar el PDF de la contraseña: {exc}", 503
+    log.info("Contraseña oficial abierta", extra={"evento": "contrasenas.documentos.contrasena_oficial",
+                                                  "datos": {"solicitud_id": s.id}})
+    return en_marco(send_file(ruta, mimetype="application/pdf", download_name=ruta.name, max_age=0))
+
+
+@bp.route("/reporte-gerentes/reporte.pdf")
+def reporte_gerentes_pdf():
+    """Reporte por gerente con el formato de STOD (una hoja por gerente); con ``autorizador`` solo ese gerente."""
+    import tempfile
+    from pathlib import Path
+    from flask import send_file
+    from .crystal import CrystalNoDisponible
+    desde, hasta = reglas.rango(request.args.get("desde"), request.args.get("hasta"), reglas.hoy_guatemala())
+    moneda = "$" if request.args.get("moneda") in ("$", "USD") else "Q"
+    id_empresa = request.args.get("empresa", 1, type=int)
+    autorizador = request.args.get("autorizador", 0, type=int)
+    nombre = f"Reporte_{'USD' if moneda == '$' else 'Q'}_{id_empresa}_{desde}_{hasta}_{autorizador}.pdf"
+    try:
+        ruta = fuente_crystal().reporte_diario(moneda, desde, hasta, autorizador, id_empresa, _usuario_robot(),
+                                               Path(tempfile.gettempdir()) / "orbit_contrasenas_reportes" / nombre)
+    except (CrystalNoDisponible, configuracion.ConfiguracionIncompleta) as exc:
+        return f"No se pudo generar el reporte: {exc}", 503
+    log.info("Reporte por gerente impreso", extra={"evento": "contrasenas.reporte.pdf", "datos": {
+        "empresa": id_empresa, "desde": desde.isoformat(), "hasta": hasta.isoformat(), "moneda": moneda,
+        "autorizador": autorizador}})
+    return en_marco(send_file(ruta, mimetype="application/pdf", download_name=nombre, max_age=0))
+
+
 # ---------------------------------------------------------------- documentos e impresión (spec 004, RF-13 a RF-20)
 
 def _documentos_de(solicitud_id: int):
@@ -109,10 +203,13 @@ def documentos_solicitud(solicitud_id: int):
     log.info("Documentos consultados", extra={"evento": "contrasenas.documentos.consultados",
                                               "datos": {"solicitud_id": s.id}})
     compaginar = _compaginar()
+    falla_crystal = generar_pdf_oficial(s) if s.estado_contrasena == "GENERADA" and s.carpeta else None
     try:
         lista = documentos.archivos(s)
         hojas, avisos = documentos.paquete(s, compaginar)
         error = None
+        if falla_crystal:
+            avisos.append(f"No se pudo generar el PDF de la contraseña: {falla_crystal}")
     except documentos.CarpetaNoDisponible as exc:
         lista, hojas, avisos, error = [], [], [], str(exc)
     inicio_modulo = url_for("contrasenas.inicio")
@@ -134,7 +231,36 @@ def archivo_solicitud(solicitud_id: int, nombre: str):
         abort(404)
     log.info("Archivo abierto", extra={"evento": "contrasenas.documentos.archivo",
                                        "datos": {"solicitud_id": s.id, "archivo": nombre}})
-    return send_file(ruta, as_attachment=request.args.get("descargar") == "1", download_name=ruta.name, max_age=0)
+    return en_marco(send_file(ruta, as_attachment=request.args.get("descargar") == "1", download_name=ruta.name, max_age=0))
+
+
+@bp.route("/solicitudes/<int:solicitud_id>/archivos.json")
+def archivos_json(solicitud_id: int):
+    """Archivos del trámite para la ventana del ojo en la lista (como /api/archivos del prototipo)."""
+    from . import documentos
+    s = _documentos_de(solicitud_id)
+    try:
+        lista = documentos.archivos(s)
+    except documentos.CarpetaNoDisponible as exc:
+        return jsonify(error=str(exc), archivos=[])
+    log.info("Archivos consultados", extra={"evento": "contrasenas.documentos.archivos", "datos": {"solicitud_id": s.id}})
+    return jsonify(archivos=[{"nombre": n, "url": url_for("contrasenas.archivo_solicitud", solicitud_id=s.id, nombre=n)}
+                             for n in lista])
+
+
+@bp.route("/solicitudes/<int:solicitud_id>/paquete.json")
+def paquete_json(solicitud_id: int):
+    """Hojas del paquete para el selector de hojas (ventana de la lista y del detalle)."""
+    from . import documentos
+    s = _documentos_de(solicitud_id)
+    compaginar = _compaginar()
+    try:
+        hojas, avisos = documentos.paquete(s, compaginar)
+    except documentos.CarpetaNoDisponible as exc:
+        return jsonify(error=str(exc), hojas=[])
+    c = "1" if compaginar else "0"
+    return jsonify(avisos=avisos, pdf=url_for("contrasenas.paquete_pdf", solicitud_id=s.id, compaginar=c), hojas=hojas_json(
+        hojas, lambda n: url_for("contrasenas.paquete_miniatura", solicitud_id=s.id, n=n, compaginar=c)))
 
 
 @bp.route("/solicitudes/<int:solicitud_id>/paquete.pdf")
@@ -154,8 +280,9 @@ def paquete_pdf(solicitud_id: int):
         return str(exc), 400
     log.info("Paquete impreso", extra={"evento": "contrasenas.documentos.paquete", "datos": {
         "solicitud_id": s.id, "hojas": [n + 1 for n in elegidas], "con_notas": sorted(notas)}})
-    return Response(documentos.armar_pdf(hojas, elegidas, notas), mimetype="application/pdf",
-                    headers={"Content-Disposition": f'inline; filename="Paquete_{s.id}.pdf"', "Cache-Control": "no-store"})
+    return en_marco(Response(documentos.armar_pdf(hojas, elegidas, notas), mimetype="application/pdf",
+                             headers={"Content-Disposition": f'inline; filename="Paquete_{s.id}.pdf"',
+                                      "Cache-Control": "no-store"}))
 
 
 @bp.route("/solicitudes/<int:solicitud_id>/paquete/<int:n>.png")

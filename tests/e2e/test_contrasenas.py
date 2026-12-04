@@ -43,7 +43,8 @@ def test_filtrar_abrir_un_detalle_y_volver_con_los_filtros(page: Page, servidor,
     expect(filas).to_have_count(2)
     expect(page.locator("tbody")).not_to_contain_text("QA E2E Rechazada")
 
-    page.locator("tr", has_text="QA E2E Aceptada 9001").get_by_role("link", name="Detalle").click()
+    # Como en el prototipo, toda la fila abre el detalle
+    page.locator("tr", has_text="QA E2E Aceptada 9001").locator("td").first.click()
     expect(page.get_by_text("PROVEEDOR QA")).to_be_visible()
 
     page.get_by_role("link", name="Volver a la lista").click()
@@ -118,3 +119,114 @@ def test_elegir_hojas_escribir_una_nota_e_imprimir(page: Page, servidor, errores
         page.get_by_role("button", name="Imprimir seleccionadas").click()
     url = unquote_plus(peticion.value.url)
     assert "paginas=2" in url and "Recibido QA" in url
+
+
+def _tramite_con_documentos(servidor, tmp_path, ident=9020, estado="Aceptada", motivo=None):
+    from fpdf import FPDF
+
+    from app.extensions import db
+    from app.modulos.contrasenas.models import Solicitud
+
+    for nombre, texto in (("FAC-1.pdf", "FACTURA ELECTRONICA 1"), ("OC-42017333.pdf", "Orden de compra numero 42017333")):
+        pdf = FPDF()
+        pdf.add_page()
+        pdf.set_font("helvetica", size=12)
+        pdf.cell(0, 10, texto)
+        (tmp_path / nombre).write_bytes(bytes(pdf.output()))
+    with servidor.app.app_context():
+        if not db.session.get(Solicitud, ident):
+            db.session.add(Solicitud(id=ident, msg_id=f"QA-E2E-{ident}", remitente="qa@proveedor.test",
+                                     asunto=f"QA E2E navegacion {ident}", recibido=datetime(2026, 11, 16, 15, 0),
+                                     estado=estado, estado_contrasena="PENDIENTE" if estado == "Aceptada" else None,
+                                     carpeta=str(tmp_path), ordenes_compra="42017333", facturas="1", motivo=motivo))
+            db.session.commit()
+
+
+def test_el_ojo_muestra_los_archivos_y_el_rechazo(page: Page, servidor, errores_js, tmp_path):
+    _tramite_con_documentos(servidor, tmp_path)
+    rechazos = tmp_path / "rechazo"
+    rechazos.mkdir()
+    _tramite_con_documentos(servidor, rechazos, ident=9021, estado="Rechazada", motivo="Faltan documentos base: Factura")
+    entrar(page, servidor.url, "qa_operador")
+    page.goto(f"{servidor.url}/m/contrasenas/?desde=2026-11-16&hasta=2026-11-16")
+
+    page.get_by_role("button", name="Ver los documentos de la solicitud 9020").click()
+    ventana = page.locator("#ventana-archivos")
+    expect(ventana).to_be_visible()
+    expect(ventana.get_by_role("link", name="OC-42017333.pdf")).to_have_attribute("target", "_blank")
+    ventana.get_by_role("button", name="Cerrar").click()
+    expect(ventana).to_be_hidden()
+
+    page.get_by_role("button", name="Ver qué mandó y por qué se rechazó la solicitud 9021").click()
+    correo = page.locator("#ventana-correo")
+    expect(correo).to_contain_text("Faltan documentos base: Factura")
+    expect(correo).to_contain_text("OC 42017333")
+    expect(correo.get_by_role("link", name="FAC-1.pdf")).to_be_visible()
+
+
+def test_elegir_paginas_desde_la_lista_con_el_lapiz(page: Page, servidor, errores_js, tmp_path):
+    _tramite_con_documentos(servidor, tmp_path, ident=9022)
+    entrar(page, servidor.url, "qa_operador")
+    page.goto(f"{servidor.url}/m/contrasenas/?desde=2026-11-16&hasta=2026-11-16")
+
+    page.get_by_role("link", name="Elegir qué páginas imprimir de la solicitud 9022").click()
+    selector = page.locator("#ventana-selector")
+    expect(selector).to_be_visible()
+    hojas = selector.locator(".hoja-boton")
+    expect(hojas).to_have_count(2)
+    expect(selector.locator("[data-selector-conteo]")).to_have_text("2 hojas seleccionadas")
+    hojas.first.click()
+    expect(selector.locator("[data-selector-conteo]")).to_have_text("1 hoja seleccionada")
+
+    selector.get_by_role("button", name=re.compile("Ver en grande")).last.click()
+    ampliada = page.locator("#ventana-ampliada")
+    expect(ampliada.locator("[data-ampliada-imagen]")).to_have_js_property("complete", True)
+    ampliada.get_by_role("button", name="Escribir").click()
+    ampliada.locator("[data-ampliada-imagen]").click(position={"x": 60, "y": 60})
+    ampliada.get_by_label("Texto para escribir en la hoja").fill("Recibido QA")
+    ampliada.get_by_label("Texto para escribir en la hoja").press("Enter")
+    expect(ampliada.locator("span.nota-en-hoja")).to_contain_text("Recibido QA")
+    expect(ampliada).to_be_focused()   # tras la nota, Esc y las flechas siguen actuando sobre la hoja
+    ampliada.get_by_role("button", name="Cerrar vista ampliada").click()
+
+    with page.expect_request(lambda r: "paquete.pdf" in r.url) as peticion:
+        selector.get_by_role("button", name="Imprimir las seleccionadas").click()
+    url = unquote_plus(peticion.value.url)
+    assert "paginas=2" in url and "Recibido QA" in url
+
+
+def test_el_detalle_muestra_el_documento_y_la_fila_abre_con_espera(page: Page, servidor, errores_js, tmp_path):
+    _tramite_con_documentos(servidor, tmp_path, ident=9023)
+    entrar(page, servidor.url, "qa_operador")
+    page.goto(f"{servidor.url}/m/contrasenas/?desde=2026-11-16&hasta=2026-11-16")
+    with page.expect_response(lambda r: "/archivos/FAC-1.pdf" in r.url and r.status == 200):
+        page.locator("tr", has_text="QA E2E navegacion 9023").locator("td").first.click()
+    expect(page.get_by_role("heading", name="Documentos")).to_be_visible()
+    visor = page.locator("#visor-documento")
+    with page.expect_response(lambda r: "/archivos/OC-42017333.pdf" in r.url and r.status == 200):
+        page.get_by_label("Documento que se muestra").select_option(label="OC-42017333.pdf")
+    expect(visor).to_have_attribute("src", re.compile("OC-42017333.pdf"))
+
+
+def test_elegir_el_estado_filtra_sin_pulsar_filtrar(page: Page, servidor, errores_js):
+    _sembrar(servidor)
+    entrar(page, servidor.url, "qa_operador")
+    page.goto(f"{servidor.url}/m/contrasenas/?desde={DIA}&hasta={DIA}")
+    page.get_by_label("Estado").select_option("Rechazada")
+    expect(page).to_have_url(re.compile(r"estado=Rechazada"))
+    expect(page.locator("tbody tr", has_text="QA E2E")).to_have_count(1)
+
+
+def test_en_la_vista_ampliada_esc_y_las_flechas_actuan_sobre_ella(page: Page, servidor, errores_js, tmp_path):
+    _tramite_con_documentos(servidor, tmp_path, ident=9024)
+    entrar(page, servidor.url, "qa_operador")
+    page.goto(f"{servidor.url}/m/contrasenas/?desde=2026-11-16&hasta=2026-11-16")
+    page.get_by_role("link", name="Elegir qué páginas imprimir de la solicitud 9024").click()
+    selector, ampliada = page.locator("#ventana-selector"), page.locator("#ventana-ampliada")
+    selector.get_by_role("button", name=re.compile("Ver en grande")).first.click()
+    expect(ampliada).to_be_focused()
+    page.keyboard.press("ArrowRight")
+    expect(ampliada.locator(".modal-title")).to_contain_text("Fac. 1 · Pág. 1")
+    page.keyboard.press("Escape")
+    expect(ampliada).to_be_hidden()
+    expect(selector).to_be_visible()

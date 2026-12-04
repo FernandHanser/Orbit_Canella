@@ -1,0 +1,1566 @@
+"""Lectura de los PDF del correo: texto directo y, en las hojas escaneadas, OCR con EasyOCR; clasificación de cada
+hoja (OC o factura) y los datos de la OC y de cada factura.
+
+Copia de ``ocr_service.py`` del prototipo. Diferencias: EasyOCR se carga la primera vez que una hoja lo necesita
+(no al iniciar el hub, porque tarda y necesita torch); Poppler y la caché del OCR salen de ``CONTRASENAS_POPPLER_DIR``
+y ``CONTRASENAS_OCR_CACHE``; las tablas son las del módulo (``Autorizador``, ``ReglaProveedor``).
+"""
+import os
+import re
+import tempfile
+
+from app.core.logs import get_logger
+from app.extensions import db
+
+from ..models import Autorizador, ReglaProveedor
+
+log = get_logger("contrasenas")
+
+
+def convert_from_path(*args, **kwargs):
+    from pdf2image import convert_from_path as convertir
+    return convertir(*args, **kwargs)
+
+
+class _LectorOcr:
+    """El lector de EasyOCR en español e inglés, cargado una sola vez y solo cuando hace falta."""
+
+    def __init__(self):
+        self._lector, self._intentado = None, False
+
+    def _cargar(self):
+        if not self._intentado:
+            self._intentado = True
+            try:
+                import easyocr
+                self._lector = easyocr.Reader(['es', 'en'], gpu=False)
+            except Exception as e:
+                log.warning(f"No se pudo inicializar EasyOCR (probablemente falten dependencias): {e}")
+        return self._lector
+
+    def __bool__(self):
+        return self._cargar() is not None
+
+    def readtext(self, *args, **kwargs):
+        return self._cargar().readtext(*args, **kwargs)
+
+
+reader = _LectorOcr()
+
+
+def _get_poppler_path() -> str | None:
+    """Carpeta ``bin`` de Poppler (``CONTRASENAS_POPPLER_DIR``), o None para usar el que esté en el PATH."""
+    poppler_path = (os.environ.get('CONTRASENAS_POPPLER_DIR') or '').strip()
+    return poppler_path if poppler_path and os.path.exists(poppler_path) else None
+
+
+# Una página escaneada se considera ilegible si el OCR casi no saca texto o lo lee con poca confianza
+OCR_MIN_CARACTERES = 40
+OCR_MIN_CONFIANZA = 0.45
+
+# Texto ya leído de cada página escaneada, por la huella de su imagen: el OCR tarda hasta 2 minutos por hoja
+# y da el mismo texto, así que recalcular o reprocesar un registro no lo vuelve a pasar. La huella es de la
+# imagen, no del archivo, para que sirva aunque el PDF se haya renombrado o separado por OC.
+# ``CONTRASENAS_OCR_CACHE`` puede apuntar a la caché del prototipo para no volver a leer lo que ya leyó.
+OCR_CACHE_FOLDER = None
+
+
+def _carpeta_cache() -> str:
+    return (OCR_CACHE_FOLDER or (os.environ.get('CONTRASENAS_OCR_CACHE') or '').strip()
+            or os.path.join(tempfile.gettempdir(), 'orbit_contrasenas_ocr'))
+
+
+def _ocr_de_imagen(img_np) -> tuple:
+    """(texto, confianza) de una página escaneada, desde la caché o con EasyOCR (y se guarda en la caché)."""
+    import json
+    archivo = _huella_cache(img_np)
+    try:
+        with open(archivo, encoding='utf-8') as f:
+            guardado = json.load(f)
+        return guardado["texto"], guardado["confianza"]
+    except (OSError, ValueError, KeyError):
+        pass
+    result = reader.readtext(img_np, detail=1)
+    texto = " ".join(r[1] for r in result)
+    # Confianza promedio ponderada por la longitud de cada fragmento leído
+    largo = sum(len(r[1]) for r in result)
+    confianza = float(sum(r[2] * len(r[1]) for r in result) / largo) if largo else 0.0
+    _guardar_cache(archivo, {"texto": texto, "confianza": confianza, "cajas": _cajas(result)})
+    return texto, confianza
+
+
+def _huella_cache(img_np) -> str:
+    import hashlib
+    return os.path.join(_carpeta_cache(), hashlib.sha1(str(img_np.shape).encode() + img_np.tobytes()).hexdigest() + ".json")
+
+
+def _guardar_cache(archivo, datos):
+    import json
+    try:
+        os.makedirs(_carpeta_cache(), exist_ok=True)
+        with open(archivo, 'w', encoding='utf-8') as f:
+            json.dump(datos, f, ensure_ascii=False)
+    except OSError as e:
+        log.warning(f"No se pudo guardar el OCR en la caché: {e}")
+
+
+def _cajas(result) -> list:
+    """[x0, y0, x1, y1, texto] de cada fragmento que leyó EasyOCR (para volver a leer una zona de la hoja)."""
+    return [[int(min(p[0] for p in r[0])), int(min(p[1] for p in r[0])), int(max(p[0] for p in r[0])),
+             int(max(p[1] for p in r[0])), r[1]] for r in result if r[0]]
+
+
+# Segunda lectura de la línea del Número de Autorización FEL en hojas escaneadas. El escaneo (muchas veces a 150 dpi)
+# deja borrosa esa letra pequeña y el OCR confunde 9/B/8, A/4 y 9/1. Se vuelve a leer solo esa franja, ampliada y
+# aceptando solo los caracteres que pueden ir en ella. Lo leído se AGREGA al texto de la hoja: el número de factura
+# solo se acepta si su Número de Autorización lo confirma, así que una segunda lectura mala no cambia nada.
+# Prueba con 20 facturas EEGSA escaneadas (#6007): corrigió 3 de las 4 series mal leídas.
+_RELECTURA_CARACTERES = "0123456789ABCDEFabcdef-:. SerioNumAtzcón"
+_RELECTURA_ALTO_LETRA = 55   # alto en píxeles al que se amplía la letra antes de volver a leerla
+_lector_relectura = None
+
+
+def _lector_fel():
+    """Lector para la segunda lectura: el modelo en inglés confunde menos 9/B/8 en esa línea que el de español
+    (prueba EEGSA #6007). Se carga solo la primera vez que se necesita; si no se puede, se usa el lector general."""
+    global _lector_relectura
+    if _lector_relectura is None:
+        try:
+            import easyocr
+            _lector_relectura = easyocr.Reader(['en'], gpu=False, verbose=False)
+        except Exception as e:
+            log.warning(f"No se pudo cargar el lector en inglés para la segunda lectura FEL: {e}")
+            _lector_relectura = reader
+    return _lector_relectura
+
+
+def _necesita_relectura(texto: str) -> bool:
+    """True si la hoja es una factura FEL cuyo número no se pudo confirmar con su Número de Autorización, o cuya
+    serie no coincide con la del Número de Autorización."""
+    if not re.search(r'AUTORIZACI[OÓ0]N|' + RE_AUTORIZACION_FEL, texto or '', re.IGNORECASE):
+        return False
+    if _classify_page(texto) == 'OC':
+        return False
+    return _numero_de_autorizacion(texto) is None or not _leer_serie_dte(texto)[1]
+
+
+def _releer_autorizacion(img_np) -> str:
+    """Texto de la segunda lectura de la línea del Número de Autorización (vacío si no se pudo)."""
+    import json
+    if not reader:
+        return ""
+    archivo = _huella_cache(img_np)
+    try:
+        with open(archivo, encoding='utf-8') as f:
+            guardado = json.load(f)
+    except (OSError, ValueError):
+        guardado = {}
+    if "relectura_fel" in guardado:
+        return guardado["relectura_fel"]
+    cajas = guardado.get("cajas")
+    if cajas is None:
+        # Hoja leída antes de guardar las posiciones: se vuelve a leer una vez para saber dónde está cada texto.
+        # El texto guardado de la hoja no se cambia.
+        result = reader.readtext(img_np, detail=1)
+        cajas = _cajas(result)
+        if not guardado:
+            guardado = {"texto": " ".join(r[1] for r in result), "confianza": 0.0}
+        guardado["cajas"] = cajas
+    import cv2
+    gris = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY) if img_np.ndim == 3 else img_np
+    alto, ancho = gris.shape[:2]
+    patron = re.compile(r'AUTORIZACI|[0-9A-Z]{4,}[-\s][0-9A-Z]{4}[-\s][0-9A-Z]{4}', re.IGNORECASE)
+    franjas = []
+    for x0, y0, x1, y1, txt in cajas:
+        if not patron.search(txt):
+            continue
+        h = max(y1 - y0, 1)
+        y_a, y_b = max(0, int(y0 - 0.6 * h)), min(alto, int(y1 + 0.6 * h))
+        if any(a <= (y_a + y_b) / 2 <= b for a, b, _ in franjas):
+            continue   # misma línea que otra franja
+        franjas.append((y_a, y_b, h))
+    partes = []
+    for y_a, y_b, h in franjas[:3]:
+        escala = min(max(_RELECTURA_ALTO_LETRA / h, 1.0), 4.0)
+        recorte = cv2.resize(gris[y_a:y_b, 0:ancho], None, fx=escala, fy=escala, interpolation=cv2.INTER_CUBIC)
+        try:
+            partes.append(" ".join(r[1] for r in _lector_fel().readtext(recorte, allowlist=_RELECTURA_CARACTERES)))
+        except Exception as e:
+            log.warning(f"No se pudo volver a leer la línea del Número de Autorización: {e}")
+    texto = " ".join(p for p in partes if p)
+    guardado["relectura_fel"] = texto
+    _guardar_cache(archivo, guardado)
+    return texto
+
+
+def _ocr_de_pagina(pdf_path: str, idx: int) -> str:
+    """Texto por OCR de UNA página (base 0) de un PDF, aunque tenga texto digital: hay PDF cuyo encabezado del
+    emisor (nombre y NIT) es una imagen pegada (#6057, Eco Tecnología Ambiental). Usa la caché del OCR."""
+    import numpy as np
+    if not reader:
+        return ""
+    imagenes = convert_from_path(pdf_path, dpi=200, first_page=idx + 1, last_page=idx + 1, poppler_path=_get_poppler_path())
+    return _ocr_de_imagen(np.array(imagenes[0]))[0] if imagenes else ""
+
+
+def _nit_emisor_de_la_hoja(texto: str, nit_proveedor: str, pdf_path: str | None, idx: int | None) -> tuple:
+    """(estado, nit_leido) del NIT del emisor (ver _verificar_nit_emisor). Si el texto no lo trae, puede estar en una
+    imagen (encabezado pegado, #6057): se lee la hoja con OCR y solo se acepta si CONFIRMA el NIT del proveedor; un NIT
+    distinto leído por OCR no cambia nada (no se rechaza una factura por una lectura dudosa)."""
+    resultado = _verificar_nit_emisor(texto, nit_proveedor)
+    if resultado[0] != "ILEGIBLE" or not pdf_path or idx is None:
+        return resultado
+    try:
+        con_ocr = _verificar_nit_emisor(_ocr_de_pagina(pdf_path, idx), nit_proveedor)
+    except Exception as e:
+        log.warning(f"  No se pudo leer con OCR la hoja {idx + 1} de {os.path.basename(pdf_path)} para buscar el NIT del emisor: {e}")
+        return resultado
+    if con_ocr[0] == "COINCIDE":
+        log.info(f"  NIT del emisor confirmado con OCR de la hoja {idx + 1} de {os.path.basename(pdf_path)} (estaba en una imagen)")
+        return con_ocr
+    return resultado
+
+
+def _extract_pages_from_pdf(pdf_path: str, ilegibles: list | None = None) -> list:
+    """
+    Intenta extraer el texto digitalmente primero (1 milisegundo por página).
+    Si la página es una imagen escaneada o está vacía, enciende el motor
+    de Inteligencia Artificial (EasyOCR) como Plan de Respaldo.
+    Si se pasa `ilegibles`, se le agregan los índices de las páginas que no se pudieron leer bien.
+    """
+    pages_text = []
+    
+    import PyPDF2
+    import numpy as np
+    
+    try:
+        reader_pdf = PyPDF2.PdfReader(pdf_path)
+        total_pages = len(reader_pdf.pages)
+        
+        # Generar las imágenes de antemano SÓLO si hay lector OCR disponible
+        # por si alguna página lo necesita.
+        images = None
+        
+        for i in range(total_pages):
+            page = reader_pdf.pages[i]
+            extracted_text = page.extract_text()
+            
+            # Limpiar texto base
+            text_limpio = " ".join(extracted_text.split()) if extracted_text else ""
+            
+            # Si el texto digital es válido y abundante, lo usamos al instante.
+            if len(text_limpio) > 100:
+                pages_text.append(text_limpio)
+                log.info(f"Página {i+1} leída digitalmente en milisegundos.")
+            else:
+                # PLAN DE RESPALDO: La página no tiene texto digital (es una imagen)
+                log.info(f"Página {i+1} no tiene texto digital. Iniciando OCR pesado...")
+                if reader:
+                    if images is None:
+                        images = convert_from_path(pdf_path, dpi=200, poppler_path=_get_poppler_path())
+                    
+                    if i < len(images):
+                        imagen = np.array(images[i])
+                        texto_ocr, confianza = _ocr_de_imagen(imagen)
+                        if _necesita_relectura(texto_ocr):
+                            try:
+                                relectura = _releer_autorizacion(imagen)
+                            except Exception as e:
+                                relectura = ""
+                                log.warning(f"Página {i+1}: no se pudo hacer la segunda lectura FEL: {e}")
+                            if relectura:
+                                log.info(f"Página {i+1}: segunda lectura de la línea del Número de Autorización")
+                                texto_ocr = f"{texto_ocr} {relectura}"
+                        pages_text.append(texto_ocr)
+                        if len(texto_ocr.strip()) < OCR_MIN_CARACTERES or confianza < OCR_MIN_CONFIANZA:
+                            log.warning(f"Página {i+1} poco legible: {len(texto_ocr.strip())} caracteres, "
+                                        f"confianza {confianza:.2f}")
+                            if ilegibles is not None:
+                                ilegibles.append(i)
+                    else:
+                        pages_text.append("")
+                        if ilegibles is not None:
+                            ilegibles.append(i)
+                else:
+                    pages_text.append(text_limpio)
+                    if ilegibles is not None and len(text_limpio) < OCR_MIN_CARACTERES:
+                        ilegibles.append(i)
+                    
+    except Exception as e:
+        log.error(f"Error procesando extracción del PDF {pdf_path}: {e}")
+
+    return pages_text
+
+
+# Número de OC de Canella (8 dígitos) tras "Orden de compra número". Tolera hasta 4 caracteres
+# de ruido del OCR antes del número (ej. "númerol.44021176", "número : 44020975"). En algunas OCs
+# el texto sale pegado a la palabra siguiente ("número: 44021347Código de Proveedor").
+# Letras que el escaneo lee mal en la etiqueta y que si no se toleran dejan la OC sin reconocer (su factura se
+# suma a otra OC del correo: SOBREMONTO falso, #5734). Vistas en las OC leídas: "0rden" (O por cero), "Order"
+# (n por r), "Orden ce / ae / do compra" (el "de"), "csmpra", "núnero" (m por n), "númcro" (e por c), y el
+# "número" pegado ("compranúmero").
+RE_ETIQUETA_OC = r"[O0]rde[nr]\s?[a-z]{2}\s?c[A-Za-z]{1,3}pra\s?n.?[mn][eéc]r[o0]"
+RE_NUMERO_OC = rf'(?:{RE_ETIQUETA_OC}|ORDEN DE COMPRA)[^0-9]{{0,4}}?([0-9]{{8}})(?![0-9])'
+# Respaldo para OCs escaneadas con más ruido (#5321): "0rden de csmpra número: 260'1 3894". Acepta UN carácter
+# suelto (apóstrofo, espacio, punto o coma) entre los dígitos; siguen siendo 8 dígitos exactos, sin otro dígito
+# después. Si el número saliera mal, la validación contra SAP (total y NIT) lo rechaza.
+RE_NUMERO_OC_RUIDO = (rf"{RE_ETIQUETA_OC}[^0-9]{{0,4}}?((?:[0-9][’'`´ .,]?){{7}}[0-9])"
+                      r"(?![’'`´ .,]?[0-9])")
+
+
+def numero_oc(texto: str) -> str | None:
+    """Número de OC de Canella (8 dígitos) en el texto de una OC, o None."""
+    m = re.search(RE_NUMERO_OC, texto, re.IGNORECASE) or re.search(RE_NUMERO_OC_RUIDO, texto, re.IGNORECASE)
+    return re.sub(r'\D', '', m.group(1)) if m else None
+
+# Número de factura en escaneos donde el OCR lee "No.:" como "No.=" o "No.;" (ej. "No.= 16991698"). Sin esta
+# regla se toma el primer "No." de la página, que puede ser de la descripción ("Arrendamiento No. 202859").
+# No toma "Orden de Compra No: 32001948" (cartas del proveedor que citan la OC).
+RE_FACTURA_NO_OCR = r'(?<!COMPRA\s)(?<!COMPRA)\bN[oº°]\s*\.?\s*[:=;]\s*([0-9]{8,20})'
+
+_UNIDADES = {"CERO": 0, "UN": 1, "UNO": 1, "UNA": 1, "DOS": 2, "TRES": 3, "CUATRO": 4, "CINCO": 5, "SEIS": 6,
+             "SIETE": 7, "OCHO": 8, "NUEVE": 9, "DIEZ": 10, "ONCE": 11, "DOCE": 12, "TRECE": 13, "CATORCE": 14,
+             "QUINCE": 15, "DIECISEIS": 16, "DIECISIETE": 17, "DIECIOCHO": 18, "DIECINUEVE": 19, "VEINTE": 20,
+             "VEINTIUN": 21, "VEINTIUNO": 21, "VEINTIDOS": 22, "VEINTITRES": 23, "VEINTICUATRO": 24,
+             "VEINTICINCO": 25, "VEINTISEIS": 26, "VEINTISIETE": 27, "VEINTIOCHO": 28, "VEINTINUEVE": 29,
+             "TREINTA": 30, "CUARENTA": 40, "CINCUENTA": 50, "SESENTA": 60, "SETENTA": 70, "OCHENTA": 80,
+             "NOVENTA": 90, "CIEN": 100, "CIENTO": 100, "DOSCIENTOS": 200, "TRESCIENTOS": 300,
+             "CUATROCIENTOS": 400, "QUINIENTOS": 500, "SEISCIENTOS": 600, "SETECIENTOS": 700,
+             "OCHOCIENTOS": 800, "NOVECIENTOS": 900}
+
+
+def _total_en_letras(texto: str) -> float | None:
+    """Lee el "TOTAL EN LETRAS" de una factura electrónica (FEL):
+    'CIENTO CINCUENTA Y CUATRO MIL OCHENTA QUETZALES CON 50/100' -> 154080.50.
+    Sirve de respaldo cuando el OCR no puede leer el total en números."""
+    import unicodedata
+    plano = unicodedata.normalize("NFKD", texto.upper().replace("¡", "I")).encode("ascii", "ignore").decode()
+    m = re.search(r'TOTAL\s+EN\s+LETRAS\W*(.{5,200}?)(?:\bQUETZAL|\bDOLAR|\bCON\b|/100|\bEXACTOS?\b|$)', plano)
+    if not m:
+        m = re.search(r'([A-Z ]{5,200}?)\s+(?:QUETZAL|DOLAR)', plano)
+    if not m:
+        return None
+    total, grupo, palabras = 0, 0, 0
+    for n_palabra, palabra in enumerate(re.findall(r'[A-Z]+', m.group(1))):
+        # El OCR suele anteponer una "I" o "L" por un borde de tabla ("ISETECIENTOS")
+        if palabra not in _UNIDADES and palabra[1:] in _UNIDADES and palabra[0] in "IL":
+            palabra = palabra[1:]
+        # En PDFs con texto desordenado la PRIMERA palabra queda pegada a lo anterior
+        # (ej. el código de autorización "...FCAESETECIENTOS"): se reconoce por su terminación.
+        if n_palabra == 0 and palabra not in _UNIDADES and palabra != "MIL":
+            sufijos = [p for p in list(_UNIDADES) + ["MIL"] if palabra.endswith(p)]
+            if sufijos:
+                palabra = max(sufijos, key=len)
+        if palabra in _UNIDADES:
+            grupo += _UNIDADES[palabra]
+            palabras += 1
+        elif palabra == "MIL":
+            total += (grupo or 1) * 1000
+            grupo, palabras = 0, palabras + 1
+        elif palabra in ("MILLON", "MILLONES"):
+            total += (grupo or 1) * 1_000_000
+            grupo, palabras = 0, palabras + 1
+        elif palabra != "Y":
+            continue
+    total += grupo
+    if not palabras or total <= 0:
+        return None
+    centavos = re.search(r'CON\s*([0-9OIl]{2})\s*/\s*100', plano[m.end() - 6:m.end() + 40])
+    if centavos:
+        total += int(centavos.group(1).replace("O", "0").replace("I", "1").replace("l", "1")) / 100
+    else:
+        # Centavos escritos en palabras: "... QUETZALES CON NOVENTA CENTAVOS" (Perinola #5406)
+        en_palabras = re.search(r'\bCON\s+([A-Z ]{3,40}?)\s+CENTAVO', plano[m.end() - 6:m.end() + 80])
+        if en_palabras:
+            valores = [_UNIDADES[p] for p in en_palabras.group(1).split() if p in _UNIDADES]
+            if valores and sum(valores) < 100:
+                total += sum(valores) / 100
+    return round(float(total), 2)
+
+
+# NIT que aparecen en las facturas pero NO son del emisor: comprador (Canella) y certificadores FEL
+_NITS_NO_EMISOR = {"325619", "60010207", "98978802", "12521337", "774548",
+                   "16693949"}   # SAT, cuando certifica la factura ("Datos del certificador: SAT")
+# Etiqueta del NIT: "NIT:", "Nit Emisor:", "NIT del Vendedor:", "NIT Proveedor:", "NITDPI:" (Cofiño)... (el OCR lee "Nlt Emlsor")
+_ETIQUETA_NIT = r'N[I1L]T(?:\s*(?:/|O\s)?\s*DP[I1L])?(?:\s*(?:DEL\s+)?(?:EM[I1L]SOR|VENDEDOR|PROVEEDOR))?\W{0,4}'
+
+
+def _verificar_nit_emisor(texto: str, nit_proveedor_oc: str) -> tuple:
+    """Compara el NIT del EMISOR de la factura con el NIT del proveedor de la OC.
+    Devuelve (estado, nit_leido):
+      'COINCIDE'    -> el NIT del proveedor de la OC aparece como NIT en la factura
+      'NO_COINCIDE' -> la factura trae claramente el NIT de otro emisor
+      'ILEGIBLE'    -> no se pudo leer ningún NIT de emisor (o lo leído parece un error del OCR)"""
+    from difflib import SequenceMatcher
+    nit_oc = re.sub(r'[^0-9K]', '', str(nit_proveedor_oc or '').upper())
+    if not nit_oc or nit_oc == "NITDESCONOCIDO":
+        return "ILEGIBLE", None
+    # Une los dígitos separados por guion o espacio ("5596357-9" -> "55963579") y tolera "NlT"/"N1T"
+    compacto = re.sub(r'(?<=[0-9])[\s-]+(?=[0-9Kk])', '', texto.upper())
+    if re.search(_ETIQUETA_NIT + nit_oc, compacto):
+        return "COINCIDE", nit_oc     # incluye el caso de NIT pegado a otro número (PDFs de INFILE)
+    candidatos = []
+    for m in re.finditer(_ETIQUETA_NIT + r'([0-9]{5,12}K?)', compacto):
+        nit = m.group(1)
+        if any(nit.startswith(x) for x in _NITS_NO_EMISOR):
+            continue
+        # NIT del certificador FEL ("Certificador: MEGAPRINT, S.A.  NIT: 5051023-1"): no es el emisor
+        if 'CERTIFICADOR' in compacto[max(0, m.start() - 50):m.start()]:
+            continue
+        candidatos.append(nit)
+    # Sin etiqueta: el NIT completo como número aparte (hay facturas que lo imprimen solo, bajo el nombre del emisor)
+    # (nit_oc ya trae el dígito verificador: una "K" pegada después es otra palabra, p. ej. "4887387KM. 36")
+    sin_etiqueta = len(nit_oc) >= 6 and re.search(r'(?<![0-9])' + nit_oc + r'(?![0-9])', compacto)
+    if not candidatos:
+        return ("COINCIDE", nit_oc) if sin_etiqueta else ("ILEGIBLE", None)
+    for nit in candidatos:
+        # Muy parecido al de la OC: probablemente un error del OCR, no otro proveedor
+        if SequenceMatcher(None, nit[:len(nit_oc) + 1], nit_oc).ratio() >= 0.8:
+            return ("COINCIDE", nit_oc) if sin_etiqueta else ("ILEGIBLE", nit)
+    return "NO_COINCIDE", candidatos[0]
+
+
+# Serie FEL: 8 caracteres hexadecimales (0-9 y A-F). El OCR a veces lee un número como una letra que no puede
+# estar en una serie: "O"/"Q" por 0, "I"/"L" por 1, "S" por 5, "Z" por 2 ("D4OC1139" es D40C1139).
+# No se incluyen letras que podrían ser dos números distintos (G = 6 o 9, T = 7 o 1): esas quedan para revisión.
+_SERIE_LETRA_A_NUMERO = str.maketrans({'O': '0', 'Q': '0', 'I': '1', 'L': '1', 'S': '5', 'Z': '2'})
+# "ISERIE": el OCR lee el borde del recuadro como una I pegada a la etiqueta (facturas de COMPRO)
+# La etiqueta puede venir pegada al número de la factura ("20263431485355Serie:3124C02F", #5347)
+_RE_SERIE_ETIQUETA = re.compile(r'(?<![A-Z])I?SERIE\s*[:.;,]?\s*([0-9A-Z]{8})(?![0-9A-Z])', re.IGNORECASE)
+# Número de Autorización: su primer bloque es la serie. Se toleran letras mal leídas y un espacio en lugar de guion.
+# Sin límites de palabra: en muchos PDF el texto sale pegado ("NIT: 44029101A36FE4AD-45E7-...", "interna32C9CDA0-...",
+# "...5678FECHA"); la serie son siempre los 8 caracteres justo antes del primer guion. El último bloque puede venir
+# cortado por un salto de línea ("497F3C3F126 C"): se piden al menos 8 de sus 12 caracteres.
+# Separador entre bloques: guion, guion + espacio (autorización partida en dos renglones, "9293- 1038C355838E", #6066)
+# o un espacio (el escaneo a veces lee un espacio en lugar del guion)
+_SEP_FEL = r'(?:-\s?|\s)'
+_RE_SERIE_AUTORIZACION = re.compile(
+    r'([0-9A-Z]{8})-\s?([0-9A-Z]{4})' + _SEP_FEL + r'([0-9A-Z]{4})' + _SEP_FEL + r'[0-9A-Z]{4}' + _SEP_FEL + r'[0-9A-Z]{8}',
+    re.IGNORECASE)
+
+
+def _es_serie_fel(serie: str | None) -> bool:
+    return bool(serie) and re.fullmatch(r'[0-9A-F]{8}', serie) is not None
+
+
+def _corregir_serie(texto: str) -> str:
+    return texto.upper().translate(_SERIE_LETRA_A_NUMERO)
+
+
+def _leer_serie_dte(texto: str, numero: str | None = None) -> tuple:
+    """(serie, confiable) de la factura electrónica (FEL).
+    La serie viene dos veces en la factura: en el campo "Serie" y en el primer bloque del Número de Autorización.
+    - Las dos lecturas coinciden (después de cambiar las letras imposibles por su número): confiable.
+    - No coinciden: se toma la que tenga formato válido, pero no es confiable (una persona la revisa).
+    - Solo hay una: confiable si tiene formato válido; si no, se deja tal cual se leyó (sin corregir) y no es
+      confiable: una letra imposible solo se cambia cuando la otra lectura confirma el cambio.
+    Con `numero` (el número de la factura): en FEL los bloques 2 y 3 del Número de Autorización son ese número en
+    hexadecimal. Si hay Número de Autorización y ninguno da el número de la factura, quedó mal leído (el escaneo
+    confunde 8/B, 4/A... en todo el bloque) o es de otro documento: la serie no es confiable.
+    Sin serie: (None, True); el aviso de serie faltante lo da la validación cuando la empresa la usa."""
+    texto = texto or ''
+    # Puede haber más de una lectura de la etiqueta (la segunda lectura de la línea FEL se agrega al texto): se usa la
+    # que coincide con una autorización; si ninguna coincide, la primera
+    etiquetas = [m.group(1).upper() for m in _RE_SERIE_ETIQUETA.finditer(texto)]
+    etiqueta = etiquetas[0] if etiquetas else None
+    autorizaciones = []   # (serie leída, número de factura que da la autorización o None)
+    for a in _RE_SERIE_AUTORIZACION.finditer(texto):
+        bloques = _corregir_serie(a.group(2) + a.group(3))
+        autorizaciones.append((a.group(1).upper(), int(bloques, 16) if re.fullmatch(r'[0-9A-F]{8}', bloques) else None))
+    digitos = re.sub(r'\D', '', numero or '')
+    numero_confirmado = True
+    if digitos and autorizaciones:
+        # Algunos emisores anteponen el año al número ("20262773303430" = 2026 + 2773303430)
+        de_la_factura = [a for a in autorizaciones if a[1] is not None and
+                         (a[1] == int(digitos) or (len(digitos) > 10 and digitos.endswith(str(a[1]))))]
+        numero_confirmado = bool(de_la_factura)
+        autorizaciones = de_la_factura or autorizaciones
+    series_autorizacion = [a[0] for a in autorizaciones]
+    corregidas = {_corregir_serie(s) for s in series_autorizacion}
+    etiqueta = next((e for e in etiquetas if _corregir_serie(e) in corregidas), etiqueta)
+    if etiqueta and series_autorizacion:
+        # Si hay varios Números de Autorización en la página, se usa el que corresponde a la etiqueta
+        autorizacion = next((a for a in series_autorizacion if _corregir_serie(a) == _corregir_serie(etiqueta)),
+                            series_autorizacion[0])
+        if _corregir_serie(etiqueta) == _corregir_serie(autorizacion) and _es_serie_fel(_corregir_serie(etiqueta)):
+            return _corregir_serie(etiqueta), numero_confirmado
+        # La autorización da el número de la factura y la "Serie:" leída es otro dato (difiere en 4+ caracteres):
+        # en el texto del PDF la etiqueta quedó separada de su valor y se tomó la serie de un equipo de la descripción
+        # ("Serie: 1A296675" de un montacargas; la FEL es FEF33721, #MG Rental). Manda la autorización.
+        distintos = sum(a != b for a, b in zip(_corregir_serie(etiqueta), _corregir_serie(autorizacion)))
+        if digitos and numero_confirmado and _es_serie_fel(_corregir_serie(autorizacion)) and distintos >= 4:
+            return _corregir_serie(autorizacion), True
+        valida = next((s for s in (etiqueta, autorizacion) if _es_serie_fel(s)), None)
+        return valida or etiqueta, False
+    serie = etiqueta or (series_autorizacion[0] if series_autorizacion else None)
+    if not serie:
+        return None, True
+    return serie, _es_serie_fel(serie) and numero_confirmado
+
+
+def _numero_segun_autorizacion(texto: str, numero: str | None) -> int | None:
+    """Número de factura que da el Número de Autorización FEL de la página (bloques 2 y 3 en hexadecimal), solo
+    cuando NO coincide con `numero`; None si coincide o si no hay un Número de Autorización legible.
+    Ej. #5940: el número se tomó de "según factura No. 410207805" (otra factura citada en la descripción) y la
+    autorización da 3618065641; #5634: "Número :42853510991ra. calle" (el 1 de "1ra." quedó pegado)."""
+    digitos = re.sub(r'\D', '', numero or '')
+    numeros = []
+    for a in _RE_SERIE_AUTORIZACION.finditer(texto or ''):
+        bloques = _corregir_serie(a.group(2) + a.group(3))
+        if re.fullmatch(r'[0-9A-F]{8}', bloques):
+            numeros.append(int(bloques, 16))
+    if not digitos or not numeros:
+        return None
+    if any(n == int(digitos) or (len(digitos) > 10 and digitos.endswith(str(n))) for n in numeros):
+        return None
+    return numeros[0]
+
+
+def _numero_verificado_fel(texto: str, numero: str | None) -> bool:
+    """True si un Número de Autorización FEL legible de la página da exactamente `numero` (bloques 2 y 3 en
+    hexadecimal). Son dos lecturas independientes del mismo dato (el número escrito y la autorización): si coinciden,
+    el número está comprobado. Algunos emisores anteponen el año ("20262773303430" = 2026 + 2773303430)."""
+    digitos = re.sub(r'\D', '', numero or '')
+    if not digitos:
+        return False
+    for a in _RE_SERIE_AUTORIZACION.finditer(texto or ''):
+        bloques = _corregir_serie(a.group(2) + a.group(3))
+        if re.fullmatch(r'[0-9A-F]{8}', bloques):
+            n = int(bloques, 16)
+            if n == int(digitos) or (len(digitos) > 10 and digitos.endswith(str(n))):
+                return True
+    return False
+
+
+# Número de Autorización FEL completo hasta el bloque 4 (para distinguir un documento de otro)
+_RE_UUID_FEL = re.compile(r'([0-9A-Z]{8})-\s?([0-9A-Z]{4})' + _SEP_FEL + r'([0-9A-Z]{4})' + _SEP_FEL + r'([0-9A-Z]{4})'
+                          + _SEP_FEL + r'[0-9A-Z]{8}', re.IGNORECASE)
+
+
+def _documentos_fel(texto: str) -> list:
+    """Números de Autorización FEL distintos de la página (bloques 1 a 4, ya corregidos). La misma autorización leída
+    dos veces con alguna letra distinta (escaneo, segunda lectura de la línea FEL) cuenta como una: dos documentos
+    distintos difieren en casi todos sus 20 caracteres. Más de uno: la hoja trae dos facturas (#1304)."""
+    distintos = []
+    for m in _RE_UUID_FEL.finditer(texto or ''):
+        clave = _corregir_serie(''.join(m.group(i) for i in (1, 2, 3, 4)))
+        if not any(sum(a != b for a, b in zip(clave, otra)) <= 6 for otra in distintos):
+            distintos.append(clave)
+    return distintos
+
+
+def _serie_dte(texto: str) -> str | None:
+    """Serie de la factura electrónica (FEL); ver _leer_serie_dte."""
+    return _leer_serie_dte(texto)[0]
+
+
+def _ocs_que_nombran_factura(texto_por_oc: dict, numero: str | None, serie: str | None) -> list:
+    """OCs cuyo texto menciona la factura por su número (8+ dígitos) o su serie FEL, como palabra completa.
+    Ej. Tropigas: la OC trae "Comentarios:4EDC85AC-3110159251" y la factura no menciona su OC.
+    El texto del PDF puede traer espacios dentro de la serie ("FAC AC 48DBAD-180242607"): se toleran."""
+    claves = [c for c in (re.sub(r'\D', '', numero or ''), serie or '') if len(c) >= 8]
+    if not claves:
+        return []
+    con_espacios = [r'\s?'.join(map(re.escape, c)) for c in claves]
+    patron = re.compile(r'(?<![0-9A-Z])(?:' + '|'.join(con_espacios) + r')(?![0-9A-Z])', re.IGNORECASE)
+    return [oc for oc, texto in texto_por_oc.items() if patron.search(texto)]
+
+
+def _es_numero_de_nit(texto: str, numero: str) -> bool:
+    """True si `numero` aparece en el texto justo después de una etiqueta NIT ("NIT: 77454820SERIE")."""
+    digitos = re.sub(r'\D', '', numero or '')
+    return bool(digitos) and re.search(r'\bNIT\s*[:;.,]?\s*' + digitos + r'(?![0-9])', texto, re.IGNORECASE) is not None
+
+
+# El primer bloque puede venir pegado a una palabra ("desde tu celular3124C02F-CC88-...", #5347): entonces se toman
+# sus 8 caracteres hexadecimales. El escaneo a veces lee un espacio en lugar de guion entre los bloques 2, 3 y 4.
+RE_AUTORIZACION_FEL = (r'(?:(?<![0-9A-Z])[0-9A-Z]{6,10}|[0-9A-F]{8})-\s?([0-9A-F]{4})' + _SEP_FEL + r'([0-9A-F]{4})'
+                       + _SEP_FEL + r'[0-9A-Z]{4}' + _SEP_FEL + r'[0-9A-Z]{12}')
+
+
+def _escrito_en(texto: str, numero: str) -> bool:
+    """True si `numero` está escrito en el texto: como número completo o, si tiene 8 dígitos o más, pegado a otro
+    dato, como el texto de muchos PDF:
+    - detrás de otros dígitos: el NIT ("NIT: 78809954275913701Serie", #5346), la hora ("-06:00367415071", #9)
+      o el año ("20263431485355", #5347);
+    - delante de una fecha ("NÚMERO: 175035549212/11/2026", #1319).
+    Con 8 dígitos o más, que una autorización mal leída dé por casualidad un número así escrito es improbable."""
+    n = re.escape(numero)
+    if re.search(r'(?<![0-9])' + n + r'(?![0-9])', texto or ''):
+        return True
+    if len(numero) < 8:
+        return False
+    return (re.search(n + r'(?![0-9])', texto or '') is not None or
+            re.search(r'(?<![0-9])' + n + r'(?=[0-9]{1,2}/[0-9]{1,2}/[0-9]{2,4})', texto or '') is not None)
+
+
+def _tiene_autorizacion_fel(texto: str) -> bool:
+    """True si el texto trae algo con forma de Número de Autorización (UUID) FEL."""
+    return re.search(RE_AUTORIZACION_FEL, texto, re.IGNORECASE) is not None
+
+
+def _numero_de_autorizacion(texto: str) -> str | None:
+    """Número de la factura según el estándar FEL de la SAT: los bloques 2 y 3 del Número de Autorización
+    leídos en hexadecimal. Ej. E1E694B4-4063-49B4-... -> 0x406349B4 = 1080248756.
+    Los bloques 4 y 5 no se usan: se aceptan con letras mal leídas por el OCR ("91EACO2DIGDD"), y el primero
+    puede traer un carácter de más o de menos ("1B8589639-6BEB-469D-...", #5342).
+
+    SOLO se acepta si ese número también está escrito en la factura: una letra mal leída en los bloques 2-3
+    da otro número válido sin ninguna alerta (Globustek #5343: 64B9 leído 6489 -> 1686718818 en lugar de
+    1689864546). Si no está escrito, devuelve None y la hoja se marca para revisar."""
+    for m in re.finditer(RE_AUTORIZACION_FEL, texto, re.IGNORECASE):
+        numero = str(int(m.group(1) + m.group(2), 16))
+        if _escrito_en(texto, numero):
+            return numero
+    return None
+
+
+def _moneda_factura(texto: str) -> str | None:
+    """Código de moneda de STOD según la factura: 'Q' (quetzales) o '$' (dólares).
+    Se busca por orden de confiabilidad, ignorando menciones de cuentas bancarias del pie
+    ("Cuenta Dólares No. ..."), que no indican la moneda de la factura."""
+    def codigo(palabra):
+        palabra = palabra.upper()
+        if palabra.startswith(("Q", "GTQ")):
+            return "Q"
+        if palabra.startswith(("D", "USD", "US")) or palabra == "$":
+            return "$"
+        return None
+    limpio = re.sub(r'CUENTAS?\s+(?:MONETARIA\s+|DE\s+AHORRO\s+)?(?:EN\s+)?(?:D[OÓ]LARES|QUETZALES|USD|GTQ)', ' ', texto, flags=re.IGNORECASE)
+    # 1. Campo "Moneda:" de la factura
+    m = re.search(r'MONEDA\W{0,3}(QUETZAL\w*|GTQ|Q\b|D[OÓ]LAR\w*|USD|US\s?\$)', limpio, re.IGNORECASE)
+    if m:
+        return codigo(m.group(1))
+    # 2. Moneda del total en letras ("... QUETZALES EXACTOS")
+    m = re.search(r'TOTAL\s+EN\s+LETRAS.{0,160}?\b(QUETZAL\w*|D[OÓ]LAR\w*)', limpio, re.IGNORECASE | re.DOTALL)
+    if m:
+        return codigo(m.group(1))
+    # 3. Símbolo que acompaña a los montos: "Q 1,000.00" frente a "US$ 1,000.00" / "$1,000.00"
+    en_q = len(re.findall(r'(?<![A-Z])Q\s?[0-9]', limpio))
+    en_usd = len(re.findall(r'(?:US\s?)?\$\s?[0-9]', limpio))
+    if en_q or en_usd:
+        return "Q" if en_q >= en_usd else "$"
+    if re.search(r'\bGTQ\b|QUETZAL', limpio, re.IGNORECASE):
+        return "Q"
+    if re.search(r'\bUSD\b|D[OÓ]LAR', limpio, re.IGNORECASE):
+        return "$"
+    return None
+
+
+def _a_numero(texto: str) -> float | None:
+    """Convierte un monto leído por OCR a número aceptando punto o coma como decimal:
+    '2,036.80' -> 2036.80 ; '799,83' -> 799.83 ; '1.354,64' -> 1354.64."""
+    t = re.sub(r'[^0-9.,]', '', texto or '')
+    m = re.match(r'^(.*)[.,]([0-9]{2})$', t)
+    if not m:
+        return None
+    entero = re.sub(r'[.,]', '', m.group(1))
+    return float(f"{entero or 0}.{m.group(2)}")
+
+
+def _total_estructurado(texto: str) -> tuple:
+    """Lee el pie de una OC de Canella: 'Sub Total Sin IVA GTQ X  IVA Y  TOTAL GTQ Z'.
+    Devuelve (total_etiquetado, subtotal + iva); cualquiera puede ser None."""
+    monto = r'([0-9][0-9.,]*[.,][0-9]{2})'
+    m_sub = re.search(r'Sub\s*-?\s*Total[^0-9]{0,25}?' + monto, texto, re.IGNORECASE)
+    m_iva = re.search(r'(?<![A-Za-z])\[?IVA\b[^0-9]{0,10}?' + monto, texto[m_sub.end():] if m_sub else '', re.IGNORECASE)
+    m_tot = re.search(r'(?<!Sub )(?<!Sub)(?<!Sub-)\bTOTAL\s*(?:GTQ|USD|Q|\$)\s*' + monto, texto, re.IGNORECASE)
+    etiquetado = _a_numero(m_tot.group(1)) if m_tot else None
+    calculado = None
+    if m_sub and m_iva:
+        sub, iva = _a_numero(m_sub.group(1)), _a_numero(m_iva.group(1))
+        if sub is not None and iva is not None:
+            calculado = round(sub + iva, 2)
+    return etiquetado, calculado
+
+
+def _total_fila_totales(texto: str) -> float | None:
+    """Total de la fila resumen de una factura FEL: 'TOTALES: 0.00 0.00 2,000.00' -> 2000.0.
+    Es el mayor de los montos seguidos a la etiqueta TOTALES; None si no hay fila o todo es 0."""
+    m = re.search(r'\bTOTALES\s*:?\s*((?:Q\s*)?[0-9][0-9,]*\.[0-9]{2}(?:\s+(?:Q\s*)?[0-9][0-9,]*\.[0-9]{2})*)(?![0-9])',
+                  texto or '', re.IGNORECASE)
+    if not m:
+        return None
+    mayor = max(float(v.replace(',', '')) for v in re.findall(r'[0-9][0-9,]*\.[0-9]{2}', m.group(1)))
+    return mayor if mayor > 0 else None
+
+
+def _normal_nombre(t):
+    import unicodedata
+    t = unicodedata.normalize("NFKD", str(t or "")).encode("ascii", "ignore").decode().lower()
+    return " " + re.sub(r"[^a-z0-9]+", " ", t).strip() + " "
+
+
+# Otra empresa del grupo (Tesorería, 23/11/2026): si la OC o su factura dicen "Mauto" o "Mantenimiento
+# Automotriz" (en la descripción, el departamento, un listado de flotas...), la contraseña NO se genera.
+_OTRA_EMPRESA_GRUPO = re.compile(r"\bMAUTO\b|\bMANTENIMIENTO\s+AUTOMOTRI[ZS]\b")
+
+
+# Áreas que gestionan sus propias contraseñas (minuta con Tesorería del 27/11/2026): sus OC se rechazan sin
+# avisar al proveedor. Se reconocen por el centro de beneficio de las líneas de la OC en SAP (POR1.OcrCode, el
+# "Centro de Beneficio" impreso en la OC). La serie no sirve: la 1603 "TALLER CANELLA" también es de las agencias.
+AREAS_GESTION_PROPIA = {
+    "GRAFIPRONTO": {str(c) for c in range(1301, 1314)},          # GRAFI-20 CALLE (I) ... GRAFI-DECO CITY
+    "TALLER ZONA 13": {"1602", "1603"},                           # Servicios Auto Taller Pintura / Mecánica
+    "TALLER ISUZU PERIFÉRICO": {"2202"},                          # Isuzu Servicios Periférico
+}
+# Si la OC no se encuentra en SAP (número mal leído) se usa lo impreso en la OC: departamento o bodega
+_AREA_GESTION_PROPIA_TEXTO = (
+    ("GRAFIPRONTO", re.compile(r"\bGRAFI\s?PRONTO\b|\bIDENTIFICACI[OÓ]N\s*[:;]?\s*1301\b")),
+    ("TALLER ZONA 13", re.compile(r"\bTALLER\s+Z(?:ONA)?\s?13\b")),
+    ("TALLER ISUZU PERIFÉRICO", re.compile(r"\bTALLER\s+ISUZU\s+PERIFERICO\b|\bISUZU\s+SERVICIOS\s+PERIFERICO\b")),
+)
+
+
+def area_gestion_propia(centros):
+    """(área, parte) según los centros de beneficio de las líneas de una OC ({centro: monto}, o una lista de
+    centros con el mismo peso), o None si ninguna línea es de un área con gestión propia. `parte` es la fracción
+    del monto de la OC que es de esas áreas: 1.0 si toda la OC es suya."""
+    if not isinstance(centros, dict):
+        centros = {c: 1.0 for c in centros or ()}
+    centros = {str(c).strip(): float(m or 0) for c, m in centros.items() if str(c or "").strip()}
+    areas = [a for a, codigos in AREAS_GESTION_PROPIA.items() if set(centros) & codigos]
+    if not areas:
+        return None
+    propios = set().union(*(AREAS_GESTION_PROPIA[a] for a in areas))
+    total = sum(centros.values())
+    if set(centros) <= propios:
+        parte = 1.0
+    else:
+        parte = sum(m for c, m in centros.items() if c in propios) / total if total else 0.0
+    return " / ".join(areas), round(parte, 4)
+
+
+def area_gestion_propia_en_texto(texto):
+    """Área con gestión propia nombrada en el texto de una OC ("Departamento: GRAFIPRONTO", bodega
+    "Taller Z13 Compras Pintura"...), o None."""
+    import unicodedata
+    plano = re.sub(r"\s+", " ", unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode().upper())
+    return next((area for area, patron in _AREA_GESTION_PROPIA_TEXTO if patron.search(plano)), None)
+
+
+def mencion_otra_empresa(texto):
+    """Fragmento del texto donde se nombra a Mauto / Mantenimiento Automotriz (para mostrarlo en el panel),
+    o None si no se nombra."""
+    import unicodedata
+    plano = re.sub(r"\s+", " ", unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode().upper())
+    m = _OTRA_EMPRESA_GRUPO.search(plano)
+    if not m:
+        return None
+    return plano[max(0, m.start() - 40):m.end() + 25].strip()
+
+
+def gerentes_de_persona(texto, nombre_oc, autorizadores_db):
+    """Gerentes autorizadores (tabla Autorizadores) de quien realizó la OC, en el orden del panel; [] si no
+    está registrado. Una persona puede tener varios (Excel de Tesorería): el de cada OC lo decide elegir_gerente.
+    `texto`: texto donde buscar al empleado; `nombre_oc`: lo que dice "OC realizada por" (o el usuario de SAP)."""
+    from difflib import SequenceMatcher
+    elegida = None
+    # 1. El empleado aparece, sin importar mayúsculas, acentos ni signos ("Laura Gomar" en "...OC realizada
+    #    por: COMPRAS - LAURA GÓMAR..."). Primero en "OC realizada por" y después en todo el texto.
+    for donde in (nombre_oc, texto):
+        donde_n = _normal_nombre(donde)
+        elegida = next((map_db for map_db in autorizadores_db
+                        if _normal_nombre(map_db.persona).strip() and _normal_nombre(map_db.persona) in donde_n), None)
+        if elegida:
+            break
+    # 2. Diferencias pequeñas de escritura u OCR ("Melisa Rubio" vs "Melissa Rubio"): cada
+    #    palabra del empleado debe parecerse (>= 80%) a una palabra de "OC realizada por".
+    if not elegida and nombre_oc:
+        palabras_oc = _normal_nombre(nombre_oc).split()
+        mejor_puntaje = 0.0
+        for map_db in autorizadores_db:
+            palabras_p = _normal_nombre(map_db.persona).split()
+            if len(palabras_p) < 2:  # un solo nombre ("Ana") es ambiguo para comparar aproximado
+                continue
+            puntajes = [max((SequenceMatcher(None, p, o).ratio() for o in palabras_oc), default=0) for p in palabras_p]
+            if min(puntajes) >= 0.8 and sum(puntajes) / len(puntajes) > mejor_puntaje:
+                elegida, mejor_puntaje = map_db, sum(puntajes) / len(puntajes)
+        if elegida:
+            log.info(f"Empleado '{elegida.persona}' reconocido de forma aproximada en '{nombre_oc}'")
+    if not elegida:
+        return []
+    persona_n = _normal_nombre(elegida.persona)
+    return list(dict.fromkeys(m.gerente for m in autorizadores_db if _normal_nombre(m.persona) == persona_n))
+
+
+def elegir_gerente(gerentes, texto):
+    """(gerente, dudoso) para una OC cuando quien la hizo tiene varios gerentes en el panel:
+      1. el gerente cuyo nombre aparece en la OC ("AUTORIZA: JOSE LUIS NUÑEZ" en los comentarios);
+      2. el gerente cuya unidad aparece en la OC ("Departamento: DIST. CANON");
+      3. si no se puede decidir, el primero del panel y dudoso=True (la contraseña queda en REVISAR)."""
+    if len(gerentes) <= 1:
+        return (gerentes[0] if gerentes else None), False
+    texto_n = _normal_nombre(texto)
+    por_nombre = [g for g in gerentes if _normal_nombre(g.split(" - ", 1)[0]).strip()
+                  and _normal_nombre(g.split(" - ", 1)[0]) in texto_n]
+    if len(por_nombre) == 1:
+        return por_nombre[0], False
+    por_unidad = [g for g in gerentes if " - " in g and _normal_nombre(g.split(" - ", 1)[1]).strip()
+                  and _normal_nombre(g.split(" - ", 1)[1]) in texto_n]
+    if len(por_unidad) == 1:
+        return por_unidad[0], False
+    return gerentes[0], True
+
+
+def gerente_de_persona(texto, nombre_oc, autorizadores_db):
+    """Gerente autorizador de quien realizó la OC (el que corresponde a esta OC si tiene varios), o None."""
+    return elegir_gerente(gerentes_de_persona(texto, nombre_oc, autorizadores_db), texto)[0]
+
+
+# NIT que nunca son del proveedor: Canella (encabezado de la OC y receptor de la factura) y otros fijos
+NITS_EXCLUIDOS = ('325619', '60010207', '98978802')
+
+
+def _es_nit_excluido(nit: str) -> bool:
+    """True si el NIT es uno de NITS_EXCLUIDOS, aunque esté recortado ('32561') o el OCR haya cambiado
+    un dígito ('32581-9' en lugar de '32561-9')."""
+    digitos = re.sub(r'[^0-9K]', '', nit.upper())
+    # Certificadores FEL (p. ej. SAT 16693949 en "Datos del certificador"): solo si coincide exacto
+    if digitos in _NITS_NO_EMISOR:
+        return True
+    for excluido in NITS_EXCLUIDOS:
+        if len(digitos) >= 4 and excluido.startswith(digitos):
+            return True
+        if len(digitos) == len(excluido) and sum(a != b for a, b in zip(digitos, excluido)) <= 1:
+            return True
+    return False
+
+
+# Entre "NIT" y el número: en OCs escaneadas el OCR lee los dos puntos como ";" o "," ("NIT; 8332890-4")
+_SEPARADOR_NIT = r'[\s:;,.-]*'
+
+
+def _nit_proveedor_de_oc(texto_oc: str) -> str | None:
+    """NIT del proveedor en la OC de Canella. Está en el bloque "Código de Proveedor ... NIT"; el del
+    encabezado es el de Canella. Primero se busca en ese bloque y después cualquier "NIT" que no sea de Canella.
+    En OCs escaneadas el OCR puede leer el guion del dígito verificador como espacio ("NIT: 949026 4")."""
+    nits = (re.findall(r'C[oó]digo de Proveedor.{0,160}?NIT' + _SEPARADOR_NIT + r'([0-9]{4,12}(?:-|\s)?[0-9Kk])(?![0-9])',
+                       texto_oc, re.IGNORECASE)
+            + re.findall(r'NIT' + _SEPARADOR_NIT + r'([0-9]{4,12}-?[0-9Kk])', texto_oc, re.IGNORECASE))
+    for nit in nits:
+        nit_limpio = nit.upper().replace(' ', '')
+        if not _es_nit_excluido(nit_limpio):
+            return nit_limpio
+    return None
+
+
+def _classify_page(text: str) -> str:
+    """
+    Clasifica una página de PDF como 'OC', 'FAC' o 'UNKNOWN'.
+    """
+    limpio = " ".join(text.split())
+    
+    # Priodidad 1: Factura (puede contener la palabra OC referenciada, pero sigue siendo factura)
+    if re.search(r'N[uú]mero de Autorizaci[oó]n|N[uú]mero Autorizacion|DOCUMENTO TR.?BUTARIO|Factura No\.|FACTURA\s+ELECTR[OÓ]NICA|FACTURA\s+CA.?BIARIA|Serie.*N[uú]mero', limpio, re.IGNORECASE):
+        return 'FAC'
+        
+    # Prioridad 2: Orden de Compra de Canella. Se exige el encabezado propio de la OC
+    # ("Orden de compra número", "ORDEN DE COMPRA 12345678" u "OC realizada por"), para no
+    # confundirla con documentos del proveedor que solo mencionan "Orden de Compra: NO"
+    # (ej. la hoja "PEDIDO" que algunos proveedores adjuntan junto a la factura).
+    if re.search(RE_ETIQUETA_OC + r'|ORDEN DE COMPRA[\s:#]*[0-9]{6}|OC realizada p', limpio, re.IGNORECASE):
+        return 'OC'
+        
+    return 'UNKNOWN'
+
+def extract_metadata_from_documents(pdf_paths: list) -> dict:
+    """
+    Recibe una lista de rutas de PDFs adjuntos de un correo.
+    Soporta 3 escenarios:
+      1. PDF combinado: Una OC y una Factura en el mismo PDF (páginas distintas).
+      2. PDFs separados: Un PDF de OC + uno o más PDFs de Facturas.
+      3. Múltiples PDFs combinados: Cada PDF tiene la misma OC + una Factura diferente.
+
+    La clasificación se realiza a nivel de PÁGINA, no de archivo,
+    para poder manejar correctamente todos los escenarios anteriores.
+    """
+    metadata = {
+        "Empresa": "EMPRESA_DESCONOCIDA",
+        "NIT": "NIT_DESCONOCIDO",
+        "Autorizador": "AUTORIZADOR_DESCONOCIDO",
+        "OrdenCompra": "OC_DESCONOCIDA",
+        "CodigoProveedor": "CODIGO_DESCONOCIDO",
+        "FacturaReferencia": "FACTURA_DESCONOCIDA",
+        "FacturaTotal": "TOTAL_DESCONOCIDO",
+        "OCTotal": None,          # Total a pagar según la Orden de Compra (máximo encontrado)
+        "OCTotales": {},          # Total por cada OC del trámite: {numero_oc: total}
+    }
+
+    # =========================================================================
+    # Paso 1: Extraer texto POR PÁGINA de cada PDF y clasificar cada página.
+    # =========================================================================
+    oc_pages = []        # Textos de páginas clasificadas como OC
+    fac_pages = []       # Textos de páginas clasificadas como Factura
+    file_mapping = {}    # {path: "OC_TYPE" | "FAC_TYPE" | "COMBINED"}
+    textos_por_pdf = {}  # {path: texto_completo} para renombrar archivos
+    todas_las_paginas = []  # Páginas de TODOS los PDFs (fallback si ninguna se clasificó como Factura)
+    # Registro de CADA página con su origen, para saber a qué OC pertenece y poder separar
+    # los PDFs por OC: {"pdf", "idx", "tipo": OC|FAC|UNK, "texto", "oc", "ref"}
+    paginas = []
+    oc_candidatos = {}   # {oc: [total_leido, subtotal+iva]} cuando no coinciden (ver 3c)
+    facturas_sin_numero = []  # "archivo.pdf (página N)": factura FEL cuyo número no se pudo leer con seguridad
+    oc_entries = []      # Entradas de `paginas` usadas como texto de OC (OC + continuaciones)
+    fac_entries = []     # Entradas de `paginas` clasificadas como Factura
+    paginas_ilegibles = []  # "archivo.pdf (página N)" de las páginas escaneadas que no se pudieron leer
+
+    for pdf_path in pdf_paths:
+        log.info(f"Aplicando OCR por páginas a: {os.path.basename(pdf_path)}")
+        ilegibles_pdf = []
+        pages = _extract_pages_from_pdf(pdf_path, ilegibles_pdf)
+        todas_las_paginas.extend(pages)
+        texto_completo_pdf = " \n ".join(pages)
+        textos_por_pdf[pdf_path] = texto_completo_pdf
+
+        tiene_oc = False
+        tiene_fac = False
+        tipo_anterior = None
+
+        for idx, page_text in enumerate(pages):
+            tipo = _classify_page(page_text)
+            # Solo cuenta como ilegible si además no se reconoció como OC ni como factura
+            if idx in ilegibles_pdf and tipo == 'UNKNOWN':
+                paginas_ilegibles.append(f"{os.path.basename(pdf_path)} (página {idx + 1})")
+            entry = {"pdf": pdf_path, "idx": idx, "tipo": tipo if tipo != 'UNKNOWN' else 'UNK',
+                     "texto": page_text, "oc": None, "ref": None}
+            paginas.append(entry)
+            if tipo == 'OC':
+                oc_pages.append(page_text)
+                oc_entries.append(entry)
+                tiene_oc = True
+                tipo_anterior = 'OC'
+                log.info(f"  Página clasificada como OC")
+            elif tipo == 'FAC':
+                fac_pages.append(page_text)
+                fac_entries.append(entry)
+                tiene_fac = True
+                tipo_anterior = 'FAC'
+                log.info(f"  Página clasificada como FACTURA")
+            else:
+                # Una página desconocida tras una OC suele ser su continuación (ej. la hoja con
+                # el TOTAL), así que se suma al texto de la OC. Tras una factura NO se usa para
+                # buscar facturas: suele ser un anexo del proveedor (pedido, términos) y podría
+                # registrarse como una factura falsa.
+                if tipo_anterior == 'OC':
+                    oc_pages.append(page_text)
+                    oc_entries.append(entry)
+                log.info(f"  Página clasificada como DESCONOCIDA (sigue a {tipo_anterior})")
+
+        if tiene_oc and tiene_fac:
+            file_mapping[pdf_path] = "COMBINED"
+        elif tiene_oc:
+            file_mapping[pdf_path] = "OC_TYPE"
+        elif tiene_fac:
+            file_mapping[pdf_path] = "FAC_TYPE"
+        else:
+            file_mapping[pdf_path] = "UNKNOWN"
+
+    # Construir textos consolidados para búsquedas
+    texto_oc = " ".join(oc_pages)
+    texto_total_limpio = texto_oc + " " + " ".join(fac_pages)
+
+    log.info(f"Resumen: OC páginas={len(oc_pages)}, FAC páginas={len(fac_pages)}")
+    log.info(f"=== TEXTO OCR EXTRAÍDO (primeros 1000 chars) ===\n{texto_total_limpio[:1000]}\n=================================================")
+    
+    # -----------------------------------------------------
+    # LÓGICA DE EXTRACCIÓN MEDIANTE REGEX
+    # -----------------------------------------------------
+    
+    # 1. NIT del Proveedor — buscar PRIMERO en la OC (campo "NIT del Proveedor")
+    #    La OC de Canella trae el NIT del proveedor de forma confiable.
+    nit_encontrado = False
+    if texto_oc:
+        nit_oc = _nit_proveedor_de_oc(texto_oc)
+        if nit_oc:
+            metadata["NIT"] = nit_oc
+            nit_encontrado = True
+            log.info(f"NIT extraído desde OC: {nit_oc}")
+
+    # Si no se encontró en la OC, buscar en todos los documentos como fallback
+    if not nit_encontrado:
+        todos_los_nits = re.findall(r'NIT' + _SEPARADOR_NIT + r'([0-9]{4,12}-?[0-9Kk])', texto_total_limpio, re.IGNORECASE)
+        for nit in todos_los_nits:
+            nit_limpio = nit.upper().replace(' ', '')
+            if not _es_nit_excluido(nit_limpio):
+                metadata["NIT"] = nit_limpio
+                break
+
+    # 2. Código de Proveedor (Ej: P005843)
+    match_codigo = re.search(r'C[oó]digo de Proveedor[\s:]*([A-Z0-9]+)', texto_total_limpio, re.IGNORECASE)
+    if match_codigo:
+        metadata["CodigoProveedor"] = match_codigo.group(1).upper()
+            
+    # 3. Orden de Compra (Ej: 44021194)
+    # Regla: Las OC de Canella siempre tienen 8 dígitos exactos.
+    oc_leida = numero_oc(texto_total_limpio)
+    if oc_leida:
+        metadata["OrdenCompra"] = oc_leida
+
+    # 3b. Total de la Orden de Compra — extraído SOLO del texto de las páginas OC.
+    # LÓGICA DE LOTE: Si vienen varias OCs (ej: 41 OCs en un PDF), sumamos el TOTAL
+    # de CADA UNA para obtener el gran total del lote. Así cuadra perfectamente
+    # contra la suma de todas las facturas del lote.
+    if oc_pages:
+        max_oc_global = 0.0
+        for oc_page_text in oc_pages:
+            for line in oc_page_text.split('\n'):
+                if re.search(r'(?<!SUB-)(?<!SUB)(?<!SUB )\bTOTAL(?:ES)?\b', line, re.IGNORECASE):
+                    montos = re.findall(r'(?<![0-9.,])([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2})\b', line)
+                    for m in montos:
+                        val = float(m.replace(',', ''))
+                        if val > max_oc_global:
+                            max_oc_global = val
+
+        if max_oc_global > 0:
+            metadata["OCTotal"] = max_oc_global
+            log.info(f"Total máximo encontrado en OC(s): Q {max_oc_global:,.2f}")
+
+        # 3c. Total POR CADA Orden de Compra: {numero_oc: total}.
+        # Un correo puede traer varias OCs distintas (ej. 41 parejas Factura+OC en un PDF);
+        # cada factura debe conciliarse contra el total de SU OC, no contra un total único.
+        # - Si la misma OC viene repetida (una copia por PDF) se toma una sola vez (máximo).
+        # - Una página OC sin número legible (OCR) se asocia a la OC anterior DEL MISMO PDF;
+        #   si es la primera, a la siguiente OC del mismo PDF; y si el PDF no trae ninguna, a la global.
+        oc_global = metadata["OrdenCompra"] if metadata["OrdenCompra"] != "OC_DESCONOCIDA" else None
+        for e in oc_entries:
+            e["oc_propia"] = numero_oc(e["texto"])
+        for pdf_path in pdf_paths:
+            del_pdf = [e for e in oc_entries if e["pdf"] == pdf_path]
+            anterior = None
+            for i, e in enumerate(del_pdf):
+                if e["oc_propia"]:
+                    anterior = e["oc_propia"]
+                siguiente = next((x["oc_propia"] for x in del_pdf[i:] if x["oc_propia"]), None)
+                e["oc"] = e["oc_propia"] or anterior or siguiente or oc_global
+
+        oc_totales = {}
+        oc_estructurados = {}   # {oc: (total_etiquetado, subtotal+iva)} leídos del pie de la OC
+        for e in oc_entries:
+            if not e["oc"]:
+                continue
+            etiquetado, calculado = _total_estructurado(e["texto"])
+            if etiquetado or calculado:
+                oc_estructurados[e["oc"]] = (etiquetado, calculado)
+            max_pagina = 0.0
+            if re.search(r'(?<!SUB-)(?<!SUB)(?<!SUB )\bTOTAL(?:ES)?\b', e["texto"], re.IGNORECASE):
+                for m in re.findall(r'(?<![0-9.,])([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2})\b', e["texto"]):
+                    max_pagina = max(max_pagina, float(m.replace(',', '')))
+            if max_pagina > 0:
+                oc_totales[e["oc"]] = max(oc_totales.get(e["oc"], 0.0), max_pagina)
+
+        # El pie "Sub Total ... IVA ... TOTAL GTQ ..." manda sobre el máximo de la página, que
+        # falla si el OCR lee el total con coma ("799,83") y termina tomando el subtotal.
+        # Si TOTAL y Subtotal+IVA no coinciden (un número mal leído) se guardan ambos como
+        # candidatos y luego gana el que cuadre con las facturas.
+        for oc, (etiquetado, calculado) in oc_estructurados.items():
+            if etiquetado and calculado and abs(etiquetado - calculado) > 0.01:
+                oc_totales[oc] = etiquetado
+                oc_candidatos[oc] = [etiquetado, calculado]
+                log.warning(f"OC {oc}: TOTAL leído {etiquetado:,.2f} no coincide con Subtotal+IVA {calculado:,.2f}; se decidirá contra las facturas.")
+            else:
+                oc_totales[oc] = etiquetado or calculado
+        metadata["OCTotales"] = oc_totales
+        # OCs adjuntas con número pero sin total legible (p. ej. montos pegados "2,073.2119,350.00"):
+        # su total se completa con el de SAP (email_service._completar_con_sap)
+        metadata["OCsSinTotal"] = sorted({e["oc"] for e in oc_entries if e["oc"] and e["oc"] not in oc_totales})
+        if len(oc_totales) > 1:
+            log.info(f"Se detectaron {len(oc_totales)} OCs distintas en el trámite: {oc_totales}")
+        
+    # 4. Empresa — carpeta de destino
+    # Usamos un mapa estricto de normalización. Si detectamos la palabra clave en la OC,
+    # forzamos el nombre OFICIAL de la carpeta. Así evitamos duplicados o variantes.
+    MAPA_EMPRESAS = [
+        ("CANELLA SOCIEDAD ANONIMA", ["canella"]),
+        ("VESA",                     ["vesa"]),
+        ("MAQUIPOS",                 ["maquipos"]),
+        ("MAUTO",                    ["mauto"]),
+        ("MISTER CREDIT",            ["mister credit", "mr credit", "mr. credit"]),
+        # Unidades de negocio específicas:
+        ("COMERCIAL U",              ["comercial u"]),
+        ("DISTRIBUIDORA LA CANELA",  ["distribuidora la canela"])
+    ]
+    
+    empresa_detectada = None
+    texto_busqueda = (texto_oc if texto_oc else texto_total_limpio).lower()
+    
+    for nombre_oficial, palabras_clave in MAPA_EMPRESAS:
+        if any(palabra in texto_busqueda for palabra in palabras_clave):
+            empresa_detectada = nombre_oficial
+            break
+            
+    if empresa_detectada:
+        metadata["Empresa"] = empresa_detectada
+        log.info(f"Empresa normalizada extraída de la OC: {empresa_detectada}")
+    else:
+        # Fallback extremo por si llega una empresa nueva no registrada
+        match_empresa = re.search(r'Nombre[\s:]*([A-Za-z0-9\s.,&]+?)\s*(?:Nit|Direccion|Direcci[oó]n|Direcci\u00f3n)', texto_oc if texto_oc else texto_total_limpio, re.IGNORECASE)
+        if match_empresa:
+            metadata["Empresa"] = match_empresa.group(1).strip().replace('/', '_')
+            log.info(f"Empresa desconocida extraída por regex: {metadata['Empresa']}")
+
+    # 5. Autorizador (Búsqueda inteligente directamente desde la BD)
+    # En lugar de depender de una expresión regular frágil, buscamos si el nombre
+    # del empleado (que ya está registrado en la UI) existe en el PDF.
+    autorizadores_db = Autorizador.query.all()
+
+    def realizada_por(texto):
+        """Nombre que sigue a "OC realizada por:". Se corta donde empieza el correo, el NIT u
+        otro campo, para no capturar la página completa cuando el texto escaneado no trae el
+        guion antes del correo."""
+        match_aut = re.search(r'OC realizada p\w*\s*[:;]?\s*(.{3,120})', texto, re.IGNORECASE)
+        if match_aut:
+            nombre = re.split(r'\s+-\s+\S*@|\S+@|\bNIT\b|\bPBX\b|Autorizador|\bFecha\b|\bHora\b|[O0]rde[nr]\s?[a-z]{2}\s?c', match_aut.group(1), maxsplit=1, flags=re.IGNORECASE)[0]
+            nombre = nombre.strip(' -:;.').replace('/', '_')[:60].strip()
+            if len(nombre) >= 3:
+                return nombre
+        return None
+
+    # OC cuyo realizador tiene varios gerentes y la OC no dice cuál: la contraseña queda en REVISAR
+    gerentes_posibles = metadata.setdefault("GerentesPosiblesPorOC", {})
+
+    def buscar_autorizador(texto, oc=None):
+        nombre_oc = realizada_por(texto)
+        gerentes = gerentes_de_persona(texto, nombre_oc, autorizadores_db)
+        gerente, dudoso = elegir_gerente(gerentes, texto)
+        if dudoso and oc:
+            gerentes_posibles[oc] = gerentes
+        # Fallback: el nombre de "OC realizada por:" (si no está en la BD)
+        return gerente or nombre_oc
+
+    autorizador_final = buscar_autorizador(texto_total_limpio)
+    if autorizador_final:
+        metadata["Autorizador"] = autorizador_final
+
+    # Autorizador de CADA OC (cada OC genera su propio registro), leído del texto de su propia OC
+    textos_por_oc = {}
+    for e in oc_entries:
+        if e.get("oc"):
+            textos_por_oc[e["oc"]] = textos_por_oc.get(e["oc"], "") + " " + e["texto"]
+    metadata["AutorizadorPorOC"] = {oc: (buscar_autorizador(t, oc) or metadata["Autorizador"]) for oc, t in textos_por_oc.items()}
+    # Quién realizó cada OC ("OC realizada por:"). Las OCs de una misma persona en un mismo
+    # correo forman UNA sola contraseña (un solo registro).
+    metadata["RealizadoPorOC"] = {oc: realizada_por(t) for oc, t in textos_por_oc.items()}
+    # OCs que nombran a otra empresa del grupo (Mauto): su contraseña no se genera (email_service)
+    metadata["OtraEmpresaPorOC"] = {oc: frase for oc, frase in ((oc, mencion_otra_empresa(t)) for oc, t in textos_por_oc.items()) if frase}
+    # Áreas con gestión propia según lo impreso en la OC; solo se usa si la OC no está en SAP (email_service)
+    metadata["GestionPropiaTextoPorOC"] = {oc: a for oc, a in ((oc, area_gestion_propia_en_texto(t)) for oc, t in textos_por_oc.items()) if a}
+
+    # 6. Referencias y Totales de Facturas — soporta MÚLTIPLES facturas
+    #    Itera cada PÁGINA de Factura individualmente.
+    referencias_encontradas = []
+    totales_encontrados = []
+    facturas_individuales = []
+
+
+    # --- FASE 2: Carga de Reglas desde Base de Datos ---
+    nit_para_bd = metadata.get("NIT", "DEFAULT")
+    import json
+
+    prov_config = db.session.get(ReglaProveedor, nit_para_bd)
+    if not prov_config:
+        log.info(f"No hay reglas para NIT {nit_para_bd}. Usando DEFAULT.")
+        prov_config = db.session.get(ReglaProveedor, 'DEFAULT')
+        
+    if prov_config and prov_config.reglas_json:
+        reglas_json = json.loads(prov_config.reglas_json)
+        log.info(f"Reglas JSON cargadas para: {prov_config.nombre_proveedor}")
+    else:
+        log.error("Fallback de emergencia: No se encontro ni la regla DEFAULT.")
+        reglas_json = {
+            'factura_regex': [r'(?<!\w)N[A-Za-z/\\]{0,6}(?:M)?ERO(?:[\s]*(?:DE\s+DTE))?[\s:]*([0-9]{5,20})'],
+            'total_regex': r'(?<!SUB-)(?<!SUB)(?<!SUB )TOTAL(?:ES)?',
+            'total_valor_regex': r'(?<![0-9.,])([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2})'
+        }
+    # ----------------------------------------------------
+
+    entradas_a_buscar = fac_entries if fac_entries else [e for e in paginas if e["tipo"] != 'OC']
+
+    # OCs adjuntas en cada PDF, para emparejar facturas que no mencionan su OC
+    ocs_por_pdf = {}
+    for e in oc_entries:
+        if e.get("oc") and e["oc"] not in ocs_por_pdf.setdefault(e["pdf"], []):
+            ocs_por_pdf[e["pdf"]].append(e["oc"])
+    # Texto de cada OC, para las OC que nombran su factura en los comentarios ("Comentarios:4EDC85AC-3110159251")
+    texto_por_oc = {}
+    for e in oc_entries:
+        if e.get("oc"):
+            texto_por_oc[e["oc"]] = texto_por_oc.get(e["oc"], "") + " " + e["texto"]
+
+    for entrada in entradas_a_buscar:
+        texto_fac = entrada["texto"]
+        # Evaluamos dinámicamente las reglas cargadas de la BD y, al final, reglas para facturas
+        # escaneadas donde el OCR lee "NÚMERO" como "INUMERO" o "|NUMERO", o "No.:" como "No.=" / "No.;".
+        # Se toma la primera coincidencia con un número de DTE válido (8+ dígitos); si
+        # ninguna lo tiene, se conserva la primera para que FIX 1 la descarte y lo registre.
+        reglas_factura = list(reglas_json.get('factura_regex', [])) + [r'(?:\b|[I|l])N[UÚ]MERO\s*[:.]?\s*([0-9]{8,20})',
+                                                                       RE_FACTURA_NO_OCR]
+        ref = None
+        for regex_factura in reglas_factura:
+            m_fac = re.search(regex_factura, texto_fac, re.IGNORECASE)
+            if not m_fac:
+                continue
+            if _es_numero_de_nit(texto_fac, m_fac.group(1)):
+                # Globustek #5343: "NIT: 77454820SERIE" es el NIT del certificador, no el número de la factura
+                log.info(f"  {m_fac.group(1)} es un NIT, no el número de la factura: se ignora")
+                continue
+            if ref is None:
+                ref = m_fac.group(1)
+            if len(re.sub(r'\D', '', m_fac.group(1))) >= 8:
+                ref = m_fac.group(1)
+                break
+        # Algunos certificadores (ej. INFILE) generan PDFs cuyo texto sale desordenado y el
+        # número de la factura queda pegado al NIT del emisor: "NIT: 727340191080248756Serie:"
+        # (NIT 7273401-9 + No. 1080248756), con la etiqueta "No.:" vacía. Se separa quitando
+        # el NIT del proveedor.
+        nit_digitos = re.sub(r'\D', '', metadata.get("NIT", "")) if metadata.get("NIT") != "NIT_DESCONOCIDO" else ""
+        if nit_digitos and (ref is None or len(re.sub(r'\D', '', ref)) < 8):
+            m_pegado = re.search(r'NIT\s*[:.]?\s*' + nit_digitos + r'([0-9]{8,20})\s*Serie', texto_fac, re.IGNORECASE)
+            if m_pegado:
+                ref = m_pegado.group(1)
+        # Último recurso (estándar FEL de la SAT): el número de la factura son los bloques 2 y 3 del
+        # Número de Autorización leídos en hexadecimal. Ej. E1E694B4-4063-49B4-... -> 0x406349B4 = 1080248756.
+        # Sirve para cualquier emisor, así una factura de OTRO proveedor no se descarta en silencio
+        # y la validación de NIT puede rechazarla.
+        numero_fel = _numero_de_autorizacion(texto_fac)
+        if (ref is None or len(re.sub(r'\D', '', ref)) < 8) and numero_fel:
+            ref = numero_fel
+            log.info(f"  Número de factura {ref} obtenido del Número de Autorización (FEL)")
+        elif numero_fel and ref != numero_fel and _escrito_en(texto_fac, numero_fel):
+            # El número FEL aparece escrito en la factura ("Número de DTE: 180242607"): ese es el número y no
+            # otro que una regla tomó antes (Polaris: "Número de referencia 32610151003" pegado a "Número")
+            log.info(f"  Número de factura {numero_fel} (Número de Autorización FEL, escrito en la factura) en lugar de {ref}")
+            ref = numero_fel
+        # NOTA: referencias_encontradas se actualiza DESPUÉS del Fix 1 (más abajo)
+        
+        # Extracción de Total Dinámica
+        max_monto_encontrado = 0.0
+        total_regex = reglas_json.get('total_regex', r'(?<!SUB-)(?<!SUB)(?<!SUB )TOTAL(?:ES)?')
+        valor_regex = reglas_json.get('total_valor_regex', r'(?<![0-9.,])([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2})')
+        
+        for line in texto_fac.split('\n'):
+            if re.search(total_regex, line, re.IGNORECASE):
+                # Además de la regla de la BD, se aceptan montos pegados a texto ("Q 1,175.00ESCANEA"),
+                # comunes en PDFs de algunos certificadores donde el texto sale sin espacios.
+                montos = set(re.findall(valor_regex, line)) | set(re.findall(r'(?<![0-9.,])([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2})(?![0-9])', line))
+                for m in montos:
+                    val = float(m.replace(',', ''))
+                    if val > max_monto_encontrado:
+                        max_monto_encontrado = val
+
+        # La fila resumen FEL "TOTALES:" manda sobre el mayor monto de la página: si la descripción
+        # termina en número, el texto del PDF lo pega al precio ("ZONA 9" + "2,000.00" -> "92,000.00").
+        total_fila = _total_fila_totales(texto_fac)
+        if total_fila and abs(total_fila - max_monto_encontrado) >= 0.005:
+            log.warning(f"  Total de factura: se usa {total_fila:,.2f} de la fila TOTALES en lugar de {max_monto_encontrado:,.2f}")
+            max_monto_encontrado = total_fila
+
+        total_fac = f"{max_monto_encontrado:,.2f}" if max_monto_encontrado > 0 else None
+
+        # -------------------------------------------------------------------
+        # PLAN A: Buscar dentro del texto de la factura el campo "SEGUN OC:"
+        # Dual Investments (y algunos proveedores) incluyen el número de la
+        # Orden de Compra dentro de la descripción de la factura. Si lo
+        # encontramos, vinculamos esta factura a esa OC específica.
+        # Si no lo encontramos, usamos la OC global detectada en los documentos.
+        # -------------------------------------------------------------------
+        oc_de_esta_factura = None
+        # Plan A0: buscar en la factura alguno de los números de OC que vinieron adjuntos
+        # (el más cercano al inicio). Cubre "SEGUN OC: X", "OC:X", "Orden de compra X", etc.
+        posiciones_oc = [(texto_fac.find(num), num) for num in metadata.get("OCTotales", {}) if num in texto_fac]
+        match_segun_oc = re.search(
+            r'(?:S[EÉ]G[UÚ]N\s+(?:OC|ORDEN)|\bOC\b)[:\s#.]*([0-9]{6,12})',
+            texto_fac, re.IGNORECASE
+        )
+        ocs_mismo_pdf = ocs_por_pdf.get(entrada["pdf"], [])
+        ocs_que_la_nombran = _ocs_que_nombran_factura(texto_por_oc, ref, _serie_dte(texto_fac))
+        if posiciones_oc:
+            oc_de_esta_factura = min(posiciones_oc)[1]
+            log.info(f"  🔗 Plan A: Factura vinculada a OC {oc_de_esta_factura} (número de OC adjunta encontrado en la factura)")
+        elif len(ocs_que_la_nombran) == 1:
+            # Plan A1: la OC nombra la factura (su serie o su número), p. ej. en los comentarios de la OC.
+            # Sirve cuando varias OC tienen el mismo total y la factura no indica su OC.
+            oc_de_esta_factura = ocs_que_la_nombran[0]
+            log.info(f"  🔗 Plan A1: Factura vinculada a OC {oc_de_esta_factura} (la OC menciona la factura)")
+        elif len(ocs_mismo_pdf) == 1:
+            # Plan B: el PDF trae una sola OC -> la factura es de esa OC (pareja Factura+OC en el mismo PDF)
+            oc_de_esta_factura = ocs_mismo_pdf[0]
+            log.info(f"  🔗 Plan B: Factura vinculada a OC {oc_de_esta_factura} (única OC de su mismo PDF)")
+        elif match_segun_oc:
+            oc_de_esta_factura = match_segun_oc.group(1)
+            log.info(f"  🔗 Plan A: Factura vinculada a OC {oc_de_esta_factura} por campo 'SEGUN OC'")
+        else:
+            # Fallback: usar la OC global encontrada en los documentos OC
+            # (después se intenta corregir por monto, ver Plan C)
+            oc_de_esta_factura = metadata.get("OrdenCompra", "")
+            entrada["vinculo_debil"] = True
+            if oc_de_esta_factura:
+                log.info(f"  📎 Usando OC global como fallback: {oc_de_esta_factura}")
+        entrada["oc"] = oc_de_esta_factura
+
+        # -------------------------------------------------------------------
+        # FIX 1: Filtrar números de factura truncados por el OCR.
+        # Se aplica ANTES de actualizar referencias_encontradas para evitar
+        # que refs cortas/truncadas entren como "Desconocida".
+        # - < 8 dígitos → truncado, salvo que sea el número del Número de Autorización FEL
+        #   (0x007D49D1 = 8210897: el DTE puede tener menos de 8 dígitos)
+        # - Prefijo exacto de uno ya registrado → lectura duplicada truncada
+        # -------------------------------------------------------------------
+        if ref:
+            num_ref = re.sub(r'\D', '', ref)  # Solo dígitos
+            ref_es_prefijo = any(
+                re.sub(r'\D', '', f["referencia"]).startswith(num_ref)
+                for f in facturas_individuales
+                if f["referencia"] not in ("Desconocida", "")
+            )
+            if ref_es_prefijo or (len(num_ref) < 8 and num_ref != numero_fel):
+                if any(re.sub(r'\D', '', f["referencia"]) == num_ref for f in facturas_individuales):
+                    log.info(f"  Página adicional de la factura {ref} (no se cuenta dos veces).")
+                else:
+                    log.warning(f"  ⚠️ FIX1: Ref truncada descartada: '{ref}' ({len(num_ref)} dígitos). Página ignorada.")
+                ref = None
+
+        # Registrar referencia válida (DESPUÉS del Fix 1)
+        if ref and ref not in referencias_encontradas:
+            referencias_encontradas.append(ref)
+
+        # -------------------------------------------------------------------
+        # FIX 2: Descartar páginas sin referencia válida.
+        # Si ref es None (por Fix 1 o por falta de OCR), la página se omite
+        # completamente — nunca entra al backlog (ni como "Desconocida").
+        # Esto elimina el SOBREMONTO falso por páginas de relleno/scan.
+        # -------------------------------------------------------------------
+        entrada["ref"] = ref
+        if ref is None:
+            if total_fac:
+                log.warning(f"  ⚠️ FIX2: Página sin ref válida (total Q{total_fac}). Descartada completamente.")
+            if entrada["tipo"] != 'OC' and _tiene_autorizacion_fel(texto_fac):
+                # Factura FEL cuyo número no está escrito de forma legible y el del Número de Autorización no
+                # se pudo confirmar: no se inventa, se marca para que una persona la revise
+                facturas_sin_numero.append(f"{os.path.basename(entrada['pdf'])} (página {entrada['idx'] + 1})")
+            continue  # Saltar esta página por completo
+
+        # --- A partir de aquí ref es válida (≥8 dígitos, no truncada) ---
+        ref_ya_registrada = any(
+            f["referencia"] == ref for f in facturas_individuales
+        )
+
+        if ref_ya_registrada:
+            log.warning(f"  ⚠️ FIX2: Ref '{ref}' ya registrada, duplicado ignorado.")
+            # La misma factura en otra hoja (p. ej. el PDF digital además del escaneo): si allí la serie se lee
+            # de forma confiable y la primera no, se usa la de esta hoja
+            serie, confiable = _leer_serie_dte(texto_fac, ref)
+            previa = next(f for f in facturas_individuales if f["referencia"] == ref)
+            if confiable and serie and previa.get("serie_dudosa"):
+                log.info(f"  Serie de la factura {ref}: {previa.get('serie')} -> {serie} (leída en otra hoja)")
+                previa["serie"], previa["serie_dudosa"] = serie, False
+            # Si en esta hoja el Número de Autorización sí confirma el número, se quita la diferencia
+            if previa.get("numero_autorizacion") and _numero_segun_autorizacion(texto_fac, ref) is None \
+                    and _tiene_autorizacion_fel(texto_fac):
+                previa["numero_autorizacion"] = None
+            if _numero_verificado_fel(texto_fac, ref):
+                previa["numero_verificado"] = True
+            continue
+
+        # Registrar factura válida
+        if total_fac:
+            totales_encontrados.append(total_fac)
+        entrada["factura"] = {
+            "referencia": ref,
+            "total": total_fac or "0.00",
+            "orden_compra": oc_de_esta_factura,
+            "total_letras": _total_en_letras(texto_fac),
+            "moneda": _moneda_factura(texto_fac),
+            # Solo en memoria: con él se busca el nombre del proveedor de STOD si el NIT del emisor no se leyó
+            "texto": texto_fac
+        }
+        entrada["factura"]["serie"], confiable = _leer_serie_dte(texto_fac, ref)
+        # Serie con formato inválido o que no coincide con el Número de Autorización: la validación la alerta
+        entrada["factura"]["serie_dudosa"] = not confiable
+        # Número de factura que da el Número de Autorización FEL cuando no coincide con el leído: la validación lo alerta
+        entrada["factura"]["numero_autorizacion"] = _numero_segun_autorizacion(texto_fac, ref)
+        # Número comprobado por su Número de Autorización FEL (dos lecturas que coinciden), documentos FEL distintos
+        # de la hoja (dos: trae otra factura) y si se leyó alguna autorización (sin ella no se pudo comprobar)
+        entrada["factura"]["numero_verificado"] = _numero_verificado_fel(texto_fac, ref)
+        entrada["factura"]["documentos_fel"] = len(_documentos_fel(texto_fac))
+        entrada["factura"]["autorizacion_legible"] = _tiene_autorizacion_fel(texto_fac) or bool(
+            _RE_SERIE_AUTORIZACION.search(texto_fac))
+        # Cómo se emparejó con su OC: "monto" o "global" son vínculos débiles (la factura no nombra su OC)
+        entrada["factura"]["vinculo"] = "global" if entrada.get("vinculo_debil") else "documento"
+        entrada["factura"]["nit_emisor"], entrada["factura"]["nit_emisor_leido"] = _nit_emisor_de_la_hoja(
+            texto_fac, metadata.get("NIT"), entrada.get("pdf"), entrada.get("idx"))
+        leido = entrada["factura"]["nit_emisor_leido"]
+        if leido and ref and entrada["factura"]["nit_emisor"] == "NO_COINCIDE":
+            # NIT pegado al inicio del número de factura ("727340191080" = NIT 72734019 + "1080..."):
+            # se quita la parte que coincide con el número para mostrar el NIT real (7273401-9)
+            for n in range(min(len(leido), len(ref)), 2, -1):
+                if leido.endswith(ref[:n]) and len(leido) - n >= 5:
+                    leido = leido[:-n]
+                    break
+            entrada["factura"]["nit_emisor_leido"] = f"{leido[:-1]}-{leido[-1]}" if len(leido) >= 6 else leido
+        if entrada["factura"]["nit_emisor"] == "NO_COINCIDE":
+            log.warning(f"  ⛔ La factura {ref} es del NIT {entrada['factura']['nit_emisor_leido']}, "
+                        f"pero el proveedor de la OC es NIT {metadata.get('NIT')}")
+        facturas_individuales.append(entrada["factura"])
+
+    oc_totales_finales = metadata.get("OCTotales", {})
+
+    def _monto_fac(f):
+        try:
+            return float(str(f["total"]).replace(',', ''))
+        except ValueError:
+            return 0.0
+
+    # Total ilegible en números: el OCR suele destrozar los números grandes de facturas
+    # escaneadas (ej. "Q154,080.00" leído como "Qlu,olo.oo") y entonces se toma una línea de la
+    # factura como si fuera el total. Se usa el "TOTAL EN LETRAS" cuando:
+    #  a) hace cuadrar la OC y el total en números no, o
+    #  b) es MAYOR que el total en números (el total nunca es menor que una de sus líneas) y no
+    #     excede el total de la OC.
+    for fac in facturas_individuales:
+        letras = fac.get("total_letras")
+        numero = _monto_fac(fac)
+        if not letras or abs(letras - numero) <= 0.05:
+            continue
+        total_oc = oc_totales_finales.get(fac["orden_compra"])
+        otros = sum(_monto_fac(f) for f in facturas_individuales if f is not fac and f["orden_compra"] == fac["orden_compra"])
+        cuadra_oc = bool(total_oc) and abs(otros + letras - total_oc) <= 0.05 and abs(otros + numero - total_oc) > 0.05
+        mayor_valido = letras > numero and (not total_oc or otros + letras <= total_oc + 0.05)
+        if cuadra_oc or mayor_valido:
+            log.info(f"  Factura {fac['referencia']}: se usa el TOTAL EN LETRAS Q{letras:,.2f} (en números se leyó Q{fac['total']})")
+            fac["total"] = f"{letras:,.2f}"
+
+    # PLAN C: facturas sin vínculo claro (ni número de OC, ni OC en su mismo PDF) se asignan a
+    # la OC cuyo total coincide con el de la factura, prefiriendo OCs que no tienen factura.
+    # Ej.: la factura viene en un PDF aparte y la OC en otro PDF sin factura.
+    def _monto(texto):
+        try:
+            return float(str(texto).replace(',', ''))
+        except ValueError:
+            return 0.0
+    for entrada in entradas_a_buscar:
+        fac = entrada.get("factura")
+        if not fac or not (entrada.get("vinculo_debil") or fac["orden_compra"] not in oc_totales_finales):
+            continue
+        monto_fac = _monto(fac["total"])
+        ocs_con_factura = {f["orden_compra"] for f in facturas_individuales if f is not fac}
+        candidatas = [oc for oc, tot in oc_totales_finales.items() if abs(tot - monto_fac) <= 0.05]
+        sin_factura = [oc for oc in candidatas if oc not in ocs_con_factura]
+        elegida = sin_factura[0] if len(sin_factura) == 1 else (candidatas[0] if len(candidatas) == 1 else None)
+        if elegida and elegida != fac["orden_compra"]:
+            log.info(f"  🔗 Plan C: Factura {fac['referencia']} (Q{fac['total']}) vinculada a OC {elegida} por coincidencia de monto")
+            fac["orden_compra"] = elegida
+            fac["vinculo"] = "monto"
+            entrada["oc"] = elegida
+
+    # PLAN D: corrección por monto. Si una OC queda EXCEDIDA y una de sus facturas coincide
+    # exacto con el total de otra OC que no tiene factura, la factura se mueve a esa OC (siempre
+    # que al quitarla la primera deje de estar excedida). Cubre facturas en las que el proveedor
+    # escribió la OC equivocada. Queda una nota para que se revise en el panel.
+    def _entrada_de(fac):
+        return next((e for e in entradas_a_buscar if e.get("factura") is fac), None)
+    for oc in list(oc_totales_finales):
+        total_oc = oc_totales_finales[oc]
+        facs_oc = sorted((f for f in facturas_individuales if f["orden_compra"] == oc), key=lambda f: -_monto(f["total"]))
+        suma_oc = sum(_monto(f["total"]) for f in facs_oc)
+        for fac in facs_oc:
+            if suma_oc - total_oc <= 0.05:
+                break
+            monto_fac = _monto(fac["total"])
+            ocs_con_factura = {f["orden_compra"] for f in facturas_individuales}
+            libres = [o for o, t in oc_totales_finales.items() if o not in ocs_con_factura and abs(t - monto_fac) <= 0.05]
+            if len(libres) == 1 and (suma_oc - monto_fac) - total_oc <= 0.05:
+                destino = libres[0]
+                log.warning(f"  🔗 Plan D: la factura {fac['referencia']} indica OC {oc}, pero su monto Q{fac['total']} "
+                            f"coincide exacto con la OC {destino} (sin factura). Se asigna a la OC {destino}.")
+                fac["nota"] = f"La factura {fac['referencia']} indica la OC {oc}; se asignó a esta OC porque su monto coincide exacto."
+                fac["orden_compra"] = destino
+                fac["vinculo"] = "monto"
+                entrada_fac = _entrada_de(fac)
+                if entrada_fac:
+                    entrada_fac["oc"] = destino
+                suma_oc -= monto_fac
+
+    # TOTAL de OC dudoso (TOTAL leído ≠ Subtotal+IVA): gana el candidato que cuadra con sus facturas
+    for oc, candidatos in oc_candidatos.items():
+        suma_oc = sum(_monto(f["total"]) for f in facturas_individuales if f["orden_compra"] == oc)
+        for candidato in candidatos:
+            if abs(candidato - suma_oc) <= 0.05:
+                if candidato != oc_totales_finales.get(oc):
+                    log.info(f"OC {oc}: se usa {candidato:,.2f} como TOTAL (cuadra con sus facturas)")
+                oc_totales_finales[oc] = candidato
+                break
+
+    # Consolidar referencias y sumar totales
+    if referencias_encontradas:
+        metadata["FacturaReferencia"] = " / ".join(referencias_encontradas)
+    
+    if totales_encontrados:
+        try:
+            suma_total = sum(float(t.replace(',', '')) for t in totales_encontrados)
+            # Formatear con comas de miles
+            metadata["FacturaTotal"] = f"{suma_total:,.2f}"
+            log.info(f"Totales individuales: {totales_encontrados} → Suma: {metadata['FacturaTotal']}")
+        except Exception as e:
+            log.warning(f"No se pudo sumar totales: {e}")
+            metadata["FacturaTotal"] = totales_encontrados[0]
+    
+    # Exportar la lista individual para que el PDF la renderice fila por fila
+    metadata["FacturasIndividuales"] = facturas_individuales
+
+    # Asignar cada página a una OC para poder separar los documentos por OC.
+    # Las páginas sin OC propia (anexos, continuaciones) toman la OC de la página anterior
+    # del mismo PDF, o la de la siguiente si son las primeras.
+    oc_global_final = metadata["OrdenCompra"] if metadata["OrdenCompra"] != "OC_DESCONOCIDA" else None
+    for pdf_path in pdf_paths:
+        del_pdf = [p for p in paginas if p["pdf"] == pdf_path]
+        anterior = None
+        for i, p in enumerate(del_pdf):
+            if p["oc"]:
+                anterior = p["oc"]
+            else:
+                siguiente = next((x["oc"] for x in del_pdf[i:] if x["oc"]), None)
+                p["oc"] = anterior or siguiente or oc_global_final
+    paginas_por_oc = {}
+    for p in paginas:
+        paginas_por_oc.setdefault(p["oc"], []).append(
+            {"pdf": p["pdf"], "idx": p["idx"], "tipo": p["tipo"], "ref": p["ref"]})
+    metadata["PaginasPorOC"] = paginas_por_oc
+
+    # Las condiciones de pago (fecha de cheque) NO se leen con OCR: salen de la OC en SAP (datos_ocs_sap)
+
+    log.info("Metadata extraída: %s", dict(metadata, FacturasIndividuales=[
+        {k: v for k, v in f.items() if k != "texto"} for f in metadata.get("FacturasIndividuales", [])]))
+    
+    # =========================================================================
+    # Paso final: Renombrar los archivos originales según su contenido.
+    # Un PDF "COMBINED" se renombra como la OC (es el documento fuente principal).
+    # =========================================================================
+    final_mapping = {}
+    fac_counter = 1
+    for path, doc_type in file_mapping.items():
+        if doc_type in ("OC_TYPE", "COMBINED"):
+            if metadata.get("OrdenCompra") != "OC_DESCONOCIDA":
+                final_mapping[path] = f"OC-{metadata['OrdenCompra']}.pdf"
+            else:
+                final_mapping[path] = os.path.basename(path)
+        elif doc_type == "FAC_TYPE":
+            texto_este_pdf = textos_por_pdf.get(path, "")
+            match_ref_local = re.search(
+                r'(?:No\.|Factura Electr.?nica|Factura\s+No\.?|N[uú]mero\s+de\s+Factura|Factura\s*#|N[oº]\.?|N[uú]mero:?)[\s:]*([0-9]{5,20})',
+                texto_este_pdf, re.IGNORECASE
+            )
+            if not match_ref_local:
+                match_ref_local = re.search(r'\b([0-9]{10})\b', texto_este_pdf)
+
+            if match_ref_local:
+                final_mapping[path] = f"FAC-{match_ref_local.group(1)}.pdf"
+            else:
+                final_mapping[path] = f"FAC-Desconocida_{fac_counter}.pdf"
+                fac_counter += 1
+        else:
+            final_mapping[path] = os.path.basename(path)
+
+    metadata["file_mapping"] = final_mapping
+    metadata["PaginasIlegibles"] = paginas_ilegibles
+    metadata["FacturasSinNumero"] = facturas_sin_numero
+    return metadata

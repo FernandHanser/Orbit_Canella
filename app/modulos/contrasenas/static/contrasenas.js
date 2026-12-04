@@ -82,3 +82,34 @@ if (paquete) {
     resumen();
   });
 }
+
+
+// Validación del detalle: el botón pulsado decide la acción. Va en un campo oculto porque el modal de confirmación
+// del hub vuelve a enviar el formulario sin el botón.
+document.querySelectorAll("[data-accion]").forEach((boton) => boton.addEventListener("click", () => {
+  const campo = boton.form && boton.form.querySelector("input[name=accion]");
+  if (campo) campo.value = boton.dataset.accion;
+}));
+
+// Autorizadores: el buscador filtra los gerentes mientras se escribe y despliega los que coinciden; al borrarlo
+// se vuelven a plegar. Sin JavaScript, el botón «Buscar» filtra en el servidor.
+const filtroGerentes = document.querySelector("[data-filtro-gerentes]");
+if (filtroGerentes) {
+  const sinTildes = (texto) => texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+  const tarjetas = [...document.querySelectorAll("details[data-gerente]")];
+  const conteo = document.querySelector("[data-conteo-gerentes]");
+  const vacio = document.querySelector("[data-sin-resultados]");
+  const textoInicial = conteo.textContent;
+  filtroGerentes.addEventListener("input", () => {
+    const buscado = sinTildes(filtroGerentes.value.trim().replace(/\s+/g, " "));
+    let visibles = 0;
+    for (const tarjeta of tarjetas) {
+      const coincide = !buscado || sinTildes(tarjeta.dataset.gerente).includes(buscado);
+      tarjeta.hidden = !coincide;
+      tarjeta.open = Boolean(buscado) && coincide;
+      visibles += coincide;
+    }
+    conteo.textContent = buscado ? `${visibles} de ${conteo.dataset.total} gerentes` : textoInicial;
+    vacio.classList.toggle("d-none", visibles > 0 || !tarjetas.length);
+  });
+}
