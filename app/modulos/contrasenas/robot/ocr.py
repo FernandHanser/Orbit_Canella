@@ -221,6 +221,12 @@ def _nit_emisor_de_la_hoja(texto: str, nit_proveedor: str, pdf_path: str | None,
     return resultado
 
 
+def _juntar_letras_espaciadas(texto: str) -> str:
+    """Algunos PDF (DIGIFACT, #7059) traen cada carácter separado por un espacio: "N Ú M E R O : 2 0 2 9 ...".
+    Las tiradas de 8 o más caracteres sueltos se juntan; las palabras normales no se tocan."""
+    return re.sub(r'(?<!\S)(?:\S ){7,}\S(?!\S)', lambda m: m.group(0).replace(' ', ''), texto or '')
+
+
 def _extract_pages_from_pdf(pdf_path: str, ilegibles: list | None = None) -> list:
     """
     Intenta extraer el texto digitalmente primero (1 milisegundo por página).
@@ -246,7 +252,7 @@ def _extract_pages_from_pdf(pdf_path: str, ilegibles: list | None = None) -> lis
             extracted_text = page.extract_text()
             
             # Limpiar texto base
-            text_limpio = " ".join(extracted_text.split()) if extracted_text else ""
+            text_limpio = _juntar_letras_espaciadas(" ".join(extracted_text.split())) if extracted_text else ""
             
             # Si el texto digital es válido y abundante, lo usamos al instante.
             if len(text_limpio) > 100:
@@ -365,9 +371,10 @@ def _total_en_letras(texto: str) -> float | None:
     total += grupo
     if not palabras or total <= 0:
         return None
-    centavos = re.search(r'CON\s*([0-9OIl]{2})\s*/\s*100', plano[m.end() - 6:m.end() + 40])
+    # "CON 50/100", "QUETZALES 68/100" (sin CON, #6986) o "CON 23" (sin /100, #7021)
+    centavos = re.search(r'(?:CON\s*)?([0-9OIl]{2})\s*/\s*100|CON\s*([0-9]{2})(?![0-9/])', plano[m.end() - 6:m.end() + 40])
     if centavos:
-        total += int(centavos.group(1).replace("O", "0").replace("I", "1").replace("l", "1")) / 100
+        total += int((centavos.group(1) or centavos.group(2)).replace("O", "0").replace("I", "1").replace("l", "1")) / 100
     else:
         # Centavos escritos en palabras: "... QUETZALES CON NOVENTA CENTAVOS" (Perinola #5406)
         en_palabras = re.search(r'\bCON\s+([A-Z ]{3,40}?)\s+CENTAVO', plano[m.end() - 6:m.end() + 80])
@@ -610,11 +617,12 @@ def _numero_de_autorizacion(texto: str) -> str | None:
     1689864546). Si no está escrito, devuelve None y la hoja se marca para revisar.
 
     También vale escrito pegado a su propia serie ("7140976503F4B3E06", Accesorios Ilimitados/INFILE): si la serie
-    empieza con un dígito, el número no queda suelto; número y serie salen de la misma autorización y se confirman."""
+    empieza con un dígito, el número no queda suelto; número y serie salen de la misma autorización y se confirman.
+    Delante puede ir la fecha ("2026-12-0319550877530C4FDC2A", #7080)."""
     for m in re.finditer(RE_AUTORIZACION_FEL, texto, re.IGNORECASE):
         numero = str(int(m.group(1) + m.group(2), 16))
         serie = m.group(0).split('-')[0][-8:]
-        if _escrito_en(texto, numero) or re.search(r'(?<![0-9])' + numero + re.escape(serie) + r'(?![0-9A-Z])',
+        if _escrito_en(texto, numero) or re.search(numero + re.escape(serie),
                                                    texto, re.IGNORECASE):
             return numero
     return None
@@ -671,6 +679,16 @@ def _total_estructurado(texto: str) -> tuple:
     m_iva = re.search(r'(?<![A-Za-z])\[?IVA\b[^0-9]{0,10}?' + monto, texto[m_sub.end():] if m_sub else '', re.IGNORECASE)
     m_tot = re.search(r'(?<!Sub )(?<!Sub)(?<!Sub-)\bTOTAL\s*(?:GTQ|USD|Q|\$)\s*' + monto, texto, re.IGNORECASE)
     etiquetado = _a_numero(m_tot.group(1)) if m_tot else None
+    pegados = re.fullmatch(r'([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2})([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2})',
+                           m_tot.group(1)) if m_tot else None
+    if pegados:
+        # "IVA TOTAL GTQ 3,196.00342.43" (#7062): TOTAL e IVA pegados. Vale el que sea Subtotal + el otro o, si el
+        # subtotal no se leyó ("2,853"57"), el que tenga al otro como su IVA del 12 %
+        sub = _a_numero(m_sub.group(1)) if m_sub else None
+        a, b = (_a_numero(x) for x in pegados.groups())
+        for total, iva in ((a, b), (b, a)):
+            if (sub is not None and abs(sub + iva - total) <= 0.01) or abs(total * 12 / 112 - iva) <= 0.02:
+                return total, total
     calculado = None
     if m_sub and m_iva:
         sub, iva = _a_numero(m_sub.group(1)), _a_numero(m_iva.group(1))
@@ -855,7 +873,12 @@ def _classify_page(text: str) -> str:
     Clasifica una página de PDF como 'OC', 'FAC' o 'UNKNOWN'.
     """
     limpio = " ".join(text.split())
-    
+
+    # La OC de Canella copia a veces en Comentarios la serie y el número de DTE de su factura (#7024): con su
+    # encabezado propio ("Orden de compra número" y "OC realizada por") es OC aunque nombre la factura
+    if re.search(RE_ETIQUETA_OC, limpio, re.IGNORECASE) and re.search(r'OC realizada p', limpio, re.IGNORECASE):
+        return 'OC'
+
     # Priodidad 1: Factura (puede contener la palabra OC referenciada, pero sigue siendo factura)
     if re.search(r'N[uú]mero de Autorizaci[oó]n|N[uú]mero Autorizacion|DOCUMENTO TR.?BUTARIO|Factura No\.|FACTURA\s+ELECTR[OÓ]NICA|FACTURA\s+CA.?BIARIA|Serie.*N[uú]mero', limpio, re.IGNORECASE):
         return 'FAC'

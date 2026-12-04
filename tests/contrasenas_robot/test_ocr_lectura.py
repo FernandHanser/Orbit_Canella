@@ -513,3 +513,47 @@ class TestParejasOcFacturaIntercaladas:
         monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: hojas)
         metadata = ocr.extract_metadata_from_documents(["C:/t/FACTURAS.pdf"])
         assert [f["vinculo"] for f in metadata["FacturasIndividuales"]] == ["global"]
+
+
+class TestRechazosPorLectura:
+    """Rechazos del 03 y 04/12/2026 que venían con OC y factura y se debían a la lectura, no al documento."""
+
+    def test_oc_de_canella_con_la_factura_en_comentarios_es_oc(self):
+        # #7024: la OC copia en Comentarios la serie y el número de DTE; se clasificaba como factura y el trámite
+        # quedaba sin OC ("No se pudo leer el TOTAL de la Orden de Compra")
+        texto = ("Canella, S.A. Numero de Identificacion: 1154 - Departamento : RECURSOS HUMANOS OC realizada por : "
+                 "RRHH - Orden de compra número : 37001401 Código de Proveedor : P000675 Sub Total Sin IVA IVA TOTAL "
+                 "96,387.94 11,566.55 107,954.49 Comentarios: Serie:C9EDB8A1 Número de DTE: 3193914581")
+        assert ocr._classify_page(texto) == "OC"
+
+    def test_numero_pegado_a_la_fecha_y_a_su_serie(self):
+        # #7080 (INFILE escaneada): "2026-12-03" + "1955087753" + serie "0C4FDC2A"
+        texto = ("Fecha Emisión:Serie: No.: 325619 CANELLA, S.A. 2026-12-0319550877530C4FDC2ACAEXSA Nit:79811825 "
+                 "Número de Autorización.TIPO DE CAMBIO: 0C4FDC2A-7488-4589-9830-2ABFF56B20DEDIECISEIS MIL")
+        assert ocr._numero_de_autorizacion(texto) == "1955087753"
+
+    def test_texto_con_letras_espaciadas(self):
+        # #7059 (DIGIFACT): el PDF trae cada carácter separado por un espacio
+        espaciado = " ".join("UUID:7A401F7A-78F0-487F-A76A-8151C65F9BED") + " " + " ".join("SERIE:7A401F7A") + " " \
+            + " ".join("NÚMERO:2029013119") + " " + " ".join("FECHA:01-12-2026")
+        texto = ocr._juntar_letras_espaciadas("FACTURA ELECTRONICA " + espaciado + " TOTAL EN LETRAS: TRES MIL")
+        assert "NÚMERO:2029013119" in texto and "7A401F7A-78F0-487F-A76A-8151C65F9BED" in texto
+        assert ocr._numero_de_autorizacion(texto) == "2029013119"
+        assert texto.startswith("FACTURA ELECTRONICA ") and texto.endswith(" TOTAL EN LETRAS: TRES MIL")
+
+    def test_palabras_cortas_no_se_juntan(self):
+        assert ocr._juntar_letras_espaciadas("Q 1 Y 2 A B") == "Q 1 Y 2 A B"
+
+    @pytest.mark.parametrize("texto, total", [
+        ("Total en Letras DOCE MIL SETECIENTOS TRECE QUETZALES 68/100 QUETZALES", 12713.68),   # #6986, sin "CON"
+        ("CIUDAD DIECIOCHO MIL TRESCIENTOS NOVENTA Y DOS QUETZALES CON 23 Referencia administrativa", 18392.23),  # #7021
+    ])
+    def test_centavos_del_total_en_letras(self, texto, total):
+        assert ocr._total_en_letras(texto) == total
+
+    def test_total_de_la_oc_pegado_al_iva(self):
+        # #7062: "IVA TOTAL GTQ 3,196.00342.43" (TOTAL 3,196.00 e IVA 342.43 pegados) se leía 319,600,342.43
+        texto = "Sub Total Sin IVA GTQ 2,853.57 IVA TOTAL GTQ 3,196.00342.43 Autorizado."
+        assert ocr._total_estructurado(texto) == (3196.0, 3196.0)
+        # Con el subtotal mal leído se reconoce por el IVA del 12 %
+        assert ocr._total_estructurado('Sub Total Sin IVA GTQ 2,853"57 IVA TOTAL GTQ 3,196.00342.43') == (3196.0, 3196.0)
