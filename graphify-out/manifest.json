@@ -384,9 +384,9 @@
     "semantic_hash": ""
   },
   "scripts/despliegue.psd1": {
-    "mtime": 1796244906.627671,
-    "seen": 1796343993.7367516,
-    "ast_hash": "01b0ed618dc06e1f2f2a52b5805650b3",
+    "mtime": 1796405289.0565472,
+    "seen": 1796407274.6179261,
+    "ast_hash": "0f6e7c6e73811efcc5c472ec82e41c7a",
     "semantic_hash": ""
   },
   "scripts/instalar_pruebas.ps1": {
@@ -564,8 +564,8 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1796313168.1785462,
-    "seen": 1796343993.7369988,
+    "mtime": 1796402682.9728801,
+    "seen": 1796407274.6181133,
     "ast_hash": "60d20b88181c32e57d6e216777d24a46",
     "semantic_hash": ""
   },
@@ -780,9 +780,9 @@
     "semantic_hash": ""
   },
   "docs/DESPLIEGUE.md": {
-    "mtime": 1796245048.128981,
-    "seen": 1796343993.737297,
-    "ast_hash": "8dc3b1b6c73cd044660e6ff48612ce3b",
+    "mtime": 1796405289.0535712,
+    "seen": 1796407274.6182902,
+    "ast_hash": "7a9ac81a3f11ed52e0adecf7a494e08b",
     "semantic_hash": ""
   },
   "docs/EJECUCIONES.md": {
@@ -840,9 +840,9 @@
     "semantic_hash": ""
   },
   "docs/PLAN_INTEGRACION_CONTRASENAS.md": {
-    "mtime": 1796400053.5992122,
-    "seen": 1796402238.1333532,
-    "ast_hash": "222457070e6a4ac0c4895386b8efcc9b",
+    "mtime": 1796407249.0238428,
+    "seen": 1796407274.6183245,
+    "ast_hash": "6a58d5936ad630b6e44b724733777837",
     "semantic_hash": ""
   },
   "docs/PLAN_INTEGRACION_CORTE_DE_CAJA.md": {
@@ -864,9 +864,9 @@
     "semantic_hash": ""
   },
   "requirements-dev.txt": {
-    "mtime": 1795801684.719818,
-    "seen": 1796343993.7373905,
-    "ast_hash": "bac10d4355a5333ddd2cddfc2b302afe",
+    "mtime": 1796405289.0565472,
+    "seen": 1796407274.618347,
+    "ast_hash": "df1f81a5432153aadccbd23c5fd1eec8",
     "semantic_hash": ""
   },
   "requirements-e2e.txt": {
@@ -1074,57 +1074,57 @@
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/__init__.py": {
-    "mtime": 1796268238.2159722,
-    "seen": 1796343993.7363627,
+    "mtime": 1796402682.9728801,
+    "seen": 1796407274.6176586,
     "ast_hash": "c349d44925bcb474b7bb3e6e5eb1c260",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/configuracion.py": {
-    "mtime": 1796402078.1061933,
-    "seen": 1796402238.132984,
+    "mtime": 1796402682.9728801,
+    "seen": 1796407274.617671,
     "ast_hash": "f19ce3d7e1f949980566122f0ef912be",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/consulta.py": {
-    "mtime": 1796329989.7799969,
-    "seen": 1796343993.7363937,
-    "ast_hash": "a4ef21073880c8106e6322c8462cb9db",
+    "mtime": 1796402682.9728801,
+    "seen": 1796407274.6176732,
+    "ast_hash": "401317a13df501722c3b299dc08ff312",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/models.py": {
-    "mtime": 1796267006.7657905,
-    "seen": 1796343993.7364209,
-    "ast_hash": "2ec7e61540b784c09f6d16b3b6cf1ddf",
+    "mtime": 1796402682.9728801,
+    "seen": 1796407274.617687,
+    "ast_hash": "8403f7fdae2ddae78231e0f0081a79d7",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/reglas.py": {
-    "mtime": 1796341630.8562548,
-    "seen": 1796343993.7364316,
+    "mtime": 1796402682.9837146,
+    "seen": 1796407274.6176925,
     "ast_hash": "674aa93179d3f4a134804d56890f45e3",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/stod.py": {
-    "mtime": 1796267196.9037573,
-    "seen": 1796343993.7364826,
+    "mtime": 1796402682.9937432,
+    "seen": 1796407274.6177206,
     "ast_hash": "56e189191afa3d20bcf4c022cc54f6ca",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/views.py": {
-    "mtime": 1796341631.0827565,
-    "seen": 1796343993.7365065,
-    "ast_hash": "102c7350dbd5fb937a5aacde8f9c95d0",
+    "mtime": 1796402683.0103877,
+    "seen": 1796407274.6177325,
+    "ast_hash": "ff2ec9cfa5ea0a3c1a4582188cc25214",
     "semantic_hash": ""
   },
   "tests/e2e/test_contrasenas.py": {
-    "mtime": 1796331642.2773263,
-    "seen": 1796343993.7368698,
+    "mtime": 1796402683.060676,
+    "seen": 1796407274.6180406,
     "ast_hash": "59ec1fe629b5dafaa1b95b30eeb8e140",
     "semantic_hash": ""
   },
   "tests/test_contrasenas.py": {
-    "mtime": 1796402078.1284547,
-    "seen": 1796402238.133181,
-    "ast_hash": "70fe7bf57b982aed26dab921ae161592",
+    "mtime": 1796406852.339877,
+    "seen": 1796407274.6180642,
+    "ast_hash": "be8c06c71460d6b6a8a6725fce7182e6",
     "semantic_hash": ""
   },
   "tests/test_notificaciones.py": {
@@ -1140,15 +1140,15 @@
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/detalle.html": {
-    "mtime": 1796330728.2782006,
-    "seen": 1796343993.7370605,
+    "mtime": 1796402683.0038824,
+    "seen": 1796407274.6181445,
     "ast_hash": "f21761ecc35e93bd894b863b68361180",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/inicio.html": {
-    "mtime": 1796331725.6567905,
-    "seen": 1796343993.7370698,
-    "ast_hash": "75cfa0f30e8d30c7dc9cee3f22ecb282",
+    "mtime": 1796402683.0064163,
+    "seen": 1796407274.6181488,
+    "ast_hash": "b65cee6926702044bfb3ad0bcdbf0c4f",
     "semantic_hash": ""
   },
   "app/templates/admin/_estado_aviso.html": {
@@ -1218,14 +1218,14 @@
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/static/contrasenas.js": {
-    "mtime": 1796399700.693034,
-    "seen": 1796402238.1330168,
-    "ast_hash": "b9e53a454cca6d71ac565eea76bcbbe1",
+    "mtime": 1796402682.9919744,
+    "seen": 1796407274.6177156,
+    "ast_hash": "5801c1df97b35d6ac47177a046997aa8",
     "semantic_hash": ""
   },
   "specs/README.md": {
-    "mtime": 1796245048.128981,
-    "seen": 1796343993.7374651,
+    "mtime": 1796402683.0467515,
+    "seen": 1796407274.6183968,
     "ast_hash": "d88d11e096ef388ce4de4d8e35c7ac80",
     "semantic_hash": ""
   },
@@ -1320,134 +1320,134 @@
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/acciones.py": {
-    "mtime": 1796341630.7326548,
-    "seen": 1796343993.7363703,
-    "ast_hash": "8738110ca5727c0070dbf38c28fa0225",
+    "mtime": 1796402682.9728801,
+    "seen": 1796407274.6176631,
+    "ast_hash": "90fb61643be94fda913fc20956e50d84",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/autorizadores.py": {
-    "mtime": 1796399662.4633007,
-    "seen": 1796402238.1329794,
+    "mtime": 1796402682.9728801,
+    "seen": 1796407274.6176662,
     "ast_hash": "6da4401d41acc8887f7394da7f6b749a",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/buzon.py": {
-    "mtime": 1796267278.5541747,
-    "seen": 1796343993.7363822,
-    "ast_hash": "43bedb55d74c7fab93fa64c2980c626a",
+    "mtime": 1796402682.9728801,
+    "seen": 1796407274.6176686,
+    "ast_hash": "1a26496b08671352f6b9a57fe756de8b",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/crystal.py": {
-    "mtime": 1796254897.9441392,
-    "seen": 1796343993.736397,
-    "ast_hash": "b737830e696fbcfa8607ca04f71448a7",
+    "mtime": 1796402682.9728801,
+    "seen": 1796407274.6176753,
+    "ast_hash": "89516e44c23380a0970bf33ea47a9286",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/crystal_pdf/GenerarPdfContrasena.cs": {
-    "mtime": 1796254936.207465,
-    "seen": 1796343993.7364028,
-    "ast_hash": "4456ec3cd61a0816ae9978facdb65c21",
+    "mtime": 1796402682.9728801,
+    "seen": 1796407274.6176775,
+    "ast_hash": "3e8474d7671fd53fd0d3caad56dfdc6f",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/crystal_pdf/GenerarReporteDiario.cs": {
-    "mtime": 1796254936.207465,
-    "seen": 1796343993.736407,
-    "ast_hash": "f65a24fe40ad5d9c26a584b7052fe431",
+    "mtime": 1796402682.9728801,
+    "seen": 1796407274.61768,
+    "ast_hash": "6b00079d87ebd6aaf1870b03d150c439",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/crystal_pdf/compilar.ps1": {
-    "mtime": 1796254936.256977,
-    "seen": 1796343993.7364109,
-    "ast_hash": "742caef4a5126271aceca3c75b7c31b2",
+    "mtime": 1796402682.9728801,
+    "seen": 1796407274.6176825,
+    "ast_hash": "b43ce3e8cba02420fdedbb2fa41a3581",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/documentos.py": {
-    "mtime": 1796255217.6059175,
-    "seen": 1796343993.7364151,
-    "ast_hash": "d346aaba6f22b50a2db21c55d9b5ce57",
+    "mtime": 1796402682.9728801,
+    "seen": 1796407274.617685,
+    "ast_hash": "e70d2c21a6dfcd3878a0fc92d946186e",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/paquete_gerente.py": {
-    "mtime": 1796330017.9069295,
-    "seen": 1796343993.7364252,
-    "ast_hash": "c4fc633ed132b0a00052bd0a768a4938",
+    "mtime": 1796402682.9728801,
+    "seen": 1796407274.6176896,
+    "ast_hash": "4b57edefa02ce10dbf474bf2b8449d42",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/robot/avisos.py": {
-    "mtime": 1796402078.1061933,
-    "seen": 1796402238.1330025,
+    "mtime": 1796402682.9837146,
+    "seen": 1796407274.617695,
     "ast_hash": "a96093bf46fb9af5c18f9074d9c91b0d",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/robot/conciliador.py": {
-    "mtime": 1796266950.7506163,
-    "seen": 1796343993.7364404,
-    "ast_hash": "bfcd18555795fcf26ac7693400b837f0",
+    "mtime": 1796402682.9837146,
+    "seen": 1796407274.6176972,
+    "ast_hash": "bfddeb27c0e3ae7b12b7fdef0620cdaa",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/robot/correo.py": {
-    "mtime": 1796402078.1210556,
-    "seen": 1796402238.133006,
+    "mtime": 1796402682.9837146,
+    "seen": 1796407274.6176996,
     "ast_hash": "7f53b71def2dc2c81fc257c9af4c6019",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/robot/emision.py": {
-    "mtime": 1796267970.7996585,
-    "seen": 1796343993.7364485,
-    "ast_hash": "ad68d309a562d2990778bcc38382a1ca",
+    "mtime": 1796402682.9864047,
+    "seen": 1796407274.6177025,
+    "ast_hash": "7827b2b6dc8c7db2b203b5daefba5d4b",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/robot/envio.py": {
-    "mtime": 1796267970.7996585,
-    "seen": 1796343993.7364535,
-    "ast_hash": "43e563bb668d16f83e9df398974e25f0",
+    "mtime": 1796402682.9864047,
+    "seen": 1796407274.6177044,
+    "ast_hash": "dd0c17a741ee00dddc56e90689216797",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/robot/ocr.py": {
-    "mtime": 1796266930.9062626,
-    "seen": 1796343993.736458,
-    "ast_hash": "7ccdd6ced1a0ab907c69a8524982e888",
+    "mtime": 1796402682.9879568,
+    "seen": 1796407274.6177073,
+    "ast_hash": "9579d888aa8ca28031e23e03f7abed0e",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/robot/propuesta.py": {
-    "mtime": 1796313242.2460806,
-    "seen": 1796343993.7364624,
+    "mtime": 1796402682.9889705,
+    "seen": 1796407274.61771,
     "ast_hash": "d363307cb1ae44d5e91953435eb36817",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/static/contrasenas.css": {
-    "mtime": 1796331295.621574,
-    "seen": 1796343993.7364662,
+    "mtime": 1796402682.9899704,
+    "seen": 1796407274.6177127,
     "ast_hash": "8d1a3a5d9591c21e50fb49305bcfea67",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/static/ventanas.js": {
-    "mtime": 1796331642.2068367,
-    "seen": 1796343993.7364774,
+    "mtime": 1796402682.9937432,
+    "seen": 1796407274.617718,
     "ast_hash": "e00b6555d02127cb7ad11e47117a9709",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/stod_escritura.py": {
-    "mtime": 1796246717.7431254,
-    "seen": 1796343993.736487,
-    "ast_hash": "ac299bf4e1e3a28b57b3f8d0c3007264",
+    "mtime": 1796402682.9937432,
+    "seen": 1796407274.617723,
+    "ast_hash": "0d5b1c1dc738e74653a9808a0d52e0b7",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/tareas.py": {
-    "mtime": 1796267564.471553,
-    "seen": 1796343993.7364926,
-    "ast_hash": "d871134f33578e4100e8bd86ee731e57",
+    "mtime": 1796402682.9937432,
+    "seen": 1796407274.6177254,
+    "ast_hash": "14317d96ba3101235372d5c01ba17d02",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/terceros.py": {
-    "mtime": 1796243668.981726,
-    "seen": 1796343993.7364972,
-    "ast_hash": "cf8a65e09e546847c5c404c020fb8c87",
+    "mtime": 1796402683.0092976,
+    "seen": 1796407274.6177275,
+    "ast_hash": "36b54dc70711e187d3d903b7565324ef",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/validacion.py": {
-    "mtime": 1796330023.080379,
-    "seen": 1796343993.7365017,
+    "mtime": 1796402683.0103877,
+    "seen": 1796407274.6177306,
     "ast_hash": "3a936356ea573abe90bec4bf4ab6d82a",
     "semantic_hash": ""
   },
@@ -1482,225 +1482,231 @@
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/__init__.py": {
-    "mtime": 1796267052.0717857,
-    "seen": 1796343993.7367885,
+    "mtime": 1796402683.0505023,
+    "seen": 1796407274.6179638,
     "ast_hash": "d41d8cd98f00b204e9800998ecf8427e",
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/conftest.py": {
-    "mtime": 1796313252.345686,
-    "seen": 1796343993.7367926,
-    "ast_hash": "77f248903dec12f19a95762c18641743",
+    "mtime": 1796402683.0505023,
+    "seen": 1796407274.6179676,
+    "ast_hash": "92875281ae3431133996da5e1b9478b3",
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_cartera_tesoreria.py": {
-    "mtime": 1796402223.2768512,
-    "seen": 1796402238.1331358,
-    "ast_hash": "79508d8efd063c15726c33e3187bfbaa",
+    "mtime": 1796402683.0505023,
+    "seen": 1796407274.6179724,
+    "ast_hash": "3fa6a55125bccbbbb7e4424dff929ab2",
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_conciliador.py": {
-    "mtime": 1796267060.097302,
-    "seen": 1796343993.7368014,
-    "ast_hash": "6df7abbf8370635041a463bf1b7f3dbf",
+    "mtime": 1796402683.0505023,
+    "seen": 1796407274.6179774,
+    "ast_hash": "eb94f91a760af69a0e62a8abd90ea884",
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_contrasena_propuesta.py": {
-    "mtime": 1796313258.2568114,
-    "seen": 1796343993.736805,
+    "mtime": 1796402683.0505023,
+    "seen": 1796407274.6179817,
     "ast_hash": "cfab11db88a9f237fa9081c2f88a2baa",
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_emision_automatica.py": {
-    "mtime": 1796267936.6504593,
-    "seen": 1796343993.7368085,
-    "ast_hash": "08e09c7aba365fe59c53fc1acda167f4",
+    "mtime": 1796402683.0505023,
+    "seen": 1796407274.6179857,
+    "ast_hash": "e46e6e1d56bd0da16fa2eade316a748d",
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_envio_contrasena.py": {
-    "mtime": 1796402120.425387,
-    "seen": 1796402238.133143,
-    "ast_hash": "e374ed5cbbe9ffe086838ed14a677a23",
+    "mtime": 1796402683.0505023,
+    "seen": 1796407274.6179898,
+    "ast_hash": "9ea8c69ecb346f3aa4a1c535c10755d6",
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_fecha_cheque.py": {
-    "mtime": 1796267060.1063032,
-    "seen": 1796343993.7368155,
-    "ast_hash": "ff6c68076d650487e0ec9be1a11d7ea4",
+    "mtime": 1796402683.0540855,
+    "seen": 1796407274.6179945,
+    "ast_hash": "13cf2c1fbd9d0bd565bbe3eeae86a352",
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_ocr_lectura.py": {
-    "mtime": 1796402105.4287052,
-    "seen": 1796402238.1331463,
+    "mtime": 1796402683.0550992,
+    "seen": 1796407274.6179986,
     "ast_hash": "064e03c279ffb5da66cead7d3eaa01ab",
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_proceso_correo.py": {
-    "mtime": 1796402105.4374015,
-    "seen": 1796402238.1331482,
+    "mtime": 1796402683.056458,
+    "seen": 1796407274.6180024,
     "ast_hash": "7dd0f301a9b594742300399d4933e99b",
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_seguridad_robot.py": {
-    "mtime": 1796402105.4300892,
-    "seen": 1796402238.1331496,
+    "mtime": 1796402683.057427,
+    "seen": 1796407274.618006,
     "ast_hash": "9918f75b6e4560c66558c35ba913c2ee",
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_stod_robot.py": {
-    "mtime": 1796267222.8678534,
-    "seen": 1796343993.7368317,
-    "ast_hash": "515d86d73f643562ccfd9d0931bc4f15",
+    "mtime": 1796402683.057427,
+    "seen": 1796407274.61801,
+    "ast_hash": "1ad4a638dde0a4f4a0591ecdc77bfbeb",
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_tarea_buzon.py": {
-    "mtime": 1796268438.7917545,
-    "seen": 1796343993.7368364,
-    "ast_hash": "8b506018e41a99b84a047da58ed2ae6c",
+    "mtime": 1796402683.0586755,
+    "seen": 1796407274.6180155,
+    "ast_hash": "859d9405cd82afb7425a6847e2284f45",
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_verificacion_facturas.py": {
-    "mtime": 1796313252.353256,
-    "seen": 1796343993.7368412,
-    "ast_hash": "41fa551e8528dc3e0c3cc0ec9b3953c4",
+    "mtime": 1796402683.0596771,
+    "seen": 1796407274.6180203,
+    "ast_hash": "36819c7c56b00896465bd4139793b758",
     "semantic_hash": ""
   },
   "tests/e2e/test_contrasenas_pestanas.py": {
-    "mtime": 1796399972.4723597,
-    "seen": 1796402238.1331673,
-    "ast_hash": "77ee4d9f9a9e3f936f186b95e91c8061",
+    "mtime": 1796406915.8646717,
+    "seen": 1796407274.618043,
+    "ast_hash": "74cf563b0ecdbffa92f7542bc5198366",
     "semantic_hash": ""
   },
   "tests/test_contrasenas_pestanas.py": {
-    "mtime": 1796341638.857916,
-    "seen": 1796343993.736913,
-    "ast_hash": "ea196dc5671142560f30047cd925c39d",
+    "mtime": 1796402683.0631537,
+    "seen": 1796407274.6180677,
+    "ast_hash": "2f18ca548078fa359db6a871d355dac4",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/_contrasena_stod.html": {
-    "mtime": 1796244253.5304878,
-    "seen": 1796343993.7370026,
-    "ast_hash": "f0ffb64d0a7731527ac740934972c703",
+    "mtime": 1796402682.9964504,
+    "seen": 1796407274.6181166,
+    "ast_hash": "0947b602c83164a3abe62386194d70c3",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/_modal_hoja.html": {
-    "mtime": 1796265749.1025643,
-    "seen": 1796343993.7370067,
-    "ast_hash": "e47839076f4c7ec19a7b67d33af7a928",
+    "mtime": 1796402682.997016,
+    "seen": 1796407274.618119,
+    "ast_hash": "b1f8318c37bfc2f710765f57cb622db4",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/_pestanas.html": {
-    "mtime": 1796244306.291191,
-    "seen": 1796343993.7370112,
+    "mtime": 1796402682.9980705,
+    "seen": 1796407274.6181214,
     "ast_hash": "83f4fc4455e2aef55964c92b60ad922b",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/_ventanas.html": {
-    "mtime": 1796330215.725165,
-    "seen": 1796343993.7370157,
-    "ast_hash": "3890eabd6f0b8f62edc9c2beb56bb485",
+    "mtime": 1796402682.9980705,
+    "seen": 1796407274.6181238,
+    "ast_hash": "4f42fa44dbeda854432be96110a1b659",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/anular.html": {
-    "mtime": 1796244253.7667325,
-    "seen": 1796343993.737021,
-    "ast_hash": "2950c25e2a4c87fb1cc1d26659d3494f",
+    "mtime": 1796402682.9980705,
+    "seen": 1796407274.6181269,
+    "ast_hash": "5315d57e1260d71697509de60c3efab9",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/autorizadores.html": {
-    "mtime": 1796399694.1368089,
-    "seen": 1796402238.133226,
-    "ast_hash": "5d0f5437eacb9ee4e43e19dd46481145",
+    "mtime": 1796406832.8395965,
+    "seen": 1796407274.6181295,
+    "ast_hash": "9c6c4572ad1548d0f8807ca1a780bada",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/cambiar_autorizador.html": {
-    "mtime": 1796244253.6461403,
-    "seen": 1796343993.7370286,
-    "ast_hash": "96ffd653e805de388208ebd11465fe31",
+    "mtime": 1796402682.9980705,
+    "seen": 1796407274.6181316,
+    "ast_hash": "c45f10715255490fd2ab03b3deca2b68",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/control.html": {
-    "mtime": 1796342120.841662,
-    "seen": 1796343993.737032,
+    "mtime": 1796402682.9980705,
+    "seen": 1796407274.6181338,
     "ast_hash": "176a9b9e0185fe9ab37d65e0fbf8db1c",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/correo_aviso_documentos_incompletos.html": {
-    "mtime": 1796402078.1061933,
-    "seen": 1796402238.1332312,
+    "mtime": 1796402682.9980705,
+    "seen": 1796407274.6181364,
     "ast_hash": "ebcc5631df9ecf3582ae44ddf0710ac4",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/correo_aviso_duplicados.html": {
-    "mtime": 1796402078.1061933,
-    "seen": 1796402238.1332328,
+    "mtime": 1796402682.9980705,
+    "seen": 1796407274.6181383,
     "ast_hash": "e52281d800e55c4b1b0b8b4cedb66691",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/correo_aviso_proveedor.html": {
-    "mtime": 1796402078.1061933,
-    "seen": 1796402238.1332345,
+    "mtime": 1796402682.9980705,
+    "seen": 1796407274.6181405,
     "ast_hash": "5016be81b396f3b154d0583cad78fb6c",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/correo_contrasena_proveedor.html": {
-    "mtime": 1796267618.5511317,
-    "seen": 1796343993.7370512,
-    "ast_hash": "37d3b5182fefe5b0e16050e2f6e75be9",
+    "mtime": 1796402683.002623,
+    "seen": 1796407274.6181424,
+    "ast_hash": "19e6f784a8580877b5ab04cf2b3e56c8",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/documentos.html": {
-    "mtime": 1796265749.1035504,
-    "seen": 1796343993.737065,
-    "ast_hash": "fb0e51738031e005a21f5b11681bac1c",
+    "mtime": 1796402683.005052,
+    "seen": 1796407274.618147,
+    "ast_hash": "54711a77d638b661208b3a2715855327",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/paquete_gerente.html": {
-    "mtime": 1796265826.4289067,
-    "seen": 1796343993.7370737,
-    "ast_hash": "0c4b845f0e876ebbf45e4911070f6515",
+    "mtime": 1796402683.0070553,
+    "seen": 1796407274.618151,
+    "ast_hash": "145868dde4735ad1014d62202b77e8d2",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/reporte.html": {
-    "mtime": 1796254986.0924606,
-    "seen": 1796343993.7370787,
+    "mtime": 1796402683.0070553,
+    "seen": 1796407274.6181533,
     "ast_hash": "f300abd71517bb02dc0fd89846491de2",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/templates/contrasenas/terceros.html": {
-    "mtime": 1796243669.0410216,
-    "seen": 1796343993.737083,
-    "ast_hash": "b4f8b0dffefeea1a656132881ee39a71",
+    "mtime": 1796402683.0086136,
+    "seen": 1796407274.618155,
+    "ast_hash": "24d9ca3dddb8e485421e506ce19bc55a",
     "semantic_hash": ""
   },
   "requirements-contrasenas.txt": {
-    "mtime": 1796266887.3264608,
-    "seen": 1796343993.7373812,
-    "ast_hash": "258324db1f9333d1ba767012e8a1f3a3",
+    "mtime": 1796405289.0560584,
+    "seen": 1796407274.6183414,
+    "ast_hash": "1448cc1312008ef3e5916b2d3db41742",
     "semantic_hash": ""
   },
   "specs/004-contrasenas-pantallas/spec.md": {
-    "mtime": 1796245048.1285307,
-    "seen": 1796343993.7374527,
+    "mtime": 1796402683.0467515,
+    "seen": 1796407274.6183865,
     "ast_hash": "c420619018bcb74633fde713a43eeb72",
     "semantic_hash": ""
   },
   "specs/005-contrasenas-robot/tasks.md": {
-    "mtime": 1796309650.2488174,
-    "seen": 1796343993.7374575,
-    "ast_hash": "7954e482e996cde499b8672072c33a27",
+    "mtime": 1796402683.0467515,
+    "seen": 1796407274.6183898,
+    "ast_hash": "af7225b91942437bf00b64b6da2a1944",
     "semantic_hash": ""
   },
   "specs/006-contrasenas-experiencia-prototipo/tasks.md": {
-    "mtime": 1796332061.0513322,
-    "seen": 1796343993.737461,
+    "mtime": 1796402683.0467515,
+    "seen": 1796407274.6183934,
     "ast_hash": "88a015f66cf28923851f6849cef2c5ea",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/static/logo_correo.png": {
-    "mtime": 1796267618.5898848,
-    "seen": 1796343993.7374704,
+    "mtime": 1796402682.9927337,
+    "seen": 1796407274.6184,
     "ast_hash": "fed6c28dad5c3feaeaa500d7b3d7116c",
+    "semantic_hash": ""
+  },
+  "requirements-contrasenas-base.txt": {
+    "mtime": 1796405289.0550518,
+    "seen": 1796407274.6183383,
+    "ast_hash": "bcaf12e3fc080cc6d3cdc82e33fc300e",
     "semantic_hash": ""
   }
 }

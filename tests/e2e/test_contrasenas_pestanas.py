@@ -50,6 +50,11 @@ def _pestanas(page: Page):
     return page.locator("ul.nav-tabs")
 
 
+def _gerente(page: Page, nombre: str, abierto: bool = False):
+    """La tarjeta del gerente por su encabezado: dentro, cada lista de gerentes los nombra a todos."""
+    return page.locator("details[open]" if abierto else "details").filter(has=page.locator("summary", has_text=nombre))
+
+
 def test_las_siete_pestanas_se_recorren_sin_errores(page: Page, servidor, errores_js, stod):
     entrar(page, servidor.url, "qa_super")
     page.goto(f"{servidor.url}/m/contrasenas/")
@@ -151,7 +156,7 @@ def test_autorizadores_asignar_desde_stod_y_quitar(page: Page, servidor, errores
     page.get_by_role("button", name="Asignar").click()
     expect(page.get_by_text("no es un autorizador activo en STOD")).to_be_visible()
 
-    page.locator("details", has_text="LUIS PAZ - VENTAS").locator("summary").click()   # tras el error vuelve plegado
+    _gerente(page, "LUIS PAZ - VENTAS").locator("summary").click()   # tras el error vuelve plegado
     page.get_by_role("button", name="Quitar a Persona QA Pestañas").click()
     page.locator("#modal-confirmar").get_by_role("button", name="Sí, quitar").click()
     expect(page.get_by_role("button", name="Quitar a Persona QA Pestañas")).to_have_count(0)
@@ -167,8 +172,8 @@ def test_autorizadores_buscar_gerente_y_desplegar_sus_personas(page: Page, servi
         db.session.commit()
     entrar(page, servidor.url, "qa_super")
     page.goto(f"{servidor.url}/m/contrasenas/autorizadores")
-    ana = page.locator("details", has_text="ANA LOPEZ - COMPRAS")
-    luis = page.locator("details", has_text="LUIS PAZ - VENTAS")
+    ana = _gerente(page, "ANA LOPEZ - COMPRAS")
+    luis = _gerente(page, "LUIS PAZ - VENTAS")
     expect(page.get_by_role("button", name="Quitar a QA Busca Uno")).to_be_hidden()   # plegado
     ana.locator("summary").click()
     expect(page.get_by_role("button", name="Quitar a QA Busca Uno")).to_be_visible()
@@ -218,3 +223,21 @@ def test_anular_exige_motivo_y_confirma(page: Page, servidor, errores_js, stod):
     page.locator("#modal-confirmar").get_by_role("button", name="Sí, anular").click()
     expect(page.get_by_text("Contraseña A-87927 anulada en STOD de pruebas")).to_be_visible()
     assert stod.grabador.llamadas == [("anular", 91234, "Prueba de aceptación QA", "ROBOT_STOD")]
+
+
+def test_autorizadores_cambiar_el_gerente_de_una_persona_desde_la_lista(page: Page, servidor, errores_js, stod):
+    from app.extensions import db
+    from app.modulos.contrasenas.models import Autorizador
+    with servidor.app.app_context():
+        Autorizador.query.filter(Autorizador.persona == "QA Lista").delete()
+        db.session.add(Autorizador(persona="QA Lista", gerente="ANA LOPEZ - COMPRAS"))
+        db.session.commit()
+    entrar(page, servidor.url, "qa_super")
+    page.goto(f"{servidor.url}/m/contrasenas/autorizadores")
+    _gerente(page, "ANA LOPEZ - COMPRAS").locator("summary").click()
+    lista = page.get_by_label("Gerente de QA Lista")
+    expect(lista).to_have_value("ANA LOPEZ - COMPRAS")
+    lista.select_option("LUIS PAZ - VENTAS")
+    page.locator("tr", has=lista).get_by_role("button", name="Guardar").click()
+    expect(page.get_by_text("Asignación actualizada.")).to_be_visible()
+    expect(_gerente(page, "LUIS PAZ - VENTAS", abierto=True).get_by_label("Gerente de QA Lista")).to_have_value("LUIS PAZ - VENTAS")

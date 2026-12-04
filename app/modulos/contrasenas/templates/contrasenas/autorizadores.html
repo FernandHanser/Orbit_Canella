@@ -2,6 +2,27 @@
 {% from "_macros.html" import encabezado %}
 {% block titulo %}Autorizadores · Contraseñas de pago{% endblock %}
 {% block encabezado %}{{ encabezado("Contraseñas de pago", "Automatizaciones", "Configuración · qué gerente autoriza las OC de cada persona") }}{% endblock %}
+{#- Gerente con valor ya puesto: lista desplegable con todos los activos de STOD (un campo con sugerencias solo
+    mostraría los que coinciden con lo escrito). Sin STOD queda el campo de texto. -#}
+{% macro elegir_gerente(gerentes, actual, etiqueta, conservar=False) %}
+  {% set buscado = (actual or "")|trim|upper %}
+  {% set ns = namespace(esta=False) %}
+  {% for empresa, nombres in gerentes %}{% for n in nombres %}{% if n|upper == buscado %}{% set ns.esta = True %}{% endif %}{% endfor %}{% endfor %}
+  {% if gerentes %}
+    <select class="form-select form-select-sm w-auto flex-grow-1" name="gerente" aria-label="{{ etiqueta }}" required>
+      <option value="" {% if not ns.esta and not (conservar and actual) %}selected{% endif %}>Elija el gerente…</option>
+      {% if conservar and actual and not ns.esta %}<option value="{{ actual }}" selected>{{ actual }} (no activo en STOD)</option>{% endif %}
+      {% for empresa, nombres in gerentes %}
+        <optgroup label="{{ empresa }}">
+          {% for n in nombres %}<option value="{{ n }}" {% if n|upper == buscado %}selected{% endif %}>{{ n }}</option>{% endfor %}
+        </optgroup>
+      {% endfor %}
+    </select>
+  {% else %}
+    <input class="form-control form-control-sm w-auto flex-grow-1" name="gerente" value="{{ actual or '' }}" list="gerentes-stod"
+           aria-label="{{ etiqueta }}" maxlength="200" required autocomplete="off">
+  {% endif %}
+{% endmacro %}
 {% block contenido %}
 {% include "contrasenas/_pestanas.html" %}
 
@@ -90,8 +111,7 @@
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   <input class="form-control form-control-sm w-auto flex-grow-1" name="persona" value="{{ m.persona }}"
                          aria-label="Persona" maxlength="100" required>
-                  <input class="form-control form-control-sm w-auto flex-grow-1" name="gerente" value="{{ m.gerente }}"
-                         list="gerentes-stod" aria-label="Gerente de {{ m.persona }}" maxlength="200" required autocomplete="off">
+                  {{ elegir_gerente(gerentes, m.gerente, "Gerente de " ~ m.persona, conservar=True) }}
                   <button type="submit" class="btn btn-sm">Guardar</button>
                 </form>
               </td>
@@ -138,8 +158,7 @@
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="pestana" value="nuevos">
                 <input class="form-control form-control-sm w-auto" name="persona" value="{{ n.nombre }}" aria-label="Persona" required>
-                <input class="form-control form-control-sm w-auto" name="gerente" value="{{ n.sugerido or '' }}" list="gerentes-stod"
-                       aria-label="Gerente de {{ n.nombre }}" required autocomplete="off">
+                {{ elegir_gerente(gerentes, n.sugerido, "Gerente de " ~ n.nombre) }}
                 <button type="submit" class="btn btn-sm btn-primary">Registrar</button>
               </form>
               <form method="post" action="{{ url_for('contrasenas.empleado_rechazar') }}" class="mt-2"

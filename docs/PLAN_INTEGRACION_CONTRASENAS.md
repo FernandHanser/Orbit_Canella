@@ -373,3 +373,8 @@ los que coinciden. Sin JavaScript, el botón «Buscar» filtra en el servidor (`
 editar, quitar una persona o cambiar de gerente, el gerente tocado queda abierto (`?abrir=`). Pruebas:
 `test_buscar_filtra_por_gerente_o_persona_sin_tildes_y_despliega`, `test_tras_guardar_queda_desplegado_el_gerente_tocado`
 y la e2e `test_autorizadores_buscar_gerente_y_desplegar_sus_personas`.
+
+**Gerente de una lista (04/12/2026).** En «Empleados nuevos por asignar» y en cada persona de «Personas por gerente»,
+el gerente se elige de una lista desplegable con todos los autorizadores activos de STOD agrupados por empresa: viene
+puesto el sugerido por STOD (o el que ya tiene la persona) y se puede cambiar por cualquier otro. Un gerente que ya no
+está activo se conserva y se marca «(no activo en STOD)». Sin respuesta de STOD vuelve el campo de texto.
