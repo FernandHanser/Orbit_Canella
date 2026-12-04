@@ -94,7 +94,7 @@ def _pascua(anio):
 
 
 _FERIADOS_FIJOS = {(1, 1): "Año Nuevo", (5, 1): "Día del Trabajo", (6, 30): "Día del Ejército",
-                   (9, 15): "Día de la Independencia", (10, 20): "Día de la Revolución",
+                   (8, 15): "Virgen de la Asunción (Ciudad de Guatemala)", (9, 15): "Día de la Independencia", (10, 20): "Día de la Revolución",
                    (11, 1): "Día de Todos los Santos", (12, 24): "Nochebuena (medio día)",
                    (12, 25): "Navidad", (12, 31): "Fin de año (medio día)"}
 

@@ -29,6 +29,8 @@ def test_viernes_de_pago(recibido, dias, esperado):
 @pytest.mark.parametrize("fecha, nombre", [
     (date(2026, 12, 25), "Navidad"), (date(2026, 4, 3), "Semana Santa"), (date(2027, 3, 26), "Semana Santa"),
     (date(2026, 9, 15), "Día de la Independencia"), (date(2026, 12, 18), None),
+    (date(2031, 8, 15), "Virgen de la Asunción (Ciudad de Guatemala)"),   # viernes
+
 ])
 def test_feriados(fecha, nombre):
     assert cs.feriado(fecha) == nombre
