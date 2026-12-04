@@ -1184,6 +1184,44 @@ def test_empleados_nuevos_agrupa_variantes_y_sugiere_gerente(app, administra):
         ("CAJA 2 LUBE SHOP MOTUL", [1, 2], "ANA LOPEZ - COMPRAS", True), ("Julissa Gomez", [3], None, False)]
 
 
+def _opciones(html: str, etiqueta: str) -> tuple[list[str], str | None]:
+    """Opciones y la elegida del desplegable de gerente con ese aria-label."""
+    bloque = html.split(f'aria-label="{etiqueta}"')[1].split("</select>")[0]
+    opciones = re.findall(r'<option value="([^"]*)"', bloque)
+    elegida = re.search(r'<option value="([^"]*)"\s+selected', bloque)
+    return opciones, elegida.group(1) if elegida else None
+
+
+def test_el_gerente_se_elige_de_la_lista_completa_con_el_sugerido_ya_puesto(app, administra):
+    propuesta = {"encabezado": {"id_empresa": 1, "realizado_por": "CAJA 2 LUBE", "autorizador_codigo": 15,
+                                "autorizador_nombre": "ana lopez - compras"}, "alertas": [], "lineas": []}
+    _detallada(ident=1, estado_contrasena="PENDIENTE", validacion=None, propuesta=json.dumps(propuesta))
+    propuesta["encabezado"] = {"id_empresa": 1, "realizado_por": "Sin Sugerido"}
+    _detallada(ident=2, estado_contrasena="PENDIENTE", validacion=None, propuesta=json.dumps(propuesta))
+    html = administra.get(f"{AUTORIZADORES}?pestana=nuevos").get_data(as_text=True)
+    opciones, elegida = _opciones(html, "Gerente de CAJA 2 LUBE")
+    assert opciones == ["", "ANA LOPEZ - COMPRAS", "LUIS PAZ - VENTAS"] and elegida == "ANA LOPEZ - COMPRAS"
+    assert _opciones(html, "Gerente de Sin Sugerido") == (["", "ANA LOPEZ - COMPRAS", "LUIS PAZ - VENTAS"], "")
+
+
+def test_al_editar_se_puede_cambiar_de_gerente_o_conservar_uno_que_ya_no_esta_activo(app, administra):
+    db.session.add_all([Autorizador(persona="A", gerente="LUIS PAZ - VENTAS"),
+                        Autorizador(persona="B", gerente="GERENTE YA DADO DE BAJA")])
+    db.session.commit()
+    html = administra.get(AUTORIZADORES).get_data(as_text=True)
+    assert _opciones(html, "Gerente de A") == (["", "ANA LOPEZ - COMPRAS", "LUIS PAZ - VENTAS"], "LUIS PAZ - VENTAS")
+    opciones, elegida = _opciones(html, "Gerente de B")
+    assert elegida == "GERENTE YA DADO DE BAJA" and "(no activo en STOD)" in html and "ANA LOPEZ - COMPRAS" in opciones
+
+
+def test_sin_stod_el_gerente_se_escribe_a_mano(app, entrar_como, monkeypatch):
+    monkeypatch.setattr(views, "fuente_stod", lambda: StodGerentes(caido=True))
+    db.session.add(Autorizador(persona="A", gerente="LUIS PAZ - VENTAS"))
+    db.session.commit()
+    html = entrar_como(_con_nivel("administra", "jefa_sin_lista")).get(AUTORIZADORES).get_data(as_text=True)
+    assert "<select" not in html.split("Personas por gerente")[1] and 'value="LUIS PAZ - VENTAS" list="gerentes-stod"' in html
+
+
 def test_nombre_del_empleado_sin_correo_ni_area():
     assert reglas.nombre_empleado("SER - CORP - Julissa Gomez - kperez @ejemplo .test") == "Julissa Gomez"
     assert reglas.nombre_empleado("YAMAHA TALLER - Daniel") == "YAMAHA TALLER - Daniel"
