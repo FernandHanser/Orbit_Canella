@@ -607,10 +607,15 @@ def _numero_de_autorizacion(texto: str) -> str | None:
 
     SOLO se acepta si ese número también está escrito en la factura: una letra mal leída en los bloques 2-3
     da otro número válido sin ninguna alerta (Globustek #5343: 64B9 leído 6489 -> 1686718818 en lugar de
-    1689864546). Si no está escrito, devuelve None y la hoja se marca para revisar."""
+    1689864546). Si no está escrito, devuelve None y la hoja se marca para revisar.
+
+    También vale escrito pegado a su propia serie ("7140976503F4B3E06", Accesorios Ilimitados/INFILE): si la serie
+    empieza con un dígito, el número no queda suelto; número y serie salen de la misma autorización y se confirman."""
     for m in re.finditer(RE_AUTORIZACION_FEL, texto, re.IGNORECASE):
         numero = str(int(m.group(1) + m.group(2), 16))
-        if _escrito_en(texto, numero):
+        serie = m.group(0).split('-')[0][-8:]
+        if _escrito_en(texto, numero) or re.search(r'(?<![0-9])' + numero + re.escape(serie) + r'(?![0-9A-Z])',
+                                                   texto, re.IGNORECASE):
             return numero
     return None
 

@@ -269,6 +269,22 @@ class TestNumerosDeOcYFactura:
     def test_sin_numero_de_autorizacion(self):
         assert ocr._numero_de_autorizacion("Factura 123") is None
 
+    @pytest.mark.parametrize("autorizacion, numero", [
+        ("3F4B3E06-2A90-43F2-B80B-A06A698B0ECF", "714097650"),
+        ("76E9ECFF-68A2-43EC-8256-230CF45D8D45", "1755464684"),
+    ])
+    def test_numero_pegado_a_su_serie_que_empieza_con_digito(self, autorizacion, numero):
+        # Accesorios Ilimitados (INFILE): el texto del PDF pega el número a la serie ("7140976503F4B3E06") y la
+        # etiqueta "No.:" queda vacía; la primera regla toma la patente ("NO. 81299")
+        serie = autorizacion[:8]
+        texto = (f"ZONA 4{autorizacion} CUATRO MIL QUETZALES Fecha Certificación:2026-12-04T10:12:10-06:00 "
+                 f"{numero}{serie} 325619NIT: 40029352 No.:Serie: PATENTE DE COMERCIO NO. 81299-487.79")
+        assert ocr._numero_de_autorizacion(texto) == numero
+
+    def test_numero_pegado_a_otra_serie_no_se_acepta(self):
+        texto = "ZONA 43F4B3E06-2A90-43F2-B80B-A06A698B0ECF 7140976503F4B3E07 No.:Serie:"
+        assert ocr._numero_de_autorizacion(texto) is None
+
     def test_primer_bloque_mal_leido_con_el_numero_escrito(self):
         # #5342 Novex escaneada: "1B5B9639" se leyó "1B8589639"; el número sí está escrito en la factura
         texto = "N? 1810581149 No. Autorización: 1B8589639-6BEB-469D-911F-AC27CC818D6E EMISOR"
