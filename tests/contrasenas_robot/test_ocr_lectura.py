@@ -476,3 +476,40 @@ class TestSegundaLecturaFel:
         original = "Serie:98B2C4C9 No.3397403065 Autorización:98B2C4C9-CA80-4189-8854-ECED7588B3D3"
         relectura = "Serie 9BB2C4C9 No.3397403065 Autorizacion 9BB2C4C9-CA80 41B9-8854-ECED7588B303"
         assert ocr._leer_serie_dte(f"{original} {relectura}", "3397403065") == ("9BB2C4C9", True)
+
+
+class TestParejasOcFacturaIntercaladas:
+    """Accesorios Ilimitados manda un solo PDF con las parejas OC, factura, OC, factura… y sus facturas no nombran
+    la OC. Varias OC tienen el mismo total, así que tampoco se pueden unir por monto: manda el orden de las hojas."""
+    PAREJAS = [("44021927", "4,500.00", "3F4B3E06-2A90-43F2-B80B-A06A698B0ECF", "714097650"),
+               ("44022249", "2,200.00", "1AB66907-EA69-4C2D-A498-75D8925E8D56", "3932769325"),
+               ("44022335", "4,500.00", "B43A9F60-71F6-416F-A0B3-B6EB607BA28D", "1911964015")]
+
+    @staticmethod
+    def _oc(oc, total):
+        return (f"Canella, S.A. Orden de compra número: {oc} Código de Proveedor: P000007 NIT: 4002935-2 "
+                f"Nombre: ACCESORIOS ILIMITADOS SA TOTAL GTQ {total}")
+
+    @staticmethod
+    def _factura(autorizacion, numero, total):
+        return (f"DATOS DEL COMPRADOR Factura Cambiaria Documento Tributario Electrónico CANELLA, S.A. ZONA 4{autorizacion} "
+                f"Fecha Certificación:2026-12-04T10:12:10-06:00 {numero}{autorizacion[:8]} 325619NIT: 40029352 No.:Serie: "
+                f"TOTAL: Q. {total} FEL PATENTE DE COMERCIO NO. 81299-487.79")
+
+    def test_cada_factura_va_con_la_oc_de_la_hoja_anterior(self, bd, monkeypatch):
+        hojas = []
+        for oc, total, autorizacion, numero in self.PAREJAS:
+            hojas += [self._oc(oc, total), self._factura(autorizacion, numero, total)]
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: hojas)
+        metadata = ocr.extract_metadata_from_documents(["C:/t/FACTURAS 04-12.pdf"])
+        asignadas = {f["referencia"]: f["orden_compra"] for f in metadata["FacturasIndividuales"]}
+        assert asignadas == {numero: oc for oc, _, _, numero in self.PAREJAS}
+
+    def test_sin_parejas_completas_no_se_usa_el_orden(self, bd, monkeypatch):
+        # Dos OC y una sola factura: el orden de las hojas no prueba nada y ambas OC tienen el mismo total
+        oc1, _, aut1, num1 = self.PAREJAS[0]
+        oc3 = self.PAREJAS[2][0]
+        hojas = [self._oc(oc3, "4,500.00"), self._oc(oc1, "4,500.00"), self._factura(aut1, num1, "4,500.00")]
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: hojas)
+        metadata = ocr.extract_metadata_from_documents(["C:/t/FACTURAS.pdf"])
+        assert [f["vinculo"] for f in metadata["FacturasIndividuales"]] == ["global"]
