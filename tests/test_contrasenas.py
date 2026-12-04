@@ -1219,7 +1219,18 @@ def test_sin_stod_el_gerente_se_escribe_a_mano(app, entrar_como, monkeypatch):
     db.session.add(Autorizador(persona="A", gerente="LUIS PAZ - VENTAS"))
     db.session.commit()
     html = entrar_como(_con_nivel("administra", "jefa_sin_lista")).get(AUTORIZADORES).get_data(as_text=True)
-    assert "<select" not in html.split("Personas por gerente")[1] and 'value="LUIS PAZ - VENTAS" list="gerentes-stod"' in html
+    assert "<select" not in html.split("Personas por gerente")[1] and 'name="gerente" value="LUIS PAZ - VENTAS"' in html
+
+
+def test_asignar_y_cambiar_de_gerente_usan_la_misma_lista_desplegable(app, administra):
+    db.session.add(Autorizador(persona="A", gerente="ANA LOPEZ - COMPRAS"))
+    db.session.commit()
+    html = administra.get(AUTORIZADORES).get_data(as_text=True)
+    assert "<datalist" not in html and 'list="' not in html
+    asignar = html.split('id="a-gerente"')[1].split("</select>")[0]
+    assert re.findall(r'<option value="([^"]*)"', asignar) == ["", "ANA LOPEZ - COMPRAS", "LUIS PAZ - VENTAS"]
+    cambiar = html.split('aria-label="Nuevo gerente para las personas de ANA LOPEZ - COMPRAS"')[1].split("</select>")[0]
+    assert "Cambiar a otro gerente…" in cambiar and 'value="ANA LOPEZ - COMPRAS" disabled' in cambiar
 
 
 def test_nombre_del_empleado_sin_correo_ni_area():

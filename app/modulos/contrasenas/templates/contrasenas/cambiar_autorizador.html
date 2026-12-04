@@ -35,7 +35,7 @@
           <input type="hidden" name="anterior" value="{{ r.Autorizador }} - {{ (r.AutorizadorNombre or '')|trim }}">
           <label class="form-label" for="c-aut-{{ r.Contrasena }}">Nuevo autorizador</label>
           <select class="form-select mb-3" id="c-aut-{{ r.Contrasena }}" name="autorizador" required>
-            <option value="">Elija…</option>
+            <option value="">Elija el gerente…</option>
             {% for a in r.autorizadores %}
               <option value="{{ a.Autorizador }}"{% if a.Autorizador == r.Autorizador %} disabled{% endif %}>{{ a.Nombre }}</option>
             {% endfor %}

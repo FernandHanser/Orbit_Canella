@@ -2,33 +2,32 @@
 {% from "_macros.html" import encabezado %}
 {% block titulo %}Autorizadores · Contraseñas de pago{% endblock %}
 {% block encabezado %}{{ encabezado("Contraseñas de pago", "Automatizaciones", "Configuración · qué gerente autoriza las OC de cada persona") }}{% endblock %}
-{#- Gerente con valor ya puesto: lista desplegable con todos los activos de STOD (un campo con sugerencias solo
-    mostraría los que coinciden con lo escrito). Sin STOD queda el campo de texto. -#}
-{% macro elegir_gerente(gerentes, actual, etiqueta, conservar=False) %}
+{#- Gerente de STOD: siempre una lista desplegable con todos los activos por empresa (un campo con sugerencias solo
+    muestra los que coinciden con lo escrito). ``conservar`` deja elegido uno que ya no está activo; ``excluir`` lo
+    muestra sin poder elegirlo (el gerente actual al cambiar). Sin STOD queda un campo de texto. -#}
+{% macro elegir_gerente(gerentes, actual=None, etiqueta=None, conservar=False, nombre="gerente", id=None, chico=True, excluir=None, texto="Elija el gerente…") %}
   {% set buscado = (actual or "")|trim|upper %}
   {% set ns = namespace(esta=False) %}
   {% for empresa, nombres in gerentes %}{% for n in nombres %}{% if n|upper == buscado %}{% set ns.esta = True %}{% endif %}{% endfor %}{% endfor %}
   {% if gerentes %}
-    <select class="form-select form-select-sm w-auto flex-grow-1" name="gerente" aria-label="{{ etiqueta }}" required>
-      <option value="" {% if not ns.esta and not (conservar and actual) %}selected{% endif %}>Elija el gerente…</option>
+    <select class="form-select{% if chico %} form-select-sm w-auto flex-grow-1{% endif %}" name="{{ nombre }}"
+            {% if id %}id="{{ id }}"{% endif %} {% if etiqueta %}aria-label="{{ etiqueta }}"{% endif %} required>
+      <option value="" {% if not ns.esta and not (conservar and actual) %}selected{% endif %}>{{ texto }}</option>
       {% if conservar and actual and not ns.esta %}<option value="{{ actual }}" selected>{{ actual }} (no activo en STOD)</option>{% endif %}
       {% for empresa, nombres in gerentes %}
         <optgroup label="{{ empresa }}">
-          {% for n in nombres %}<option value="{{ n }}" {% if n|upper == buscado %}selected{% endif %}>{{ n }}</option>{% endfor %}
+          {% for n in nombres %}<option value="{{ n }}"{% if n|upper == buscado %} selected{% endif %}{% if excluir and n|upper == excluir|trim|upper %} disabled{% endif %}>{{ n }}</option>{% endfor %}
         </optgroup>
       {% endfor %}
     </select>
   {% else %}
-    <input class="form-control form-control-sm w-auto flex-grow-1" name="gerente" value="{{ actual or '' }}" list="gerentes-stod"
-           aria-label="{{ etiqueta }}" maxlength="200" required autocomplete="off">
+    <input class="form-control{% if chico %} form-control-sm w-auto flex-grow-1{% endif %}" name="{{ nombre }}" value="{{ actual or '' }}"
+           {% if id %}id="{{ id }}"{% endif %} {% if etiqueta %}aria-label="{{ etiqueta }}"{% endif %}
+           placeholder="{{ texto }}" maxlength="200" required autocomplete="off">
   {% endif %}
 {% endmacro %}
 {% block contenido %}
 {% include "contrasenas/_pestanas.html" %}
-
-<datalist id="gerentes-stod">
-  {% for empresa, nombres in gerentes %}{% for n in nombres %}<option value="{{ n }}">{{ empresa }}</option>{% endfor %}{% endfor %}
-</datalist>
 
 {% if sin_stod %}
 <div class="alert alert-warning" role="status">
@@ -56,7 +55,7 @@
     </div>
     <div class="col-sm-5">
       <label class="form-label" for="a-gerente">Gerente autorizador en STOD</label>
-      <input class="form-control" id="a-gerente" name="gerente" list="gerentes-stod" required maxlength="200" autocomplete="off">
+      {{ elegir_gerente(gerentes, id="a-gerente", chico=False) }}
     </div>
     <div class="col-sm-2"><button type="submit" class="btn btn-primary w-100">Asignar</button></div>
   </form>
@@ -88,8 +87,8 @@
       <form method="post" action="{{ url_for('contrasenas.gerente_cambiar') }}" class="d-flex gap-1">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="anterior" value="{{ gerente }}">
-        <input class="form-control form-control-sm" name="nuevo" list="gerentes-stod" placeholder="Cambiar a otro gerente…"
-               aria-label="Nuevo gerente para las personas de {{ gerente }}" required autocomplete="off">
+        {{ elegir_gerente(gerentes, etiqueta="Nuevo gerente para las personas de " ~ gerente, nombre="nuevo", excluir=gerente,
+                          texto="Cambiar a otro gerente…") }}
         <button type="submit" class="btn btn-sm">Cambiar</button>
       </form>
       <form method="post" action="{{ url_for('contrasenas.gerente_quitar') }}"
