@@ -72,7 +72,7 @@ def _evento(texto: str, evento: str, s: Solicitud, **datos) -> None:
     log.info(texto, extra={"evento": f"contrasenas.solicitud.{evento}", "datos": {"solicitud_id": s.id, **datos}})
 
 
-def rechazar_solicitud(s: Solicitud, motivo: str, stod) -> bool:
+def rechazar_solicitud(s: Solicitud, motivo: str | None, stod) -> bool:
     """Rechaza una solicitud pendiente (sin commit) y libera sus facturas para que el proveedor pueda reenviarlas.
     No toca STOD ni avisa al proveedor. Devuelve False si ya no estaba pendiente."""
     if not _pasar(s, "RECHAZADA"):
@@ -85,7 +85,7 @@ def rechazar_solicitud(s: Solicitud, motivo: str, stod) -> bool:
     validacion.update(_registro(s, motivo))
     _guardar(s, validacion)
     s.estado = "Rechazada"
-    s.motivo = f"Rechazada al validar: {motivo}"[:255]
+    s.motivo = (f"Rechazada al validar: {motivo}" if motivo else "Rechazada al validar.")[:255]
     return True
 
 
@@ -264,15 +264,12 @@ def _recalcular(s: Solicitud, stod) -> None:
 
 
 def _rechazar(s: Solicitud, stod) -> None:
-    motivo = (request.form.get("motivo") or "").strip()[:250]
-    if not motivo:
-        flash("Escriba el motivo del rechazo.", "danger")
-        return
-    if not rechazar_solicitud(s, motivo, stod):
+    """Basta el botón (con su confirmación): Tesorería pidió no escribir motivo; quién y cuándo quedan registrados."""
+    if not rechazar_solicitud(s, None, stod):
         flash("Esta contraseña ya no se puede modificar.", "danger")
         return
     db.session.commit()
-    _evento("Solicitud rechazada", "rechazada", s, motivo=motivo)
+    _evento("Solicitud rechazada", "rechazada", s)
     flash("Contraseña rechazada. Sus facturas quedaron liberadas para un nuevo envío.", "success")
 
 
