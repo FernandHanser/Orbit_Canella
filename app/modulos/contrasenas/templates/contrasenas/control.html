@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% from "_macros.html" import encabezado %}
+{% block titulo %}Control de correos · Contraseñas de pago{% endblock %}
+{% block encabezado %}{{ encabezado("Contraseñas de pago", "Automatizaciones", "Control mensual de los correos recibidos") }}{% endblock %}
+{% block contenido %}
+{% include "contrasenas/_pestanas.html" %}
+{% set colores = {"ok": "green", "mixto": "yellow", "mal": "red", "vacio": "secondary"} %}
+{% set nombre_filtro = {"Aceptado": "aceptados", "Rechazado": "rechazados", "Mixto": "aceptados y rechazados"} %}
+
+<form method="get" class="d-flex flex-wrap align-items-center gap-2 mb-3">
+  <a class="btn btn-icon" href="{{ url_for('contrasenas.control_correos', mes=c.anterior) }}" aria-label="Mes anterior"><i class="ti ti-chevron-left"></i></a>
+  <label class="form-label m-0" for="f-mes">Mes</label>
+  <input class="form-control w-auto" type="month" id="f-mes" name="mes" value="{{ c.mes_valor }}" data-enviar-al-cambiar>
+  <a class="btn btn-icon" href="{{ url_for('contrasenas.control_correos', mes=c.siguiente) }}" aria-label="Mes siguiente"><i class="ti ti-chevron-right"></i></a>
+  <button type="submit" class="btn btn-primary">Ver</button>
+</form>
+
+{# Cada tarjeta filtra la tabla del día; siempre cuentan todos los correos del día (como el prototipo). #}
+<div class="row row-cards mb-3">
+  {% for clave, texto, color, n in ((None, "Correos recibidos el " ~ c.fecha_dia.strftime("%d/%m/%Y"), "blue", c.total),
+                                     ("Aceptado", "Aceptados", "green", c.resumen.Aceptado),
+                                     ("Rechazado", "Rechazados", "red", c.resumen.Rechazado),
+                                     ("Mixto", "Aceptados y rechazados", "yellow", c.resumen.Mixto)) %}
+    {% set activa = c.estado == clave %}
+    <div class="col-sm-6 col-lg-3">
+      <a class="card card-sm card-link{% if activa %} border-primary border-2{% endif %}"
+         href="{{ url_for('contrasenas.control_correos', mes=c.mes_valor, dia=c.dia, estado=clave) }}"
+         {% if activa %}aria-current="true"{% endif %}>
+        <div class="card-body">
+          <div class="subheader">{{ texto }}</div>
+          <div class="h1 mb-0 text-{{ color }}">{{ n }}</div>
+        </div>
+      </a>
+    </div>
+  {% endfor %}
+</div>
+
+<div class="row row-cards">
+  <div class="col-lg-8">
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title">Correos del {{ c.fecha_dia.strftime("%d/%m/%Y") }}{% if c.estado %} · {{ nombre_filtro[c.estado] }}{% endif %}</h3>
+        {% if c.estado %}<div class="card-actions"><a href="{{ url_for('contrasenas.control_correos', mes=c.mes_valor, dia=c.dia) }}">Ver todos</a></div>{% endif %}
+      </div>
+      <div class="table-responsive">
+        <table class="table table-vcenter card-table">
+          <thead><tr><th>Hora</th><th>Correo</th><th>Contraseñas</th><th>Estatus</th><th>Solicitudes</th></tr></thead>
+          <tbody>
+            {% for correo in c.correos_dia %}
+              {% set aceptadas = correo.registros|selectattr("estado", "equalto", "Aceptada")|list|length %}
+              {% set rechazadas = correo.registros|length - aceptadas %}
+              <tr>
+                <td class="text-nowrap">{{ correo.fecha.strftime("%H:%M") }}</td>
+                <td class="small">{{ correo.remitente }}<div class="text-secondary text-truncate" style="max-width: 24rem" title="{{ correo.asunto }}">{{ correo.asunto }}</div></td>
+                <td class="small text-nowrap">
+                  {% if aceptadas %}{{ aceptadas }} aceptada{{ "s" if aceptadas > 1 }}{% endif %}{% if aceptadas and rechazadas %} · {% endif %}{% if rechazadas %}{{ rechazadas }} rechazada{{ "s" if rechazadas > 1 }}{% endif %}
+                </td>
+                <td>
+                  {% set colorc = {"Aceptado": "green", "Rechazado": "red", "Mixto": "yellow"}[correo.estado] %}
+                  <span class="badge bg-{{ colorc }}-lt">{{ "Aceptado y rechazado" if correo.estado == "Mixto" else correo.estado }}</span>
+                </td>
+                <td class="small">
+                  {% for r in correo.registros %}
+                    <a href="{{ url_for('contrasenas.detalle', solicitud_id=r.id, volver=request.full_path) }}" class="d-block">
+                      {{ r.estado }}{% if r.oc %} · OC {{ r.oc }}{% endif %}
+                    </a>
+                    <a class="small" href="{{ url_for('contrasenas.documentos_solicitud', solicitud_id=r.id, volver=request.full_path) }}">Documentos</a>
+                  {% endfor %}
+                </td>
+              </tr>
+            {% else %}
+              <tr><td colspan="5" class="text-center text-secondary py-4">
+                {{ "No hay correos " ~ nombre_filtro[c.estado] ~ " este día." if c.estado else "No se recibieron correos este día." }}
+              </td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title">{{ c.titulo_mes }}</h3></div>
+      <div class="card-body">
+        <table class="table table-sm text-center mb-3">
+          <thead><tr>{% for d in "LMXJVSD" %}<th class="text-secondary">{{ d }}</th>{% endfor %}</tr></thead>
+          <tbody>
+            {% for semana in c.semanas %}
+              <tr>
+                {% for d, color, n in semana %}
+                  <td class="p-1">
+                    {% if not d %}
+                    {% elif color == "futuro" %}<span class="d-block rounded py-1 text-secondary opacity-50">{{ d }}</span>
+                    {% else %}
+                      <a href="{{ url_for('contrasenas.control_correos', mes=c.mes_valor, dia=d, estado=c.estado) }}"
+                         class="d-block rounded py-1 fw-bold text-decoration-none bg-{{ colores[color] }}-lt{% if d == c.dia %} border border-2 border-primary{% endif %}"
+                         title="{{ n }} correo{{ 's' if n != 1 }}" aria-label="Día {{ d }}, {{ n }} correo{{ 's' if n != 1 }}"
+                         {% if d == c.dia %}aria-current="date"{% endif %}>
+                        {{ d }}{% if n %}<sup class="ms-1 small">{{ n }}</sup>{% endif %}
+                      </a>
+                    {% endif %}
+                  </td>
+                {% endfor %}
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        <div class="small text-secondary">
+          <div><span class="badge bg-green-lt me-2">&nbsp;</span>Todos aceptados</div>
+          <div><span class="badge bg-yellow-lt me-2">&nbsp;</span>Aceptados y rechazados</div>
+          <div><span class="badge bg-red-lt me-2">&nbsp;</span>Todos rechazados</div>
+          <div><span class="badge bg-secondary-lt me-2">&nbsp;</span>Sin correos / futuro</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('contrasenas.static', filename='contrasenas.js') }}"></script>{% endblock %}

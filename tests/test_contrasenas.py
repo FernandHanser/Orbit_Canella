@@ -2,6 +2,7 @@
 
 Nunca se conectan a STOD, a la base compartida ni a la carpeta de red: SQLite temporal y STOD simulado.
 """
+import io
 import json
 import logging
 import re
@@ -9,19 +10,38 @@ from datetime import date, datetime
 from types import SimpleNamespace
 
 import pytest
+from flask import current_app
 from flask_migrate import downgrade, upgrade
 from sqlalchemy import inspect, text
 
 from app.core.logs import buscar_logs
 from app.extensions import db
-from app.modulos.contrasenas import configuracion, consulta, reglas, views
+from app.modulos.contrasenas import configuracion, consulta, documentos, reglas, views
 from app.modulos.contrasenas.stod import StodNoDisponible, StodPruebas
-from app.modulos.contrasenas.models import Solicitud
+from app.modulos.contrasenas.models import (AnulacionContrasena, Autorizador, CambioAutorizador, ProveedorTercero,
+                                           Solicitud)
+from app.modulos.contrasenas.stod_escritura import EscrituraBloqueada
 
 from .conftest import contar_consultas, crear_usuario
 from .test_migraciones import app_vacia  # noqa: F401  (hub sin tablas: las crean las migraciones)
 
 INICIO = "/m/contrasenas/"
+
+
+@pytest.fixture(autouse=True)
+def sin_stod_real(monkeypatch):
+    """El .env se carga al iniciar el hub: sin esto, una prueba podría conectarse a STOD de pruebas con
+    credenciales reales y escribir (el 02/12/2026 una prueba anuló así la contraseña VE-3342)."""
+    import os
+    from app.modulos.contrasenas import crystal, stod as stod_mod, stod_escritura
+    for nombre in [n for n in os.environ if n.startswith(("CONTRASENAS_STOD_", "CONTRASENAS_CRYSTAL_"))]:
+        monkeypatch.delenv(nombre)
+
+    def prohibido(*_a, **_k):
+        raise AssertionError("Una prueba intentó conectarse a STOD de verdad.")
+    monkeypatch.setattr(stod_mod, "_conectar_pyodbc", prohibido)
+    monkeypatch.setattr(stod_escritura, "_conectar_pyodbc", prohibido)
+    monkeypatch.setattr(crystal, "_ejecutar_programa", prohibido)
 TABLA = "CONTRASENAS_SOLICITUDES"
 REVISION_ANTERIOR = "c2e8b5a41f07"
 
@@ -790,8 +810,10 @@ def test_ninguna_ruta_acepta_cambios(app, tesoreria, stod_vista):
     for ruta in (INICIO, url):
         for metodo in ("post", "put", "patch", "delete"):
             assert getattr(tesoreria, metodo)(ruta).status_code == 405, (metodo, ruta)
-    reglas_del_modulo = [r for r in app.url_map.iter_rules() if r.endpoint.startswith("contrasenas.")]
-    assert reglas_del_modulo and all(r.methods <= {"GET", "HEAD", "OPTIONS"} for r in reglas_del_modulo)
+    # Las pantallas de consulta nunca aceptan cambios; solo la configuración (con nivel Administra) los acepta.
+    consulta_ = {"contrasenas.inicio", "contrasenas.detalle", "contrasenas.control_correos", "contrasenas.reporte_gerentes"}
+    reglas_consulta = [r for r in app.url_map.iter_rules() if r.endpoint in consulta_]
+    assert len(reglas_consulta) == len(consulta_) and all(r.methods <= {"GET", "HEAD", "OPTIONS"} for r in reglas_consulta)
 
 
 def test_quien_supervisa_no_ve_ningun_boton_de_accion(app, entrar_como, stod_vista):
@@ -801,7 +823,8 @@ def test_quien_supervisa_no_ve_ningun_boton_de_accion(app, entrar_como, stod_vis
                  c.get(_detallada(ident=2)).get_data(as_text=True)):
         # El menú del hub tiene su propio formulario (cerrar sesión): se busca solo lo que envíe al módulo.
         assert not re.search(r'<form[^>]*method="post"[^>]*action="/m/contrasenas', html, re.I)
-        for accion in ("Aceptar", "Anular", "Cambiar autorizador", "Recalcular", "Imprimir"):
+        # Imprimir no cambia nada en STOD: quien supervisa imprime como en Documentos e impresión (spec 004 y 006).
+        for accion in ("Aceptar", "Anular", "Cambiar autorizador", "Recalcular"):
             assert accion not in html, accion
 
 
@@ -871,3 +894,1392 @@ def test_el_filtro_de_gerente_se_aplica_al_elegirlo_y_filtrar_sigue_funcionando(
     assert re.search(r'<script src="/m/contrasenas/static/contrasenas\.js[^"]*"></script>', html)
     assert "Filtrar" in html
     assert tesoreria.get("/m/contrasenas/static/contrasenas.js").status_code == 200
+
+
+# ================================================================ spec 004: control de correos (RF-1 a RF-7)
+
+CONTROL = "/m/contrasenas/control-correos"
+
+
+def test_las_pestanas_estan_en_todas_las_pantallas(app, tesoreria, stod_vista):
+    for ruta in (INICIO, CONTROL):
+        html = tesoreria.get(ruta).get_data(as_text=True)
+        for pestana in ("Solicitudes", "Control de correos", "Reporte por gerente"):
+            assert pestana in html, (ruta, pestana)
+        assert 'aria-current="page"' in html
+
+
+def test_calendario_cuenta_correos_y_colorea_los_dias():
+    def s(ident, dia, msg, estado="Aceptada"):
+        return SimpleNamespace(id=ident, msg_id=msg, estado=estado, remitente=f"{msg}@x.test", asunto=f"A {msg}",
+                               recibido=datetime(2026, 11, dia, 16, 0), ordenes_compra="1", facturas="2", motivo=None,
+                               empresa="E", nit="N", propuesta=None)
+    filas = [s(1, 3, "A#1"), s(2, 3, "A#2"),                     # día 3: un correo aceptado (dos solicitudes)
+             s(3, 4, "B", "Rechazada"),                          # día 4: todos rechazados
+             s(4, 5, "C#1"), s(5, 5, "C#2", "Rechazada")]        # día 5: mixto
+    m = reglas.control_mes(filas, 2026, 11, hoy=date(2026, 11, 10), dia=None, estado=None)
+    dias = {d: (color, n) for semana in m["semanas"] for d, color, n in semana if d}
+    assert dias[3] == ("ok", 1) and dias[4] == ("mal", 1) and dias[5] == ("mixto", 1)
+    assert dias[6] == ("vacio", 0) and dias[11] == ("futuro", 0)
+    assert m["dia"] == 10 and m["titulo_mes"] == "Noviembre 2026"
+    assert (m["anterior"], m["siguiente"]) == ("2026-10", "2026-12")
+
+
+def test_tarjetas_del_dia_y_filtro_por_estado():
+    def s(ident, msg, estado):
+        return SimpleNamespace(id=ident, msg_id=msg, estado=estado, remitente="r@x.test", asunto="A",
+                               recibido=datetime(2026, 11, 5, 15, ident), ordenes_compra=None, facturas=None,
+                               motivo=None, empresa=None, nit=None, propuesta=None)
+    filas = [s(1, "A", "Aceptada"), s(2, "B", "Rechazada"), s(3, "C#1", "Aceptada"), s(4, "C#2", "Rechazada")]
+    m = reglas.control_mes(filas, 2026, 11, hoy=date(2026, 11, 30), dia=5, estado="Mixto")
+    assert m["resumen"] == {"Aceptado": 1, "Rechazado": 1, "Mixto": 1} and m["total"] == 3
+    assert [c["remitente"] for c in m["correos_dia"]] == ["r@x.test"] and m["correos_dia"][0]["estado"] == "Mixto"
+
+
+def test_mes_pasado_sin_dia_elegido_abre_el_ultimo_dia_con_correos():
+    filas = [SimpleNamespace(id=1, msg_id="A", estado="Aceptada", remitente="r", asunto="a",
+                             recibido=datetime(2026, 10, 20, 16, 0), ordenes_compra=None, facturas=None,
+                             motivo=None, empresa=None, nit=None, propuesta=None)]
+    assert reglas.control_mes(filas, 2026, 10, hoy=date(2026, 12, 2), dia=None, estado=None)["dia"] == 20
+    assert reglas.control_mes([], 2026, 10, hoy=date(2026, 12, 2), dia=None, estado=None)["dia"] == 1
+
+
+def test_control_de_correos_en_pantalla(app, tesoreria):
+    _guardar(1, msg_id="A#1"), _guardar(2, msg_id="A#2", estado="Rechazada"), _guardar(3, hora=16)
+    html = tesoreria.get(f"{CONTROL}?mes=2026-12&dia=1").get_data(as_text=True)
+    for texto in ("Diciembre 2026", "Correos recibidos el 01/12/2026", "Aceptados y rechazados", "Todos aceptados",
+                  "Sin correos / futuro", "p@x.test", "1 aceptada · 1 rechazada"):
+        assert texto in html, texto
+    assert tesoreria.get(f"{CONTROL}?mes=no-es-mes").status_code == 200
+
+
+# ================================================================ spec 004: reporte por gerente (RF-8 a RF-12)
+
+REPORTE = "/m/contrasenas/reporte-gerentes"
+
+
+def _fila_reporte(ident, autorizador, nombre, referencia, total, usuario="ROBOT_STOD", oc=42017333):
+    return {"Id": ident, "Contrasena": f"A-{ident}", "Fecha": datetime(2026, 12, 1, 10), "Proveedor": "5596357-9",
+            "ProveedorNombre": "DISTRIBUIDORA EJEMPLO", "Usuario": usuario, "Referencia": referencia, "Total": total,
+            "OrdenCompra": oc, "Autorizador": autorizador, "FechaPago": datetime(2026, 12, 11), "AutorizadorNombre": nombre}
+
+
+class StodReporte(StodSimulado):
+    usuario_robot = "ROBOT_STOD"
+
+    def __init__(self, filas_q=(), filas_usd=(), **kw):
+        super().__init__(**kw)
+        self.filas = {"Q": list(filas_q), "$": list(filas_usd)}
+
+    def empresas_activas(self):
+        if self.caido:
+            raise StodNoDisponible("No se pudo consultar STOD de pruebas.")
+        return [{"Id_Empresa": 1, "Nombre": "CANELLA S.A."}, {"Id_Empresa": 5, "Nombre": "VESA"}]
+
+    def reporte_diario(self, moneda, desde, hasta, id_empresa, usuario):
+        self.consultas.append(("reporte", moneda, desde, hasta, id_empresa, usuario))
+        if self.caido:
+            raise StodNoDisponible("No se pudo consultar STOD de pruebas.")
+        return self.filas[moneda]
+
+
+def test_reporte_agrupa_por_gerente_con_totales():
+    stod = StodReporte(filas_q=[_fila_reporte(1, 20, "LUIS - VENTAS", "F1", 100.0),
+                                _fila_reporte(1, 20, "LUIS - VENTAS", "F2", 50.5),
+                                _fila_reporte(2, 15, "ANA - COMPRAS", "F3", 10.0, usuario="jperez")],
+                       filas_usd=[_fila_reporte(3, 15, "ANA - COMPRAS", "F4", 7.0)])
+    r = consulta.reporte({"desde": "2026-12-01", "hasta": "2026-12-01", "empresa": "1"}, hoy=DIA, obtener_stod=lambda: stod)
+    assert [g["nombre"] for g in r["gerentes"]] == ["ANA - COMPRAS", "LUIS - VENTAS"]
+    assert r["gerentes"][1]["total"] == 150.5 and len(r["gerentes"][1]["contrasenas"][1]["facturas"]) == 2
+    assert r["cantidades"] == {"Q": 2, "$": 1} and r["facturas"] == 3 and r["total"] == 160.5
+    assert r["moneda"] == "Q" and r["aviso"] is None
+    assert ("reporte", "Q", DIA, DIA, 1, "ROBOT_STOD") in stod.consultas
+
+
+def test_reporte_en_dolares_y_fechas_al_reves():
+    stod = StodReporte(filas_usd=[_fila_reporte(3, 15, "ANA - COMPRAS", "F4", 7.0)])
+    r = consulta.reporte({"desde": "2026-12-02", "hasta": "2026-11-30", "moneda": "USD"}, hoy=DIA, obtener_stod=lambda: stod)
+    assert r["moneda"] == "$" and (r["desde"], r["hasta"]) == (date(2026, 11, 30), date(2026, 12, 2))
+    assert r["total"] == 7.0 and r["id_empresa"] == 1
+
+
+def test_reporte_con_stod_caido_avisa_y_queda_vacio():
+    r = consulta.reporte({}, hoy=DIA, obtener_stod=lambda: StodReporte(caido=True))
+    assert r["gerentes"] == [] and r["aviso"] == "No se pudo consultar STOD de pruebas."
+
+
+def test_reporte_en_pantalla(app, tesoreria, monkeypatch):
+    stod = StodReporte(filas_q=[_fila_reporte(1, 20, "LUIS - VENTAS", "928661614", 1120.0),
+                                _fila_reporte(2, 20, "LUIS - VENTAS", "F9", 5.0, usuario="jperez")])
+    monkeypatch.setattr(views, "fuente_stod", lambda: stod)
+    html = tesoreria.get(f"{REPORTE}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    for texto in ("Reporte por gerente", "CANELLA S.A.", "VESA", "Quetzales", "Dólares", "LUIS - VENTAS",
+                  "A-1", "11/12/2026", "928661614", "42017333", "Q1,120.00", "Q1,125.00", "Robot", "jperez",
+                  "2 contraseñas · 2 facturas"):
+        assert texto in html, texto
+    assert "reporte.pdf?moneda=Q" in html and "autorizador=20" in html
+
+
+# ================================================================ configuración: facturas de terceros
+
+TERCEROS = "/m/contrasenas/terceros"
+
+
+def _con_nivel(nivel, nombre=None):
+    return crear_usuario(nombre or f"teso_{nivel}", modulos=["contrasenas"], nivel=nivel)
+
+
+@pytest.mark.parametrize("nivel", ["supervisa", "opera"])
+def test_facturas_de_terceros_es_solo_para_quien_administra(app, entrar_como, nivel):
+    c = entrar_como(_con_nivel(nivel))
+    assert c.get(TERCEROS).status_code == 403
+    assert c.post(TERCEROS, data={"nit": "1"}).status_code == 403
+    assert c.post(f"{TERCEROS}/1/quitar").status_code == 403
+    assert "Facturas de terceros" not in c.get(INICIO).get_data(as_text=True)
+
+
+def test_agregar_y_quitar_un_proveedor_de_terceros(app, entrar_como):
+    c = entrar_como(_con_nivel("administra"))
+    assert "Facturas de terceros" in c.get(INICIO).get_data(as_text=True)
+    r = c.post(TERCEROS, data={"nit": " 10947274-8 ", "nombre": "EMELY TOURS", "motivo": "Agencia de viajes"},
+               follow_redirects=True)
+    assert "Proveedor 10947274-8 agregado" in r.get_data(as_text=True)
+    p = db.session.get(ProveedorTercero, "10947274-8")
+    assert (p.nombre, p.motivo) == ("EMELY TOURS", "Agencia de viajes")
+    repetido = c.post(TERCEROS, data={"nit": "10947274-8"}).get_data(as_text=True)
+    assert "ya está en la lista" in repetido
+    r = c.post(f"{TERCEROS}/10947274-8/quitar", follow_redirects=True)
+    assert "quitado de la lista" in r.get_data(as_text=True) and db.session.get(ProveedorTercero, "10947274-8") is None
+    eventos = {e["evento"] for e in _eventos(app)}
+    assert {"contrasenas.tercero.agregado", "contrasenas.tercero.quitado"} <= eventos
+
+
+def test_el_nit_es_obligatorio(app, entrar_como):
+    html = entrar_como(_con_nivel("administra")).post(TERCEROS, data={"nit": ""}).get_data(as_text=True)
+    assert "Escriba el NIT del proveedor." in html and ProveedorTercero.query.count() == 0
+
+
+def test_quitar_pide_confirmacion(app, entrar_como):
+    db.session.add(ProveedorTercero(nit="5596357-9", nombre="DISTRIBUIDORA"))
+    db.session.commit()
+    html = entrar_como(_con_nivel("administra")).get(TERCEROS).get_data(as_text=True)
+    assert "data-confirmar-titulo=\"¿Quitar a 5596357-9 de la lista?\"" in html
+
+
+# ================================================================ configuración: autorizadores
+
+AUTORIZADORES = "/m/contrasenas/autorizadores"
+
+
+class StodGerentes(StodReporte):
+    def __init__(self, **kw):
+        super().__init__(autorizadores={1: [{"Autorizador": 15, "Nombre": "ANA LOPEZ - COMPRAS"},
+                                            {"Autorizador": 20, "Nombre": "LUIS PAZ - VENTAS"}]}, **kw)
+
+
+@pytest.fixture
+def administra(entrar_como, monkeypatch):
+    monkeypatch.setattr(views, "fuente_stod", lambda: StodGerentes())
+    return entrar_como(_con_nivel("administra", "jefa_teso"))
+
+
+@pytest.mark.parametrize("nivel", ["supervisa", "opera"])
+def test_autorizadores_es_solo_para_quien_administra(app, entrar_como, nivel):
+    c = entrar_como(_con_nivel(nivel))
+    assert c.get(AUTORIZADORES).status_code == 403
+    for ruta in ("/agregar", "/1/editar", "/1/quitar", "/gerente/cambiar", "/gerente/quitar"):
+        assert c.post(AUTORIZADORES + ruta).status_code == 403, ruta
+    assert "Autorizadores" not in c.get(INICIO).get_data(as_text=True)
+
+
+def test_agregar_valida_el_gerente_contra_stod_y_guarda_su_nombre_exacto(app, administra):
+    r = administra.post(f"{AUTORIZADORES}/agregar", data={"persona": "  Julissa   Gomez ", "gerente": "ana lopez - compras"},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "Julissa Gomez quedó asignada a ANA LOPEZ - COMPRAS" in r
+    assert [(m.persona, m.gerente) for m in Autorizador.query.all()] == [("Julissa Gomez", "ANA LOPEZ - COMPRAS")]
+    r = administra.post(f"{AUTORIZADORES}/agregar", data={"persona": "Otra", "gerente": "NO EXISTE"},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "no es un autorizador activo en STOD" in r and Autorizador.query.count() == 1
+    r = administra.post(f"{AUTORIZADORES}/agregar", data={"persona": "Julissa Gomez", "gerente": "ANA LOPEZ - COMPRAS"},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "ya está asignada" in r and Autorizador.query.count() == 1
+
+
+def test_una_persona_puede_tener_varios_gerentes(app, administra):
+    for g in ("ANA LOPEZ - COMPRAS", "LUIS PAZ - VENTAS"):
+        administra.post(f"{AUTORIZADORES}/agregar", data={"persona": "Ingrid", "gerente": g})
+    assert Autorizador.query.count() == 2
+
+
+def test_cambiar_un_gerente_mueve_a_sus_personas_sin_duplicar(app, administra):
+    db.session.add_all([Autorizador(persona="A", gerente="ANA LOPEZ - COMPRAS"), Autorizador(persona="B", gerente="ANA LOPEZ - COMPRAS"),
+                        Autorizador(persona="B", gerente="LUIS PAZ - VENTAS")])
+    db.session.commit()
+    administra.post(f"{AUTORIZADORES}/gerente/cambiar", data={"anterior": "ANA LOPEZ - COMPRAS", "nuevo": "luis paz - ventas"})
+    assert sorted((m.persona, m.gerente) for m in Autorizador.query.all()) == [("A", "LUIS PAZ - VENTAS"), ("B", "LUIS PAZ - VENTAS")]
+    administra.post(f"{AUTORIZADORES}/gerente/quitar", data={"gerente": "LUIS PAZ - VENTAS"})
+    assert Autorizador.query.count() == 0
+    assert {"contrasenas.gerente.reemplazado", "contrasenas.gerente.quitado"} <= {e["evento"] for e in _eventos(app)}
+
+
+def test_editar_y_quitar_una_persona(app, administra):
+    db.session.add(Autorizador(persona="A", gerente="GERENTE YA DADO DE BAJA"))
+    db.session.commit()
+    m = Autorizador.query.one()
+    administra.post(f"{AUTORIZADORES}/{m.id}/editar", data={"persona": "A Pérez", "gerente": "GERENTE YA DADO DE BAJA"})
+    assert db.session.get(Autorizador, m.id).persona == "A Pérez"   # conservar su gerente actual está permitido
+    administra.post(f"{AUTORIZADORES}/{m.id}/quitar")
+    assert Autorizador.query.count() == 0
+
+
+def test_buscar_filtra_por_gerente_o_persona_sin_tildes_y_despliega(app, administra):
+    db.session.add_all([Autorizador(persona="Julissa Gómez", gerente="ANA LOPEZ - COMPRAS"),
+                        Autorizador(persona="Pedro Paz", gerente="LUIS PAZ - VENTAS")])
+    db.session.commit()
+    todo = administra.get(AUTORIZADORES).get_data(as_text=True)
+    assert "ANA LOPEZ - COMPRAS" in todo and "LUIS PAZ - VENTAS" in todo
+    assert todo.count("<details") == 2 and not re.search(r"<details[^>]*\sopen>", todo)   # plegados al entrar
+    por_persona = administra.get(AUTORIZADORES, query_string={"buscar": "julissa gomez"}).get_data(as_text=True)
+    assert "Julissa Gómez" in por_persona and "Pedro Paz" not in por_persona and "1 de 2 gerentes" in por_persona
+    por_gerente = administra.get(AUTORIZADORES, query_string={"buscar": "  luis   paz "}).get_data(as_text=True)
+    assert "Pedro Paz" in por_gerente and "Julissa Gómez" not in por_gerente
+    nada = administra.get(AUTORIZADORES, query_string={"buscar": "<b>nadie</b>"}).get_data(as_text=True)
+    assert "Ningún gerente ni persona coincide con «&lt;b&gt;nadie&lt;/b&gt;»" in nada
+
+
+def test_tras_guardar_queda_desplegado_el_gerente_tocado(app, administra):
+    r = administra.post(f"{AUTORIZADORES}/agregar", data={"persona": "Ingrid", "gerente": "luis paz - ventas"})
+    assert "abrir=LUIS+PAZ+-+VENTAS" in r.headers["Location"]
+    html = administra.get(r.headers["Location"]).get_data(as_text=True)
+    abierta = html.split('data-gerente="LUIS PAZ - VENTAS')[1].split(">")[0]
+    assert "open" in abierta
+
+
+def test_al_asignar_un_gerente_las_solicitudes_que_lo_esperaban_lo_reciben(app, administra):
+    propuesta = {"encabezado": {"id_empresa": 1, "realizado_por": "COMPRAS - Julissa Gomez - jperez@ejemplo.test"},
+                 "alertas": [{"nivel": "gerente", "tipo": "autorizador"}], "lineas": []}
+    _detallada(ident=5, estado_contrasena="PENDIENTE", propuesta=json.dumps(propuesta), validacion=None)
+    r = administra.post(f"{AUTORIZADORES}/agregar", data={"persona": "Julissa Gomez", "gerente": "LUIS PAZ - VENTAS"},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "#5" in r
+    assert json.loads(db.session.get(Solicitud, 5).validacion)["correcciones"]["autorizador_codigo"] == "20"
+
+
+def test_empleados_nuevos_agrupa_variantes_y_sugiere_gerente(app, administra):
+    def pendiente(ident, realizado_por, sugerido=None):
+        e = {"id_empresa": 1, "realizado_por": realizado_por}
+        if sugerido:
+            e.update(autorizador_codigo=15, autorizador_nombre=sugerido)
+        _detallada(ident=ident, estado_contrasena="PENDIENTE", validacion=None,
+                   propuesta=json.dumps({"encabezado": e, "alertas": [], "lineas": []}))
+    pendiente(1, "CAJA 2 LUBE SHOP MOTUL", "ANA LOPEZ - COMPRAS")
+    pendiente(2, "CAJA 2 LUBE SHOP MOTUL SAN CRISTOBAL - ventas")
+    pendiente(3, "SER - CORP - Julissa Gomez - kperez @ejemplo .test")
+    db.session.add(Autorizador(persona="Otra", gerente="ANA LOPEZ - COMPRAS"))
+    db.session.commit()
+    html = administra.get(f"{AUTORIZADORES}?pestana=nuevos").get_data(as_text=True)
+    assert "CAJA 2 LUBE SHOP MOTUL" in html and "Julissa Gomez" in html and "#1" in html and "#2" in html
+    nuevos = reglas.empleados_nuevos(Solicitud.query.order_by(Solicitud.id).all(), Autorizador.query.all())
+    assert [(n["nombre"], n["registros"], n["sugerido"], n["sugerido_en_cartera"]) for n in nuevos] == [
+        ("CAJA 2 LUBE SHOP MOTUL", [1, 2], "ANA LOPEZ - COMPRAS", True), ("Julissa Gomez", [3], None, False)]
+
+
+def test_nombre_del_empleado_sin_correo_ni_area():
+    assert reglas.nombre_empleado("SER - CORP - Julissa Gomez - kperez @ejemplo .test") == "Julissa Gomez"
+    assert reglas.nombre_empleado("YAMAHA TALLER - Daniel") == "YAMAHA TALLER - Daniel"
+    assert reglas.nombre_empleado("Daniel Pérez 32561-9") == "Daniel Pérez"
+
+
+def test_sin_stod_se_avisa_y_no_se_valida(app, entrar_como, monkeypatch):
+    monkeypatch.setattr(views, "fuente_stod", lambda: StodGerentes(caido=True))
+    c = entrar_como(_con_nivel("administra", "jefa_sin_stod"))
+    assert "No se pudo leer de STOD" in c.get(AUTORIZADORES).get_data(as_text=True)
+    c.post(f"{AUTORIZADORES}/agregar", data={"persona": "X", "gerente": "CUALQUIERA"})
+    assert Autorizador.query.one().gerente == "CUALQUIERA"
+
+
+# ================================================================ acciones en STOD de pruebas: cambiar autorizador y anular
+
+CAMBIAR = "/m/contrasenas/cambiar-autorizador"
+ANULAR = "/m/contrasenas/anular"
+
+
+def _contrasena_stod(ident=91234, estado="P", lineas_estado=(0, 0), autorizador=15):
+    return {"Contrasena": ident, "IdEmpresa": 1, "Empresa": "CANELLA S.A.", "Serie": "A", "Numero": 87927, "Estado": estado,
+            "Fecha": datetime(2026, 12, 1), "Proveedor": "5596357-9", "Nombre": "DISTRIBUIDORA", "Moneda": "Q",
+            "Usuario": "ROBOT_STOD", "Autorizador": autorizador, "AutorizadorNombre": "ANA LOPEZ - COMPRAS",
+            "Anu_Descripcion": None, "Anu_Fecha": None, "Anu_Usuario": None,
+            "lineas": [{"Referencia": f"F{i}", "Total": 100.0, "OrdenCompra": 42017333, "Estado": e}
+                       for i, e in enumerate(lineas_estado)]}
+
+
+class StodAcciones(StodGerentes):
+    def __init__(self, contrasenas=(), creadores=(), **kw):
+        super().__init__(**kw)
+        self.por_numero, self.creadores = list(contrasenas), list(creadores)
+
+    def contrasenas_por_numero(self, serie, numero):
+        return [dict(c, lineas=list(c["lineas"])) for c in self.por_numero]
+
+    def creadores_de_ocs(self, ocs, id_empresa):
+        return self.creadores
+
+
+class GrabadorFalso:
+    def __init__(self, error=None):
+        self.llamadas, self.error = [], error
+
+    def cambiar_autorizador(self, contrasena_id, autorizador, usuario):
+        self.llamadas.append(("cambiar", contrasena_id, autorizador, usuario))
+        if self.error:
+            raise EscrituraBloqueada(self.error)
+        return {"anterior": 15, "nuevo": autorizador, "nombre_nuevo": "LUIS PAZ - VENTAS"}
+
+    def anular_contrasena(self, contrasena_id, motivo, usuario):
+        self.llamadas.append(("anular", contrasena_id, motivo, usuario))
+        if self.error:
+            raise EscrituraBloqueada(self.error)
+        return {"contrasena": "A-87927", "fecha": datetime(2026, 12, 2)}
+
+
+@pytest.fixture
+def stod_acciones(monkeypatch):
+    estado = SimpleNamespace(stod=StodAcciones(contrasenas=[_contrasena_stod()], creadores=["COMPRAS - Julissa Gomez"]),
+                             grabador=GrabadorFalso())
+    monkeypatch.setattr(views, "fuente_stod", lambda: estado.stod)
+    monkeypatch.setattr(views, "fuente_grabador", lambda: estado.grabador)
+    return estado
+
+
+@pytest.mark.parametrize("nivel", ["supervisa", "opera"])
+def test_cambiar_y_anular_son_solo_para_quien_administra(app, entrar_como, stod_acciones, nivel):
+    c = entrar_como(_con_nivel(nivel))
+    for ruta in (CAMBIAR, ANULAR):
+        assert c.get(ruta).status_code == 403 and c.post(ruta).status_code == 403
+    assert stod_acciones.grabador.llamadas == []
+
+
+def test_buscar_una_contrasena_para_cambiar_su_autorizador(app, administra, stod_acciones):
+    html = administra.get(f"{CAMBIAR}?serie=a&numero=87927").get_data(as_text=True)
+    for texto in ("Contraseña A-87927", "DISTRIBUIDORA", "ANA LOPEZ - COMPRAS", "LUIS PAZ - VENTAS",
+                  "COMPRAS - Julissa Gomez", "no está en Autorizadores", "data-confirmar-titulo"):
+        assert texto in html, texto
+
+
+@pytest.mark.parametrize("contrasenas, aviso", [
+    ([_contrasena_stod(), _contrasena_stod(ident=2)], "está repetido en STOD"),
+    ([_contrasena_stod(estado="A")], "está anulada"),
+    ([_contrasena_stod(lineas_estado=(0, 1))], "autorizadas o provisionadas"),
+])
+def test_cambiar_autorizador_se_bloquea_como_el_prototipo(app, administra, stod_acciones, contrasenas, aviso):
+    stod_acciones.stod.por_numero = contrasenas
+    html = administra.get(f"{CAMBIAR}?serie=A&numero=87927").get_data(as_text=True)
+    assert aviso in html and 'name="autorizador"' not in html
+
+
+def test_cambiar_autorizador_graba_registra_y_actualiza_la_solicitud(app, administra, stod_acciones):
+    _detallada(ident=8)   # su validacion.stod.contrasena es 91234
+    r = administra.post(CAMBIAR, data={"serie": "A", "numero": "87927", "contrasena_id": "91234", "autorizador": "20",
+                                       "anterior": "15 - ANA", "persona": ["COMPRAS - Julissa Gomez"]},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "cambiado a LUIS PAZ - VENTAS en STOD de pruebas" in r
+    assert stod_acciones.grabador.llamadas == [("cambiar", 91234, 20, "ROBOT_STOD")]
+    h = CambioAutorizador.query.one()
+    assert (h.contrasena, h.autorizador_nuevo, h.personas) == ("A-87927", "20 - LUIS PAZ - VENTAS", "Julissa Gomez")
+    assert h.equipo.startswith("jefa_teso")
+    assert [(m.persona, m.gerente) for m in Autorizador.query.all()] == [("Julissa Gomez", "LUIS PAZ - VENTAS")]
+    v = json.loads(db.session.get(Solicitud, 8).validacion)
+    assert v["correcciones"]["autorizador_codigo"] == "20"
+    assert "contrasenas.stod.autorizador_cambiado" in {e["evento"] for e in _eventos(app)}
+
+
+def test_si_stod_rechaza_el_cambio_no_se_registra_nada(app, administra, stod_acciones):
+    stod_acciones.grabador.error = "El autorizador elegido no está activo en la empresa de la contraseña."
+    r = administra.post(CAMBIAR, data={"serie": "A", "numero": "87927", "contrasena_id": "91234", "autorizador": "20"},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "No se cambió el autorizador (no quedó nada a medias)" in r and "no está activo" in r
+    assert CambioAutorizador.query.count() == 0
+
+
+def test_anular_pide_motivo_graba_y_deja_la_solicitud_anulada(app, administra, stod_acciones, tmp_path):
+    (tmp_path / "Contrasena_STOD_A-87927.pdf").write_bytes(b"%PDF-1.4")
+    _detallada(ident=9, carpeta=str(tmp_path))
+    r = administra.post(ANULAR, data={"serie": "A", "numero": "87927", "contrasena_id": "91234", "motivo": ""},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "Escriba el motivo" in r and stod_acciones.grabador.llamadas == []
+    r = administra.post(ANULAR, data={"serie": "A", "numero": "87927", "contrasena_id": "91234", "motivo": "Factura duplicada"},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "A-87927 anulada en STOD de pruebas" in r and "#9 quedó como ANULADA" in r
+    assert stod_acciones.grabador.llamadas == [("anular", 91234, "Factura duplicada", "ROBOT_STOD")]
+    s = db.session.get(Solicitud, 9)
+    assert s.estado_contrasena == "ANULADA" and json.loads(s.validacion)["anulaciones"][0]["motivo"] == "Factura duplicada"
+    assert (tmp_path / "Contrasena_STOD_A-87927_ANULADA.pdf").exists()
+    a = AnulacionContrasena.query.one()
+    assert (a.contrasena, a.total, a.log_id) == ("A-87927", "Q 200.00", 9)
+
+
+@pytest.mark.parametrize("contrasenas, aviso", [
+    ([_contrasena_stod(estado="A")], "ya está anulada"),
+    ([_contrasena_stod(lineas_estado=(2,))], "autorizadas o provisionadas"),
+    ([_contrasena_stod(lineas_estado=())], "No tiene facturas pendientes"),
+])
+def test_anular_se_bloquea_como_el_prototipo(app, administra, stod_acciones, contrasenas, aviso):
+    stod_acciones.stod.por_numero = contrasenas
+    html = administra.get(f"{ANULAR}?serie=A&numero=87927").get_data(as_text=True)
+    assert aviso in html and 'name="motivo"' not in html
+
+
+def test_numero_mal_escrito_o_inexistente(app, administra, stod_acciones):
+    assert "Escriba la serie y el número" in administra.get(f"{ANULAR}?serie=A&numero=x").get_data(as_text=True)
+    stod_acciones.stod.por_numero = []
+    assert "No existe la contraseña A-1 en STOD" in administra.get(f"{ANULAR}?serie=A&numero=1").get_data(as_text=True)
+
+
+class _ConexionEscritura:
+    def __init__(self, servidor):
+        self.servidor, self.autocommit, self.ejecutadas, self.cerrada = servidor, True, [], False
+
+    def cursor(self):
+        conexion = self
+
+        class Cursor:
+            description = None
+
+            def execute(self, sql, params=()):
+                conexion.ejecutadas.append(sql)
+
+            def fetchone(self):
+                return conexion.servidor
+
+        return Cursor()
+
+    def close(self):
+        self.cerrada = True
+
+
+def test_el_grabador_solo_escribe_en_stod_de_pruebas(config_stod):
+    from app.modulos.contrasenas.stod_escritura import GrabadorStodPruebas
+    otro = configuracion.ConfiguracionStod(servidor="128.1.200.180", base="STOD_SAPBONE", usuario="u", contrasena="c")
+    with pytest.raises(EscrituraBloqueada, match="no es el de STOD de pruebas"):
+        GrabadorStodPruebas(otro, conectar=lambda *a: pytest.fail("no debe conectarse")).anular_contrasena(1, "x", "R")
+    pruebas = configuracion.ConfiguracionStod(servidor="128.1.200.70", base="STOD_SAPBONE", usuario="u", contrasena="c")
+    conexion = _ConexionEscritura(("SRV-PRODUCCION", "STOD_SAPBONE"))
+    with pytest.raises(EscrituraBloqueada, match="no es la base de STOD de pruebas"):
+        GrabadorStodPruebas(pruebas, conectar=lambda *a: conexion).cambiar_autorizador(1, 20, "R")
+    assert not any("EXEC" in sql for sql in conexion.ejecutadas) and conexion.cerrada
+
+
+# ================================================================ documentos e impresión (spec 004, RF-13 a RF-20)
+
+def _pdf(*hojas: str) -> bytes:
+    from fpdf import FPDF
+    pdf = FPDF()
+    for texto in hojas:
+        pdf.add_page()
+        pdf.set_font("helvetica", size=12)
+        pdf.multi_cell(0, 8, texto)
+    return bytes(pdf.output())
+
+
+@pytest.fixture
+def tramite(app, tmp_path):
+    """Solicitud generada con su carpeta: contraseña oficial, dos facturas, dos OC, una imagen y archivos internos."""
+    (tmp_path / "Contrasena_STOD_A-87927.pdf").write_bytes(_pdf("Contraseña de pago A-87927"))
+    (tmp_path / "FAC-928661614.pdf").write_bytes(_pdf("FACTURA ELECTRONICA Numero de Autorizacion 928661614"))
+    (tmp_path / "FAC-555.pdf").write_bytes(_pdf("FACTURA ELECTRONICA Numero de Autorizacion 555"))
+    (tmp_path / "OC-42017333.pdf").write_bytes(_pdf("Orden de compra numero 42017333"))
+    (tmp_path / "OC-42017334.pdf").write_bytes(_pdf("Orden de compra numero 42017334"))
+    (tmp_path / "Comprobante_STOD_x.pdf").write_bytes(_pdf("Comprobante interno"))
+    (tmp_path / "logo.png").write_bytes(b"\x89PNG")
+    (tmp_path / "_paginas_oc.json").write_text("{}", encoding="utf-8")
+    propuesta = {"encabezado": {}, "alertas": [], "lineas": [
+        {"referencia": "928661614", "orden_compra": "42017333"}, {"referencia": "555", "orden_compra": "42017334"}]}
+    _detallada(ident=20, carpeta=str(tmp_path), ordenes_compra="42017333 / 42017334", propuesta=json.dumps(propuesta))
+    return tmp_path
+
+
+DOCS = "/m/contrasenas/solicitudes/20"
+
+
+def _tipos(html):
+    return re.findall(r'<span class="form-check-label small fw-bold">\d+\. ([^<]+)</span>', html)
+
+
+def test_lista_los_archivos_sin_imagenes_ni_archivos_internos(tramite, tesoreria):
+    html = tesoreria.get(f"{DOCS}/documentos").get_data(as_text=True)
+    for nombre in ("FAC-928661614.pdf", "OC-42017333.pdf", "Contrasena_STOD_A-87927.pdf"):
+        assert nombre in html
+    assert "logo.png" not in html and "_paginas_oc.json" not in html
+
+
+def test_ver_y_descargar_un_archivo(tramite, tesoreria):
+    r = tesoreria.get(f"{DOCS}/archivos/OC-42017333.pdf")
+    assert r.status_code == 200 and r.data.startswith(b"%PDF")
+    assert "attachment" in tesoreria.get(f"{DOCS}/archivos/OC-42017333.pdf?descargar=1").headers["Content-Disposition"]
+
+
+@pytest.mark.parametrize("nombre", ["logo.png", "_paginas_oc.json", "..%2F..%2Fsecreto.txt", "no-existe.pdf"])
+def test_no_se_abre_nada_fuera_de_la_lista(tramite, tesoreria, nombre):
+    (tramite.parent / "secreto.txt").write_text("x")
+    assert tesoreria.get(f"{DOCS}/archivos/{nombre}").status_code == 404
+
+
+def test_paquete_compaginado_por_oc_y_sin_compaginar(tramite, tesoreria):
+    compaginado = _tipos(tesoreria.get(f"{DOCS}/documentos").get_data(as_text=True))
+    assert compaginado == ["Contraseña", "Factura", "Orden de compra", "Factura", "Orden de compra"]
+    hojas, _ = documentos.paquete(db.session.get(Solicitud, 20), compaginar=True)
+    assert [h["nombre"] for h in hojas] == ["Contrasena_STOD_A-87927.pdf", "FAC-928661614.pdf", "OC-42017333.pdf",
+                                            "FAC-555.pdf", "OC-42017334.pdf"]
+    hojas, _ = documentos.paquete(db.session.get(Solicitud, 20), compaginar=False)
+    assert [h["nombre"] for h in hojas] == ["Contrasena_STOD_A-87927.pdf", "FAC-555.pdf", "FAC-928661614.pdf",
+                                            "OC-42017333.pdf", "OC-42017334.pdf"]
+    assert "Comprobante_STOD_x.pdf" not in str(hojas)
+
+
+def test_imprimir_hojas_elegidas_con_una_nota(tramite, tesoreria):
+    from pypdf import PdfReader
+    notas = json.dumps({"3": [[0.1, 0.1, "Recibido 02/12/2026"]]})
+    r = tesoreria.get(f"{DOCS}/paquete.pdf", query_string={"paginas": "1,3", "notas": notas})
+    assert r.status_code == 200 and r.mimetype == "application/pdf"
+    lector = PdfReader(io.BytesIO(r.data))
+    assert len(lector.pages) == 2
+    assert "Recibido 02/12/2026" in lector.pages[1].extract_text() and "42017333" in lector.pages[1].extract_text()
+    evento = next(e for e in _eventos(current_app) if e["evento"] == "contrasenas.documentos.paquete")
+    assert evento["datos"] == {"solicitud_id": 20, "hojas": [1, 3], "con_notas": [3]}
+
+
+@pytest.mark.parametrize("paginas", ["0", "9", "a-b", " , "])
+def test_hojas_invalidas_dan_un_mensaje_claro(tramite, tesoreria, paginas):
+    r = tesoreria.get(f"{DOCS}/paquete.pdf", query_string={"paginas": paginas})
+    assert r.status_code == 400 and "Traceback" not in r.get_data(as_text=True)
+
+
+def test_miniatura_pequena_y_ampliada(tramite, tesoreria):
+    chica, grande = tesoreria.get(f"{DOCS}/paquete/1.png"), tesoreria.get(f"{DOCS}/paquete/1.png?grande=1")
+    assert chica.mimetype == "image/png" and chica.data.startswith(b"\x89PNG") and len(grande.data) > len(chica.data)
+    assert tesoreria.get(f"{DOCS}/paquete/99.png").status_code == 404
+
+
+def test_contrasena_generada_sin_su_pdf_se_avisa(tramite, tesoreria):
+    (tramite / "Contrasena_STOD_A-87927.pdf").unlink()
+    html = tesoreria.get(f"{DOCS}/documentos").get_data(as_text=True)
+    assert "todavía no tiene su PDF" in html and _tipos(html)[0] == "Factura"
+
+
+def test_carpeta_inexistente_se_avisa_sin_la_ruta(app, tesoreria):
+    _detallada(ident=21, carpeta=r"\\servidor\no-existe\x")
+    html = tesoreria.get("/m/contrasenas/solicitudes/21/documentos").get_data(as_text=True)
+    assert "No se encontraron los archivos de esta solicitud." in html and "no-existe" not in html
+    assert tesoreria.get("/m/contrasenas/solicitudes/21/paquete.pdf").status_code == 404
+
+
+def test_documentos_quedan_en_el_log_y_tienen_enlace_desde_la_lista_y_el_detalle(tramite, tesoreria, stod_vista):
+    tesoreria.get(f"{DOCS}/documentos")
+    assert any(e["evento"] == "contrasenas.documentos.consultados" for e in _eventos(current_app))
+    assert "/solicitudes/20/documentos" in tesoreria.get(f"{DOCS}").get_data(as_text=True)
+    assert "/solicitudes/20/documentos" in tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+
+
+def test_oc_de_una_hoja_sin_el_archivo_del_robot():
+    ref = {"928661614": "42017333"}
+    assert reglas.oc_de_hoja("Orden de compra número 42017333", "x.pdf", [], ref) == ("42017333", "OC")
+    assert reglas.oc_de_hoja("FACTURA ELECTRONICA 928661614", "x.pdf", [], ref) == ("42017333", "FAC")
+    assert reglas.oc_de_hoja("", "OC-42017334.pdf", [], ref) == ("42017334", "OC")
+    assert reglas.oc_de_hoja("", "FAC-928661614.pdf", [], ref) == ("42017333", "FAC")
+    assert reglas.oc_de_hoja("Pedido", "pedido.pdf", [], ref) == (None, "UNKNOWN")
+
+
+# ================================================================ validación de la solicitud (punto 1 del traslado)
+
+from decimal import Decimal  # noqa: E402
+
+from app.modulos.contrasenas.models import FacturaAcumulada  # noqa: E402
+
+PENDIENTE = {
+    "estado": "REVISAR", "total": 1620.0,
+    "encabezado": {"empresa": "CANELLA, S.A.", "id_empresa": 1, "proveedor_nit": "5596357-9",
+                   "proveedor_nombre": "DISTRIBUIDORA EJEMPLO, S.A.", "autorizador_codigo": 15,
+                   "autorizador_nombre": "ANA LOPEZ - COMPRAS", "moneda": "Q", "fecha_cheque": "2026-12-11"},
+    "lineas": [{"referencia": "928661614", "referencia_stod": "A-928661614", "orden_compra": "42017333", "total": 1120.0},
+               {"referencia": "928661615", "referencia_stod": "A-928661615", "orden_compra": "42017333", "total": 500.0}],
+    "alertas": [{"nivel": "revisar", "tipo": "fecha_cheque", "referencia": None, "mensaje": "La fecha de cheque cae en feriado."}],
+}
+
+
+def _propuesta(**encabezado):
+    p = json.loads(json.dumps(PENDIENTE))
+    p["encabezado"].update(encabezado)
+    return p
+
+
+class StodValidacion(StodGerentes):
+    """STOD simulado con lo que se vuelve a consultar al aceptar: facturas ya en contraseñas y anticipos en SAP."""
+
+    def __init__(self, en_contrasenas=(), anticipos=None, **kw):
+        super().__init__(**kw)
+        self.en_contrasenas, self.anticipos = list(en_contrasenas), anticipos or {}
+
+    def contrasenas_de_facturas(self, referencias):
+        self.consultas.append(("facturas", sorted(referencias)))
+        return self.en_contrasenas
+
+    def anticipos_de_ocs(self, ocs, id_empresa):
+        self.consultas.append(("anticipos", list(ocs), id_empresa))
+        return self.anticipos
+
+
+class GrabadorValidacion(GrabadorFalso):
+    def grabar_contrasena(self, parametros):
+        self.llamadas.append(("grabar", parametros))
+        if self.error:
+            raise EscrituraBloqueada(self.error)
+        return {"contrasena": 91300, "serie": "VE", "numero": 3343, "total": 1620.0, "facturas": 2}
+
+
+@pytest.fixture
+def validar(monkeypatch):
+    estado = SimpleNamespace(stod=StodValidacion(), grabador=GrabadorValidacion())
+    monkeypatch.setattr(views, "fuente_stod", lambda: estado.stod)
+    monkeypatch.setattr(views, "fuente_grabador", lambda: estado.grabador)
+    monkeypatch.setattr(configuracion, "leer", lambda: configuracion.ConfiguracionStod(
+        servidor="128.1.200.70", base="STOD_SAPBONE", usuario="u", contrasena="c", grabar=estado.grabar))
+    estado.grabar = False
+    return estado
+
+
+@pytest.fixture
+def opera(entrar_como):
+    return entrar_como(_con_nivel("opera", "valida"))
+
+
+def _pendiente(ident=40, propuesta=None, estado_contrasena="PENDIENTE", validacion=None, nit="5596357-9"):
+    db.session.add(Solicitud(id=ident, msg_id=f"V{ident}", remitente="ventas@proveedor.test", asunto="Trámite",
+                             recibido=datetime(2026, 12, 2, 15), estado="Aceptada", estado_contrasena=estado_contrasena,
+                             propuesta=json.dumps(propuesta or PENDIENTE), nit=nit,
+                             validacion=json.dumps(validacion) if validacion else None))
+    db.session.commit()
+    return f"{INICIO}solicitudes/{ident}"
+
+
+def _accion(cliente, url, accion, **datos):
+    return cliente.post(f"{url}/validar", data={"accion": accion, **datos}, follow_redirects=True).get_data(as_text=True)
+
+
+def _recargar(ident=40):
+    db.session.expire_all()
+    s = db.session.get(Solicitud, ident)
+    return s, reglas.json_cargar(s.validacion) or {}
+
+
+# ---------------------------------------------------------------- reglas puras
+
+def test_nit_limpio_compara_con_o_sin_guion():
+    assert reglas.nit_limpio(" 5596357-9 ") == reglas.nit_limpio("55963579") == "55963579"
+    assert reglas.nit_limpio("1234567-k") == "1234567K"
+
+
+def test_parametros_exactos_de_p1_y_p2():
+    p = _propuesta()
+    p["lineas"][1]["orden_compra"] = "OC-SIN-NUMERO"
+    datos = reglas.parametros_stod(p, "ROBOT_STOD")
+    assert datos["p1"] == {"@IdEmpresa": 1, "@Autorizador": 15, "@Proveedor": "5596357-9",
+                           "@Nombre": "DISTRIBUIDORA EJEMPLO, S.A.", "@UsuarioP": "ROBOT_STOD",
+                           "@FechaEntregaCheque": "2026-12-11", "@usuario": "ROBOT_STOD", "@Moneda": "Q"}
+    assert [(l["@Referencia"], l["@Total"], l["@OrdenCompra"]) for l in datos["p2"]] == [
+        ("A-928661614", 1120.0, 42017333), ("A-928661615", 500.0, 0)]
+
+
+def test_correcciones_cambian_gerente_fecha_y_facturas_sin_tocar_montos():
+    p = _propuesta()
+    p["alertas"].append({"nivel": "revisar", "tipo": "monto", "referencia": "928661615", "mensaje": "x"})
+    vigente, errores = consulta.aplicar_correcciones(p, {"autorizador_codigo": "20", "fecha_cheque": "2026-12-18",
+                                                         "lineas_quitadas": ["928661615"]}, StodGerentes())
+    assert errores == []
+    assert (vigente["encabezado"]["autorizador_codigo"], vigente["encabezado"]["autorizador_nombre"]) == (20, "LUIS PAZ - VENTAS")
+    assert vigente["encabezado"]["fecha_cheque"] == "2026-12-18"
+    assert [l["referencia"] for l in vigente["lineas"]] == ["928661614"] and vigente["total"] == 1120.0
+    assert vigente["alertas"] == [] and vigente["estado"] == "LISTA"
+    assert p["total"] == 1620.0   # la propuesta del robot no cambia
+
+
+@pytest.mark.parametrize("correcciones, error", [
+    ({"autorizador_codigo": "99"}, "no es un autorizador activo en STOD"),
+    ({"fecha_cheque": "18/12/2026"}, "La fecha de cheque no es válida"),
+    ({"lineas_quitadas": ["928661614", "928661615"]}, "al menos una factura"),
+])
+def test_correcciones_invalidas_dan_error(correcciones, error):
+    _, errores = consulta.aplicar_correcciones(_propuesta(), correcciones, StodGerentes())
+    assert len(errores) == 1 and error in errores[0]
+
+
+def test_revisado_marca_las_alertas_revisar_como_revisadas():
+    vigente, _ = consulta.aplicar_correcciones(_propuesta(), {"revisado": "2026-12-02T10:00:00"}, StodGerentes())
+    assert vigente["alertas"][0]["nivel"] == "revisada" and vigente["estado"] == "LISTA"
+
+
+def test_sin_stod_las_correcciones_de_fecha_y_facturas_se_aplican_igual():
+    vigente, errores = consulta.aplicar_correcciones(_propuesta(), {"autorizador_codigo": "20", "lineas_quitadas": ["928661615"]},
+                                                     consulta._SinStod())
+    assert errores == ["No se pudo consultar STOD para comprobar el autorizador elegido."]
+    assert vigente["total"] == 1120.0 and vigente["encabezado"]["autorizador_codigo"] == 15
+
+
+def test_revalidar_bloquea_factura_vigente_del_mismo_nit_y_anticipos():
+    stod = StodValidacion(en_contrasenas=[
+        {"Contrasena": 1, "Serie": "A", "Numero": 7, "Proveedor": "55963579", "Referencia": "A-928661614"},
+        {"Contrasena": 2, "Serie": "B", "Numero": 8, "Proveedor": "111", "Referencia": "928661615"}],
+        anticipos={"42017333": [{"DocNum": 555, "DocTotal": 100.0}]})
+    p = consulta.revalidar_en_stod(_propuesta(), stod)
+    tipos = sorted((a["tipo"], a["nivel"], a["referencia"]) for a in p["alertas"])
+    assert tipos == [("anticipo", "bloqueo", None), ("duplicado", "bloqueo", "928661614"),
+                     ("duplicado", "revisar", "928661615"), ("fecha_cheque", "revisar", None)]
+    assert p["estado"] == "BLOQUEADA"
+    assert ("facturas", ["928661614", "928661615", "A-928661614", "A-928661615"]) in stod.consultas
+
+
+# ---------------------------------------------------------------- STOD: consultas nuevas (solo SELECT)
+
+def test_facturas_en_contrasenas_vigentes_y_anticipos_son_solo_consultas(config_stod):
+    def respuesta(sql, params):
+        if "CPRO_Empresa" in sql:
+            return ["Servidor", "Base_Datos"], [("SRV-SAP", "SBO_CANELLA")]
+        if "OVPM" in sql:
+            return ["DocNum", "DocTotal", "DocDate", "U_OCDocNum"], [(i, 1.0, None, "42017333") for i in range(7)]
+        return ["Contrasena", "Referencia"], [(1, "A-928661614")]
+    conexion = _ConexionFalsa(respuesta)
+    stod = StodPruebas(config_stod, conectar=lambda *a, **k: conexion)
+    assert stod.contrasenas_de_facturas(["928661614", " "]) == [{"Contrasena": 1, "Referencia": "A-928661614"}]
+    assert conexion.consultas[0][1] == ("928661614", "%-928661614") and "Estado = 'P'" in conexion.consultas[0][0]
+    anticipos = stod.anticipos_de_ocs(["42017333"], 1)
+    assert len(anticipos["42017333"]) == 5   # como el prototipo: hasta 5 pagos por OC
+    assert "[SRV-SAP].[SBO_CANELLA].dbo.OVPM" in conexion.consultas[-1][0]
+    assert stod.anticipos_de_ocs([], 1) == {}
+
+
+# ---------------------------------------------------------------- grabación P1/P2 (solo STOD de pruebas)
+
+class _ConexionGrabacion:
+    """STOD de pruebas simulado para P1/P2: responde según la consulta y registra lo ejecutado."""
+
+    def __init__(self, servidor=("SRV-DESAIT5", "STOD_SAPBONE"), series=(("VE", 3343),), detalle=None):
+        self.servidor, self.series, self.autocommit = servidor, list(series), True
+        self.detalle = detalle if detalle is not None else [("A-928661614", Decimal("1120.00"), 42017333),
+                                                            ("A-928661615", Decimal("500.00"), 42017333)]
+        self.ejecutadas, self.confirmada, self.deshecha, self.cerrada = [], False, False, False
+
+    def cursor(self):
+        conexion = self
+
+        class Cursor:
+            description = None
+
+            def execute(self, sql, params=()):
+                conexion.ejecutadas.append((sql, tuple(params)))
+                self.description = [("x",)] if "EXEC" in sql else None
+                if "@@SERVERNAME" in sql:
+                    self._uno = conexion.servidor
+                elif "CPRO_Parametros" in sql:
+                    self._todos = conexion.series
+                elif "InsertarContrasenasP1" in sql:
+                    self._uno = (1, "91300")
+                elif "InsertarContrasenasP2" in sql:
+                    self._uno = (1, "Ok")
+                elif "COUNT(*)" in sql:
+                    self._uno = (len(conexion.detalle), sum(t for _, t, _ in conexion.detalle))
+                elif "FROM CPRO_ContrasenasMaestro" in sql:
+                    self._uno = ("VE", 3343, 1, "5596357-9", "ROBOT_STOD")
+                elif "LTRIM(RTRIM(Referencia))" in sql:
+                    self._todos = conexion.detalle
+
+            def fetchone(self):
+                return self._uno
+
+            def fetchall(self):
+                return self._todos
+
+            def nextset(self):
+                return False
+
+        return Cursor()
+
+    def commit(self):
+        self.confirmada = True
+
+    def rollback(self):
+        self.deshecha = True
+
+    def close(self):
+        self.cerrada = True
+
+
+def _grabador(conexion, servidor="128.1.200.70"):
+    from app.modulos.contrasenas.stod_escritura import GrabadorStodPruebas
+    config = configuracion.ConfiguracionStod(servidor=servidor, base="STOD_SAPBONE", usuario="u", contrasena="c")
+    return GrabadorStodPruebas(config, conectar=lambda *a: conexion)
+
+
+def test_grabar_crea_p1_y_una_p2_por_factura_y_verifica_lo_grabado():
+    conexion = _ConexionGrabacion()
+    generada = _grabador(conexion).grabar_contrasena(reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
+    assert generada == {"contrasena": 91300, "serie": "VE", "numero": 3343, "total": 1620.0, "facturas": 2}
+    procedimientos = [sql.split("EXEC dbo.")[1].split(" ")[0] for sql, _ in conexion.ejecutadas if "EXEC" in sql]
+    assert procedimientos == ["CPRO_InsertarContrasenasP1", "CPRO_InsertarContrasenasP2", "CPRO_InsertarContrasenasP2"]
+    p2 = [p for sql, p in conexion.ejecutadas if "P2" in sql and "EXEC" in sql]
+    assert p2[0] == (91300, "A-928661614", Decimal("1120.00"), 42017333, "ROBOT_STOD")
+    assert conexion.confirmada and not conexion.deshecha and conexion.cerrada
+
+
+def test_grabar_deshace_todo_si_el_detalle_no_coincide():
+    conexion = _ConexionGrabacion(detalle=[("A-928661614", Decimal("1120.00"), 42017333),
+                                           ("A-999", Decimal("500.00"), 42017333)])
+    with pytest.raises(EscrituraBloqueada, match="no coincide con lo validado"):
+        _grabador(conexion).grabar_contrasena(reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
+    assert conexion.deshecha and not conexion.confirmada
+
+
+def test_grabar_exige_una_sola_serie_del_robot():
+    conexion = _ConexionGrabacion(series=[("VE", 1), ("A", 2)])
+    with pytest.raises(EscrituraBloqueada, match="exactamente una serie"):
+        _grabador(conexion).grabar_contrasena(reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
+    assert not any("EXEC" in sql for sql, _ in conexion.ejecutadas) and conexion.deshecha
+
+
+def test_grabar_nunca_escribe_fuera_de_stod_de_pruebas():
+    with pytest.raises(EscrituraBloqueada, match="no es el de STOD de pruebas"):
+        _grabador(_ConexionGrabacion(), servidor="128.1.200.180").grabar_contrasena(
+            reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
+    conexion = _ConexionGrabacion(servidor=("SRV-PRODUCCION", "STOD_SAPBONE"))
+    with pytest.raises(EscrituraBloqueada, match="no es la base de STOD de pruebas"):
+        _grabador(conexion).grabar_contrasena(reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
+    assert not any("EXEC" in sql for sql, _ in conexion.ejecutadas)
+
+
+def test_la_grabacion_esta_apagada_salvo_que_se_encienda(config_stod, monkeypatch):
+    assert configuracion.leer().grabar is False
+    monkeypatch.setenv("CONTRASENAS_STOD_GRABAR", "1")
+    assert configuracion.leer().grabar is True
+
+
+# ---------------------------------------------------------------- pantalla: permisos
+
+@pytest.mark.parametrize("nivel", ["supervisa"])
+def test_quien_supervisa_no_valida_ni_registra_terceros(app, entrar_como, validar, nivel):
+    c = entrar_como(_con_nivel(nivel))
+    url = _pendiente()
+    html = c.get(url).get_data(as_text=True)
+    assert 'id="validar"' not in html and "Registrar tercero" not in html
+    for accion in ("corregir", "aceptar", "rechazar", "reabrir"):
+        assert c.post(f"{url}/validar", data={"accion": accion, "motivo": "x"}).status_code == 403
+    assert c.post(f"{url}/tercero").status_code == 403
+    assert db.session.get(Solicitud, 40).estado_contrasena == "PENDIENTE"
+
+
+def test_quien_opera_ve_el_formulario_de_validacion(app, opera, validar):
+    html = opera.get(_pendiente()).get_data(as_text=True)
+    assert 'id="validar"' in html and "Simulación: Aceptar no graba en STOD" in html
+    assert "20 - LUIS PAZ - VENTAS" in html and 'name="quitar"' in html and "Vista previa" in html
+
+
+def test_las_ya_resueltas_no_muestran_el_formulario(app, opera, validar):
+    html = opera.get(_pendiente(estado_contrasena="GENERADA")).get_data(as_text=True)
+    assert 'id="validar"' not in html
+
+
+def test_rechazar_empleado_nuevo_es_solo_para_quien_administra(app, opera, validar):
+    assert opera.post(f"{INICIO}autorizadores/empleado/rechazar", data={"persona": "x", "registros": "40"}).status_code == 403
+
+
+# ---------------------------------------------------------------- corregir y aceptar
+
+def test_aplicar_cambios_guarda_las_correcciones_y_las_muestra(app, opera, validar):
+    url = _pendiente()
+    html = _accion(opera, url, "corregir", autorizador_codigo="20", fecha_cheque="2026-12-18", quitar="928661615")
+    assert "Cambios aplicados" in html and "LUIS PAZ - VENTAS" in html and "1,120.00" in html
+    s, v = _recargar()
+    assert s.estado_contrasena == "PENDIENTE"
+    assert v["correcciones"]["autorizador_codigo"] == "20" and v["correcciones"]["lineas_quitadas"] == ["928661615"]
+    assert v["correcciones"]["revisado"]
+    assert any(e["evento"] == "contrasenas.solicitud.corregida" for e in _eventos(app))
+
+
+def test_aceptar_en_simulacion_deja_validada_con_los_parametros_y_el_usuario(app, opera, validar):
+    url = _pendiente()
+    html = _accion(opera, url, "aceptar", fecha_cheque="2026-12-11")
+    assert "VALIDADA (simulación)" in html
+    s, v = _recargar()
+    assert s.estado_contrasena == "VALIDADA" and v["modo"] == "SIMULACION" and v["usuario"] == "valida"
+    assert v["parametros"]["p1"]["@usuario"] == "ROBOT_STOD" and len(v["parametros"]["p2"]) == 2
+    assert v["propuesta_validada"]["total"] == 1620.0
+    assert validar.grabador.llamadas == []   # simulación: nada en STOD
+    assert "Datos exactos para STOD (P1 / P2)" in opera.get(url).get_data(as_text=True)
+
+
+def test_aceptar_vuelve_a_consultar_stod_y_no_acepta_si_hay_bloqueo(app, opera, validar):
+    validar.stod.anticipos = {"42017333": [{"DocNum": 9, "DocTotal": 1.0}]}
+    html = _accion(opera, _pendiente(), "aceptar")
+    assert "hay alertas que bloquean" in html
+    assert _recargar()[0].estado_contrasena == "PENDIENTE"
+
+
+def test_aceptar_sin_gerente_pide_elegirlo(app, opera, validar):
+    p = _propuesta(autorizador_codigo=None)
+    p["alertas"] = [{"nivel": "gerente", "tipo": "autorizador", "referencia": None, "mensaje": "Sin gerente."}]
+    html = _accion(opera, _pendiente(propuesta=p), "aceptar")
+    assert "Elija el gerente autorizador" in html and _recargar()[0].estado_contrasena == "PENDIENTE"
+
+
+def test_aceptar_dos_veces_solo_valida_una(app, opera, validar):
+    url = _pendiente()
+    _accion(opera, url, "aceptar")
+    html = _accion(opera, url, "aceptar")
+    assert "ya no se puede modificar" in html
+
+
+def test_con_la_grabacion_encendida_aceptar_graba_en_stod_de_pruebas(app, opera, validar):
+    validar.grabar = True
+    url = _pendiente()
+    assert "Aceptar graba en STOD de pruebas" in opera.get(url).get_data(as_text=True)
+    html = _accion(opera, url, "aceptar")
+    assert "Contraseña VE-3343 generada en STOD de pruebas" in html
+    s, v = _recargar()
+    assert s.estado_contrasena == "GENERADA" and v["stod"]["contrasena"] == 91300 and v["modo"] == "GRABACION"
+    assert validar.grabador.llamadas[0][1]["p1"]["@Autorizador"] == 15
+    assert any(e["evento"] == "contrasenas.solicitud.generada" for e in _eventos(app))
+
+
+def test_si_stod_no_graba_queda_en_error_con_el_motivo(app, opera, validar):
+    validar.grabar, validar.grabador.error = True, "P1 no creó la contraseña: proveedor inválido"
+    html = _accion(opera, _pendiente(), "aceptar")
+    assert "No se grabó en STOD" in html and "proveedor inválido" in html
+    s, v = _recargar()
+    assert s.estado_contrasena == "ERROR" and "proveedor inválido" in v["error_grabacion"]
+
+
+def test_recordar_gerente_lo_guarda_en_autorizadores(app, opera, validar):
+    p = _propuesta(autorizador_codigo=None, autorizador_nombre="", realizado_por="COMPRAS - Julissa Gomez")
+    _accion(opera, _pendiente(propuesta=p), "corregir", autorizador_codigo="20", recordar_autorizador="1",
+            persona_autorizador="Julissa Gomez")
+    assert [(m.persona, m.gerente) for m in Autorizador.query.all()] == [("Julissa Gomez", "LUIS PAZ - VENTAS")]
+
+
+# ---------------------------------------------------------------- rechazar, reabrir, terceros, vista previa
+
+def _acumulada(nit, factura):
+    db.session.add(FacturaAcumulada(id_transaccion=f"{nit}_{factura}", nit_proveedor=nit, numero_factura=factura,
+                                    monto_esperado=1, monto_pendiente=0, estado="COMPLETA"))
+
+
+def test_rechazar_exige_motivo_y_libera_solo_sus_facturas(app, opera, validar):
+    url = _pendiente()
+    for nit, factura in (("5596357-9", "928661614"), ("5596357-9", "928661615"), ("5596357-9", "otra"), ("111", "928661614")):
+        _acumulada(nit, factura)
+    db.session.commit()
+    assert "Escriba el motivo" in _accion(opera, url, "rechazar", motivo="  ")
+    html = _accion(opera, url, "rechazar", motivo="Factura con error")
+    assert "facturas quedaron liberadas" in html
+    s, v = _recargar()
+    assert (s.estado_contrasena, s.estado, s.motivo) == ("RECHAZADA", "Rechazada", "Rechazada al validar: Factura con error")
+    assert v["motivo_rechazo"] == "Factura con error" and v["usuario"] == "valida"
+    assert sorted(f.id_transaccion for f in FacturaAcumulada.query.all()) == ["111_928661614", "5596357-9_otra"]
+
+
+def test_reabrir_solo_una_anulada(app, opera, validar):
+    url = _pendiente(estado_contrasena="ANULADA")
+    assert "Volver a generar" in opera.get(url).get_data(as_text=True)
+    assert "volvió a revisión" in _accion(opera, url, "reabrir")
+    assert _recargar()[0].estado_contrasena == "PENDIENTE"
+    assert "Solo se puede volver a generar" in _accion(opera, url, "reabrir")
+
+
+def test_registrar_tercero_desde_la_alerta(app, opera, validar):
+    p = _propuesta()
+    p["alertas"].append({"nivel": "revisar", "tipo": "tercero", "referencia": None,
+                         "mensaje": "Factura de tercero (AEROLINEA SA)."})
+    url = _pendiente(propuesta=p)
+    assert "Registrar tercero" in opera.get(url).get_data(as_text=True)
+    html = opera.post(f"{url}/tercero", data={"emisores": "AEROLINEA SA"}, follow_redirects=True).get_data(as_text=True)
+    assert "registrado en Facturas de terceros" in html and "Proveedor en Facturas de terceros" in html
+    t = db.session.get(ProveedorTercero, "5596357-9")
+    assert t.motivo == "Registrado desde la solicitud #40 (factura de AEROLINEA SA)"
+
+
+def test_vista_previa_es_un_pdf_con_los_datos_corregidos(app, opera, validar):
+    url = _pendiente(validacion={"correcciones": {"lineas_quitadas": ["928661615"]}})
+    r = opera.get(f"{url}/vista-previa.pdf")
+    assert r.status_code == 200 and r.mimetype == "application/pdf"
+    from pypdf import PdfReader
+    texto = PdfReader(io.BytesIO(r.data)).pages[0].extract_text()
+    assert "VISTA PREVIA" in texto and "A-928661614" in texto and "A-928661615" not in texto and "Q1,120.00" in texto
+
+
+def test_rechazar_empleado_nuevo_rechaza_sus_pendientes(app, entrar_como, validar):
+    c = entrar_como(_con_nivel("administra", "jefa_teso"))
+    p = _propuesta(autorizador_codigo=None, autorizador_nombre="", realizado_por="TALLER - Pedro Perez")
+    _pendiente(40, propuesta=p)
+    _pendiente(41, propuesta=p, estado_contrasena="GENERADA")
+    html = c.post(f"{INICIO}autorizadores/empleado/rechazar", data={"persona": "Pedro Perez", "registros": ["40", "41"]},
+                  follow_redirects=True).get_data(as_text=True)
+    assert "Se rechazaron 1 solicitud(es) de Pedro Perez: #40" in html
+    assert _recargar(40)[0].estado_contrasena == "RECHAZADA" and _recargar(41)[0].estado_contrasena == "GENERADA"
+
+
+# ================================================================ PDF con los formatos Crystal de STOD
+
+from app.modulos.contrasenas import crystal  # noqa: E402
+
+
+class CrystalFalso:
+    def __init__(self, error=None):
+        self.llamadas, self.error = [], error
+
+    def pdf_contrasena(self, contrasena_id, id_empresa, salida):
+        self.llamadas.append(("contrasena", contrasena_id, id_empresa, salida))
+        if self.error:
+            raise crystal.CrystalNoDisponible(self.error)
+        salida.parent.mkdir(parents=True, exist_ok=True)
+        salida.write_bytes(_pdf(f"Contraseña {contrasena_id}"))
+        return salida
+
+    def reporte_diario(self, moneda, desde, hasta, autorizador, id_empresa, usuario, salida):
+        self.llamadas.append(("reporte", moneda, desde, hasta, autorizador, id_empresa, usuario))
+        salida.parent.mkdir(parents=True, exist_ok=True)
+        salida.write_bytes(_pdf("Reporte por gerente"))
+        return salida
+
+
+@pytest.fixture
+def con_crystal(monkeypatch):
+    generador = CrystalFalso()
+    monkeypatch.setattr(views, "fuente_crystal", lambda: generador)
+    return generador
+
+
+def _carpeta_crystal(tmp_path):
+    carpeta = tmp_path / "crystal"
+    carpeta.mkdir()
+    for nombre in (crystal.AYUDANTE_CONTRASENA, crystal.AYUDANTE_DIARIO, crystal.FORMATO_CONTRASENA,
+                   *crystal.FORMATOS_DIARIO.values()):
+        (carpeta / nombre).write_bytes(b"x")
+    return carpeta
+
+
+def _crystal_real(carpeta, formatos_stod=""):
+    return crystal.CrystalStod(configuracion.ConfiguracionStod(servidor="128.1.200.70", base="STOD_SAPBONE",
+                                                               usuario="robot", contrasena="secreta"),
+                               configuracion.ConfiguracionCrystal(carpeta=str(carpeta), formatos_stod=formatos_stod))
+
+
+def test_crystal_llama_al_ayudante_con_la_conexion_de_stod_de_pruebas(tmp_path, monkeypatch):
+    carpeta, llamadas = _carpeta_crystal(tmp_path), []
+
+    def ayudante(comando, entorno):
+        llamadas.append((comando, entorno["STOD_CONN"]))
+        open(comando[-1], "wb").write(_pdf("Contraseña"))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+    monkeypatch.setattr(crystal, "_ejecutar_programa", ayudante)
+    salida = _crystal_real(carpeta).pdf_contrasena(91300, 1, tmp_path / "tramite" / "Contrasena_STOD_VE-3343.pdf")
+    assert salida.is_file() and not list((tmp_path / "tramite").glob("*.gen.pdf"))
+    comando, conexion = llamadas[0]
+    assert comando[:3] == [str(carpeta / crystal.AYUDANTE_CONTRASENA), "91300", "1"]
+    assert comando[3] == str(carpeta / "CPRO_Contrasenas03.rpt")
+    assert "Data Source=128.1.200.70;Initial Catalog=STOD_SAPBONE;" in conexion
+
+    _crystal_real(carpeta).reporte_diario("$", date(2026, 12, 1), date(2026, 12, 2), 20, 3, "ROBOT_STOD",
+                                          tmp_path / "reporte.pdf")
+    assert llamadas[1][0][1:7] == ["USD", "2026-12-01", "2026-12-02", "20", "3", "ROBOT_STOD"]
+    assert llamadas[1][0][7] == str(carpeta / "CPRO_Contrasenas022.rpt")
+
+
+def test_si_el_ayudante_se_niega_se_muestra_su_motivo_y_no_queda_pdf(tmp_path, monkeypatch):
+    monkeypatch.setattr(crystal, "_ejecutar_programa", lambda c, e: SimpleNamespace(
+        returncode=3, stdout="", stderr="Bloqueado: no es la base de pruebas (SRV-PROD/STOD_SAPBONE)."))
+    salida = tmp_path / "Contrasena_STOD_A-1.pdf"
+    with pytest.raises(crystal.CrystalNoDisponible, match="no es la base de pruebas"):
+        _crystal_real(_carpeta_crystal(tmp_path)).pdf_contrasena(1, 1, salida)
+    assert not salida.exists() and not list(tmp_path.glob("*.gen.pdf"))
+
+
+def test_sin_ayudante_o_sin_formato_avisa_sin_ejecutar_nada(tmp_path):
+    carpeta = _carpeta_crystal(tmp_path)
+    (carpeta / crystal.FORMATO_CONTRASENA).unlink()
+    with pytest.raises(crystal.CrystalNoDisponible, match="CPRO_Contrasenas03.rpt"):
+        _crystal_real(carpeta).pdf_contrasena(1, 1, tmp_path / "x.pdf")
+    (carpeta / crystal.AYUDANTE_DIARIO).unlink()
+    with pytest.raises(crystal.CrystalNoDisponible, match="GenerarReporteDiario.exe"):
+        _crystal_real(carpeta).reporte_diario("Q", date(2026, 12, 1), date(2026, 12, 1), 0, 1, "R", tmp_path / "r.pdf")
+
+
+def test_crystal_exige_su_carpeta_en_el_env(monkeypatch):
+    with pytest.raises(configuracion.ConfiguracionIncompleta, match="CONTRASENAS_CRYSTAL_DIR"):
+        configuracion.leer_crystal()
+    monkeypatch.setenv("CONTRASENAS_CRYSTAL_DIR", r"C:\orbit\crystal")
+    assert configuracion.leer_crystal().formatos_stod == ""
+
+
+def test_el_formato_que_cambio_en_stod_se_copia_y_el_anterior_se_respalda(tmp_path):
+    stod, local = tmp_path / "stod", tmp_path / "crystal" / "CPRO_Contrasenas03.rpt"
+    stod.mkdir()
+    local.parent.mkdir()
+    local.write_bytes(b"viejo")
+    (stod / local.name).write_bytes(b"formato nuevo")
+    assert crystal.formato_vigente(local, str(stod)).read_bytes() == b"formato nuevo"
+    assert [r.read_bytes() for r in (local.parent / "respaldos").iterdir()] == [b"viejo"]
+    crystal.formato_vigente(local, str(stod))   # sin cambios: no se vuelve a copiar ni a respaldar
+    assert len(list((local.parent / "respaldos").iterdir())) == 1
+    assert crystal.formato_vigente(local, str(tmp_path / "no-responde")).read_bytes() == b"formato nuevo"
+
+
+def _pdf_como_crystal(*montos: str) -> bytes:
+    """Hojas que ubican el texto con Tm, como las exporta Crystal (fpdf usa Td)."""
+    from pypdf import PageObject, PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+    escritor = PdfWriter()
+    for monto in montos:
+        hoja = PageObject.create_blank_page(width=612, height=792)
+        flujo = DecodedStreamObject()
+        flujo.set_data(f"BT /F1 9 Tf 1 0 0 1 300 100 Tm (Monto Total Contrase\\361a : {monto}) Tj ET".encode("latin-1"))
+        hoja[NameObject("/Contents")] = escritor._add_object(flujo)
+        hoja[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({
+            NameObject("/F1"): DictionaryObject({
+                NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica-Bold"),
+                NameObject("/Encoding"): NameObject("/WinAnsiEncoding")})})})
+        escritor.add_page(hoja)
+    salida = io.BytesIO()
+    escritor.write(salida)
+    return salida.getvalue()
+
+
+def test_las_hojas_intermedias_dicen_sub_total(tmp_path):
+    from pypdf import PdfReader
+    ruta = tmp_path / "c.pdf"
+    ruta.write_bytes(_pdf_como_crystal("1,120.00", "1,620.00"))
+    crystal.subtotal_en_hojas_intermedias(ruta)
+    hojas = [p.extract_text() for p in PdfReader(str(ruta)).pages]
+    assert "Sub-Total" in hojas[0] and "Sub-Total" not in hojas[1]
+
+
+def test_aceptar_con_grabacion_genera_el_pdf_oficial_en_la_carpeta(app, opera, validar, con_crystal, tmp_path):
+    validar.grabar = True
+    url = _pendiente()
+    s = db.session.get(Solicitud, 40)
+    s.carpeta = str(tmp_path)
+    db.session.commit()
+    html = _accion(opera, url, "aceptar")
+    assert "generada en STOD de pruebas" in html and "no se pudo generar su PDF" not in html
+    assert con_crystal.llamadas == [("contrasena", 91300, 1, tmp_path / "Contrasena_STOD_VE-3343.pdf")]
+    assert (tmp_path / "Contrasena_STOD_VE-3343.pdf").is_file()
+    assert "Contraseña oficial" in opera.get(url).get_data(as_text=True)
+
+
+def test_si_crystal_falla_la_contrasena_queda_generada_con_aviso(app, opera, validar, con_crystal):
+    validar.grabar, con_crystal.error = True, "Falta el runtime de Crystal."
+    html = _accion(opera, _pendiente(), "aceptar")
+    assert "quedó grabada, pero no se pudo generar su PDF: Falta el runtime de Crystal." in html
+    assert _recargar()[0].estado_contrasena == "GENERADA"
+
+
+def test_la_contrasena_oficial_usa_la_que_ya_esta_y_solo_si_esta_grabada(tramite, tesoreria, con_crystal):
+    r = tesoreria.get(f"{DOCS}/contrasena.pdf")
+    assert r.status_code == 200 and r.data.startswith(b"%PDF") and con_crystal.llamadas == []
+    _detallada(ident=22, estado_contrasena="VALIDADA")
+    assert tesoreria.get("/m/contrasenas/solicitudes/22/contrasena.pdf").status_code == 404
+
+
+def test_documentos_genera_la_contrasena_oficial_que_falta(tramite, tesoreria, con_crystal):
+    (tramite / "Contrasena_STOD_A-87927.pdf").unlink()
+    s = db.session.get(Solicitud, 20)
+    v = json.loads(s.validacion)
+    v["propuesta_validada"] = {"encabezado": {"id_empresa": 3}}
+    s.validacion = json.dumps(v)
+    db.session.commit()
+    html = tesoreria.get(f"{DOCS}/documentos").get_data(as_text=True)
+    assert con_crystal.llamadas == [("contrasena", 91234, 3, tramite / "Contrasena_STOD_A-87927.pdf")]
+    assert "Contrasena_STOD_A-87927.pdf" in html and "no se pudo generar" not in html.lower()
+
+
+def test_documentos_avisa_si_crystal_no_esta_configurado(tramite, tesoreria):
+    (tramite / "Contrasena_STOD_A-87927.pdf").unlink()
+    html = tesoreria.get(f"{DOCS}/documentos").get_data(as_text=True)
+    assert "No se pudo generar el PDF de la contraseña: Faltan variables en .env" in html
+
+
+def test_reporte_por_gerente_en_pdf_con_el_formato_de_stod(app, tesoreria, con_crystal):
+    r = tesoreria.get(f"{REPORTE}/reporte.pdf?moneda=USD&empresa=3&desde=2026-12-02&hasta=2026-12-01&autorizador=20")
+    assert r.status_code == 200 and r.mimetype == "application/pdf"
+    assert con_crystal.llamadas == [("reporte", "$", date(2026, 12, 1), date(2026, 12, 2), 20, 3, "ROBOT_STOD")]
+    assert "contrasenas.reporte.pdf" in {e["evento"] for e in _eventos(app)}
+
+
+def test_cambiar_autorizador_vuelve_a_generar_el_pdf_oficial(app, administra, stod_acciones, con_crystal, tmp_path):
+    (tmp_path / "Contrasena_STOD_A-87927.pdf").write_bytes(_pdf("con el gerente anterior"))
+    _detallada(ident=8, carpeta=str(tmp_path), validacion=json.dumps(
+        dict(VALIDACION_COMPLETA, propuesta_validada={"encabezado": {"id_empresa": 1}})))
+    administra.post(CAMBIAR, data={"serie": "A", "numero": "87927", "contrasena_id": "91234", "autorizador": "20"})
+    assert [l[:2] for l in con_crystal.llamadas] == [("contrasena", 91234)]
+
+
+# ---------------------------------------------------------------- paquete del gerente
+
+from app.modulos.contrasenas import paquete_gerente  # noqa: E402
+
+PAQUETE_GERENTE = "/m/contrasenas/paquete-gerente"
+RANGO = "gerente=20&desde=2026-12-01&hasta=2026-12-01"
+
+
+def _fila_vigente(contrasena, numero, autorizador=20, nombre="LUIS PAZ - VENTAS"):
+    return {"Contrasena": contrasena, "Estado": "P", "Fecha": datetime(2026, 12, 1, 10), "IdEmpresa": 1, "Moneda": "Q",
+            "Serie": "A", "Numero": numero, "Autorizador": autorizador, "AutorizadorNombre": nombre}
+
+
+@pytest.fixture
+def gerente_con_dos(app, tmp_path, monkeypatch):
+    """Dos contraseñas generadas del gerente 20 (A-2 llegó antes que A-1) y una del gerente 15, cada una con su
+    carpeta: contraseña oficial, factura y OC."""
+    for ident, contrasena, numero in ((30, 501, 2), (31, 502, 1), (32, 503, 3)):
+        carpeta = tmp_path / str(ident)
+        carpeta.mkdir()
+        (carpeta / f"Contrasena_STOD_A-{numero}.pdf").write_bytes(_pdf(f"Contraseña A-{numero}"))
+        (carpeta / f"FAC-{ident}.pdf").write_bytes(_pdf(f"FACTURA {ident}"))
+        (carpeta / "OC-42017333.pdf").write_bytes(_pdf("Orden de compra numero 42017333"))
+        validacion = {"stod": {"contrasena": contrasena, "serie": "A", "numero": numero},
+                      "propuesta_validada": {"encabezado": {"id_empresa": 1, "proveedor_nombre": f"PROVEEDOR {ident}"}}}
+        _detallada(ident=ident, carpeta=str(carpeta), validacion=json.dumps(validacion), ordenes_compra="42017333",
+                   recibido=datetime(2026, 12, 1, 15, ident - 30))
+    stod = StodSimulado(contrasenas={501: _fila_vigente(501, 2), 502: _fila_vigente(502, 1),
+                                     503: _fila_vigente(503, 3, 15, "ANA LOPEZ - COMPRAS")})
+    generador = CrystalFalso()
+    monkeypatch.setattr(views, "fuente_stod", lambda: stod)
+    monkeypatch.setattr(views, "fuente_crystal", lambda: generador)
+    monkeypatch.setattr(paquete_gerente, "_guardados", {})
+    return generador
+
+
+def test_paquete_del_gerente_trae_su_reporte_y_sus_contrasenas_en_orden(gerente_con_dos, tesoreria):
+    html = tesoreria.get(f"{PAQUETE_GERENTE}?{RANGO}").get_data(as_text=True)
+    assert gerente_con_dos.llamadas == [("reporte", "Q", date(2026, 12, 1), date(2026, 12, 1), 20, 1, "ROBOT_STOD")]
+    grupos = re.findall(r'<h4 class="mt-3 mb-2">([^<]+)</h4>', html)
+    assert grupos == ["Reporte por gerente autorizador", "Contraseña A-1 · PROVEEDOR 31", "Contraseña A-2 · PROVEEDOR 30"]
+    assert "LUIS PAZ - VENTAS" in html and "A-3" not in html
+    assert "7 hojas" in html   # reporte + (contraseña, factura, OC) por cada una
+
+
+def test_paquete_del_gerente_imprime_las_hojas_elegidas_sin_volver_a_correr_crystal(gerente_con_dos, tesoreria):
+    from pypdf import PdfReader
+    tesoreria.get(f"{PAQUETE_GERENTE}?{RANGO}")
+    r = tesoreria.get(f"{PAQUETE_GERENTE}.pdf?{RANGO}&paginas=1,3")
+    assert r.status_code == 200 and len(PdfReader(io.BytesIO(r.data)).pages) == 2
+    assert tesoreria.get(f"{PAQUETE_GERENTE}/2.png?{RANGO}").mimetype == "image/png"
+    assert tesoreria.get(f"{PAQUETE_GERENTE}/99.png?{RANGO}").status_code == 404
+    assert len(gerente_con_dos.llamadas) == 1
+
+
+def test_paquete_del_gerente_sin_contrasenas_o_sin_gerente_avisa(gerente_con_dos, tesoreria):
+    html = tesoreria.get(f"{PAQUETE_GERENTE}?gerente=99&desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    assert "no tiene contraseñas generadas" in html
+    assert "Elija un gerente autorizador" in tesoreria.get(PAQUETE_GERENTE).get_data(as_text=True)
+    assert tesoreria.get(f"{PAQUETE_GERENTE}.pdf?gerente=99").status_code == 404
+
+
+def test_paquete_del_gerente_avisa_si_crystal_falla(gerente_con_dos, tesoreria, monkeypatch):
+    def falla(*_a, **_k):
+        raise crystal.CrystalNoDisponible("Falta el runtime de Crystal.")
+    monkeypatch.setattr(gerente_con_dos, "reporte_diario", falla)
+    html = tesoreria.get(f"{PAQUETE_GERENTE}?{RANGO}").get_data(as_text=True)
+    assert "No se pudo generar el Reporte por gerente autorizador: Falta el runtime de Crystal." in html
+
+
+def test_la_lista_ofrece_el_paquete_al_filtrar_un_gerente(gerente_con_dos, tesoreria):
+    html = tesoreria.get(f"{INICIO}?{RANGO}").get_data(as_text=True)
+    assert "Paquete del gerente" in html and "paquete-gerente?gerente=20" in html
+    assert "Paquete del gerente" not in tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+
+# ================================================================ misma experiencia que el prototipo (spec 006)
+
+def test_ventana_de_archivos_de_la_lista(tramite, tesoreria, app):
+    datos = tesoreria.get(f"{DOCS}/archivos.json").get_json()
+    nombres = [a["nombre"] for a in datos["archivos"]]
+    assert "OC-42017333.pdf" in nombres and "logo.png" not in nombres and "_paginas_oc.json" not in nombres
+    assert datos["archivos"][0]["url"].startswith(f"{DOCS}/archivos/")
+    _detallada(ident=21, carpeta=r"\servidor\no-existe\x")
+    falla = tesoreria.get("/m/contrasenas/solicitudes/21/archivos.json").get_json()
+    assert falla == {"error": "No se encontraron los archivos de esta solicitud.", "archivos": []}
+
+
+def test_hojas_del_selector_compaginadas_y_sin_compaginar(tramite, tesoreria):
+    datos = tesoreria.get(f"{DOCS}/paquete.json").get_json()
+    assert [h["tipo"] for h in datos["hojas"]] == ["Contraseña", "Factura", "Orden de compra", "Factura", "Orden de compra"]
+    primera = datos["hojas"][1]
+    assert primera == {"n": 2, "tipo": "Factura", "documento": "FAC-928661614.pdf", "pagina": 1, "de": 1,
+                       "oc": "42017333", "grupo": None, "clave": "FAC-928661614.pdf#0",
+                       "miniatura": f"{DOCS}/paquete/2.png?compaginar=1"}
+    assert datos["pdf"] == f"{DOCS}/paquete.pdf?compaginar=1"
+    sin = tesoreria.get(f"{DOCS}/paquete.json?compaginar=0").get_json()
+    assert [h["documento"] for h in sin["hojas"]][1:3] == ["FAC-555.pdf", "FAC-928661614.pdf"]
+    assert sin["hojas"][1]["oc"] is None and sin["pdf"].endswith("compaginar=0")
+
+
+def test_solo_los_pdf_del_modulo_se_muestran_dentro_de_sus_paginas(tramite, tesoreria):
+    for url in (f"{DOCS}/archivos/OC-42017333.pdf", f"{DOCS}/paquete.pdf"):
+        r = tesoreria.get(url)
+        assert r.headers["X-Frame-Options"] == "SAMEORIGIN" and "frame-ancestors 'self'" in r.headers["Content-Security-Policy"]
+    r = tesoreria.get(DOCS)
+    assert r.headers["X-Frame-Options"] == "DENY" and "frame-ancestors 'none'" in r.headers["Content-Security-Policy"]
+
+
+def test_hojas_del_paquete_del_gerente_para_el_selector(gerente_con_dos, tesoreria):
+    datos = tesoreria.get(f"{PAQUETE_GERENTE}.json?{RANGO}").get_json()
+    assert datos["gerente"] == "LUIS PAZ - VENTAS" and len(datos["hojas"]) == 7
+    assert list(dict.fromkeys(h["grupo"] for h in datos["hojas"])) == [
+        "Reporte por gerente autorizador", "Contraseña A-1 · PROVEEDOR 31", "Contraseña A-2 · PROVEEDOR 30"]
+    assert datos["hojas"][0]["miniatura"].startswith(f"{PAQUETE_GERENTE}/1.png?")
+    assert datos["pdf"].startswith(f"{PAQUETE_GERENTE}.pdf?")
+    sin = tesoreria.get(f"{PAQUETE_GERENTE}.json?gerente=99&desde=2026-12-01&hasta=2026-12-01").get_json()
+    assert sin["hojas"] == [] and "no tiene contraseñas generadas" in sin["error"]
+
+def test_la_lista_tiene_la_navegacion_del_prototipo(tramite, tesoreria, stod_vista):
+    _detallada(ident=22, estado="Rechazada", estado_contrasena=None, propuesta=None, validacion=None,
+               motivo="Faltan documentos base: Orden de Compra", ordenes_compra="42017399", facturas="F-9",
+               recibido=datetime(2026, 12, 1, 16, 0))
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    # Toda la fila abre el detalle con la pantalla de espera; la generada se distingue
+    assert re.search(r'<tr data-fila-enlace="/m/contrasenas/solicitudes/20\?volver=[^"]*" tabindex="0"', html)
+    assert 'data-cargando-pagina="Cargando el registro…"' in html and 'class="fila-generada"' in html
+    # Docs: ojo, imprimir todo y elegir páginas en la aceptada; en la rechazada, qué mandó y por qué
+    assert f'data-ver-archivos="{DOCS}/archivos.json"' in html
+    assert f'data-imprimir-todo="{DOCS}/paquete.pdf"' in html
+    assert f'data-selector-hojas="{DOCS}/paquete.json"' in html and f'href="{DOCS}/documentos?volver=' in html
+    assert 'data-motivo="Faltan documentos base: Orden de Compra"' in html and 'data-oc="42017399"' in html
+    # Estado y gerente se aplican al elegirlos; el total cuenta correos y contraseñas del rango
+    assert re.search(r'<select class="form-select" name="estado" id="f-estado" data-enviar-al-cambiar>', html)
+    assert "2 correos" in html and "(2 contraseñas) del 01/12/2026" in html
+    assert 'data-refrescar="tabla"' in html and 'id="ventana-selector"' in html
+    con_estado = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&estado=Rechazada").get_data(as_text=True)
+    assert 'href="/m/contrasenas/?estado=Rechazada" class="btn btn-link">Hoy</a>' in con_estado
+
+
+def test_la_actualizacion_automatica_no_se_anota_como_consulta(app, tesoreria, stod_vista):
+    tesoreria.get(INICIO, headers={"X-Contrasenas-Refresco": "1"})
+    assert not any(e["evento"] == "contrasenas.lista.consultada" for e in _eventos(app))
+    tesoreria.get(INICIO)
+    assert any(e["evento"] == "contrasenas.lista.consultada" for e in _eventos(app))
+
+
+def test_con_un_gerente_la_lista_ofrece_su_reporte_y_su_paquete(gerente_con_dos, tesoreria):
+    html = tesoreria.get(f"{INICIO}?{RANGO}").get_data(as_text=True)
+    assert ("/m/contrasenas/reporte-gerentes/reporte.pdf?autorizador=20&amp;empresa=1&amp;moneda=Q"
+            "&amp;desde=2026-12-01&amp;hasta=2026-12-01") in html
+    assert f'data-selector-hojas="{PAQUETE_GERENTE}.json?{RANGO.replace("&", "&amp;")}" data-gerente' in html
+    assert "Imprimir paquete del gerente (2)" in html
+
+
+def test_el_detalle_muestra_los_documentos_junto_a_los_datos(tramite, tesoreria):
+    html = tesoreria.get(DOCS).get_data(as_text=True)
+    assert re.search(r'<iframe class="visor-documento" id="visor-documento"[^>]*\s+src="'
+                     + re.escape(f"{DOCS}/archivos/Contrasena_STOD_A-87927.pdf#navpanes=0&amp;view=FitH") + '"', html)
+    assert f'<option value="{DOCS}/archivos/OC-42017333.pdf#navpanes=0&amp;view=FitH">OC-42017333.pdf</option>' in html
+    assert f'data-src="{DOCS}/contrasena.pdf"' in html and "Ver contraseña" in html
+    assert f'data-selector-hojas="{DOCS}/paquete.json"' in html and f'data-imprimir-todo="{DOCS}/paquete.pdf"' in html
+    sin_carpeta = tesoreria.get(_detallada(ident=23)).get_data(as_text=True)
+    assert "visor-documento" not in sin_carpeta.split("</style>")[-1].split('id="ventana-archivos"')[0].replace(
+        "contrasenas.css", "") and "Imprimir todo" not in sin_carpeta

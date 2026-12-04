@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Su correo contiene documentos ya recibidos</title>
+</head>
+<body style="margin:0; padding:0; background-color:#f2f3f5;">
+<!-- Correo con tablas y estilos en línea para que se vea igual en Outlook, Gmail y celular -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f2f3f5;">
+  <tr>
+    <td align="center" style="padding:24px 12px;">
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"
+             style="width:100%; max-width:600px; background-color:#ffffff; border:1px solid #e1e3e8; border-radius:8px; font-family:Segoe UI, Arial, Helvetica, sans-serif; color:#26292e;">
+
+        <!-- Encabezado -->
+        <tr>
+          <td style="padding:24px 32px 18px 32px; border-bottom:4px solid #26292e;">
+            <img src="cid:logo_canella" width="180" alt="Canella" style="display:block; width:180px; height:auto; border:0;">
+          </td>
+        </tr>
+
+        <!-- Título -->
+        <tr>
+          <td style="padding:28px 32px 6px 32px;">
+            <p style="margin:0 0 6px 0; font-size:12px; letter-spacing:1px; text-transform:uppercase; color:#6b7078;">Contraseñas de pago · Tesorería</p>
+            <h1 style="margin:0; font-size:22px; line-height:1.3; font-weight:600; color:#26292e;">Su correo no fue aceptado: contiene documentos ya recibidos</h1>
+          </td>
+        </tr>
+
+        <!-- Mensaje -->
+        <tr>
+          <td style="padding:16px 32px 0 32px; font-size:15px; line-height:1.6;">
+            <p style="margin:0 0 14px 0;">Estimado proveedor:</p>
+            <p style="margin:0 0 14px 0;">
+              Recibimos su correo{% if asunto_original %} con asunto <strong>«{{ asunto_original }}»</strong>{% endif %}{% if fecha_recibido %} el {{ fecha_recibido }}{% endif %}.
+              <strong>Este correo no será aceptado</strong> porque contiene <strong>órdenes de compra o facturas repetidas</strong>, que ya habían sido recibidas anteriormente.
+            </p>
+            <p style="margin:0 0 18px 0;">No es necesario volver a enviar estos documentos: su trámite ya está registrado.</p>
+          </td>
+        </tr>
+
+        {% if duplicados %}
+        <!-- Documentos repetidos -->
+        <tr>
+          <td style="padding:0 32px 18px 32px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#fdf3f2; border-left:4px solid #c0392b; border-radius:4px;">
+              <tr>
+                <td style="padding:14px 18px 6px 18px; font-size:14px; line-height:1.55; color:#7a2219;">
+                  <strong>Documentos que ya habíamos recibido:</strong>
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:0 18px 14px 18px;">
+                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:14px; color:#26292e;">
+                    <tr>
+                      <td style="padding:6px 8px; border-bottom:1px solid #e8c9c5; font-weight:700;">Factura</td>
+                      <td style="padding:6px 8px; border-bottom:1px solid #e8c9c5; font-weight:700;">Orden de compra</td>
+                      <td style="padding:6px 8px; border-bottom:1px solid #e8c9c5; font-weight:700;">Contraseña de pago</td>
+                    </tr>
+                    {% for d in duplicados %}
+                    <tr>
+                      <td style="padding:6px 8px; border-bottom:1px solid #f3dedb;">{{ d.factura }}</td>
+                      <td style="padding:6px 8px; border-bottom:1px solid #f3dedb;">{{ d.oc or '—' }}</td>
+                      <td style="padding:6px 8px; border-bottom:1px solid #f3dedb;">{{ d.contrasena or 'En trámite' }}</td>
+                    </tr>
+                    {% endfor %}
+                  </table>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+        {% endif %}
+
+        <!-- Qué hacer -->
+        <tr>
+          <td style="padding:0 32px 6px 32px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f6f7f9; border:1px solid #e1e3e8; border-radius:6px;">
+              <tr>
+                <td style="padding:18px 20px; font-size:14px; line-height:1.6;">
+                  <strong style="display:block; margin-bottom:10px; font-size:15px;">¿Tiene documentos nuevos?</strong>
+                  <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                    <tr>
+                      <td valign="top" style="padding:0 10px 8px 0; font-weight:700; color:#26292e;">1.</td>
+                      <td style="padding:0 0 8px 0;">Envíe <strong>solo las órdenes de compra y facturas nuevas</strong>, en un correo aparte.</td>
+                    </tr>
+                    <tr>
+                      <td valign="top" style="padding:0 10px 8px 0; font-weight:700; color:#26292e;">2.</td>
+                      <td style="padding:0 0 8px 0;">No incluya documentos que ya enviamos ni reenvíe correos anteriores.</td>
+                    </tr>
+                    <tr>
+                      <td valign="top" style="padding:0 10px 0 0; font-weight:700; color:#26292e;">3.</td>
+                      <td>Envíe cada trámite una sola vez: la contraseña de pago le llegará automáticamente al correo registrado.</td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <!-- Recordatorios -->
+        <tr>
+          <td style="padding:18px 32px 24px 32px; font-size:13px; line-height:1.6; color:#4a4f57;">
+            <strong style="color:#26292e;">Recuerde</strong><br>
+            • Los días de crédito inician a partir de la recepción de la factura acompañada de su orden de compra.<br>
+            • Se reciben facturas únicamente del mes en vigencia; el último día de recepción es el 23 de cada mes.<br>
+            • Si considera que se trata de un error, responda a la persona de contacto indicada abajo.
+          </td>
+        </tr>
+
+        <!-- Pie con los datos de la empresa -->
+        <tr>
+          <td style="padding:10px 32px; background-color:#26292e; border-radius:0 0 8px 8px; font-size:11px; line-height:1.5; color:#c9ccd2;">
+            {% if contacto.nombre %}<strong style="color:#ffffff;">{{ contacto.nombre }}</strong> · {% endif %}Departamento de Tesorería · Canella, S.A.<br>
+            {% if contacto.telefonos %}{{ contacto.telefonos }} · {% endif %}PBX 2338-5900 Ext. 300{% if contacto.correo %} · <a href="mailto:{{ contacto.correo }}" style="color:#ffffff;">{{ contacto.correo }}</a>{% endif %}<br>
+            7a. Avenida 8-65 Zona 4, Guatemala, C.A. · NIT 32561-9 · <a href="https://www.canella.com.gt" style="color:#ffffff;">www.canella.com.gt</a><br>
+            <span style="font-size:10px; color:#9da1a8;">Mensaje automático del sistema de Contraseñas de Pago.</span>
+          </td>
+        </tr>
+
+      </table>
+    </td>
+  </tr>
+</table>
+</body>
+</html>

@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "_macros.html" import encabezado %}
+{% block titulo %}Paquete del gerente · Contraseñas de pago{% endblock %}
+{% block encabezado %}
+  {% set rango = desde.strftime("%d/%m/%Y") if desde == hasta else desde.strftime("%d/%m/%Y") ~ " al " ~ hasta.strftime("%d/%m/%Y") %}
+  {% call encabezado("Paquete del gerente", "Contraseñas de pago", (gerente ~ " · " if gerente else "") ~ rango) %}
+    <a class="btn" href="{{ volver }}"><i class="ti ti-arrow-left me-2"></i>Volver a la lista</a>
+  {% endcall %}
+{% endblock %}
+{% block contenido %}
+{% if error %}
+  <div class="alert alert-warning">{{ error }}</div>
+{% else %}
+<div class="card" data-paquete data-pdf="{{ url_for('contrasenas.paquete_gerente_pdf', **filtros) }}"
+     data-compaginar="1" data-nota-pt="{{ nota_pt }}">
+  <div class="card-header flex-wrap gap-2">
+    <h3 class="card-title">Paquete de cierre <span class="text-secondary small ms-1">{{ hojas|length }} hoja{{ "s" if hojas|length != 1 }}</span></h3>
+    <div class="card-actions d-flex flex-wrap gap-2">
+      <button type="button" class="btn btn-sm" data-marcar-hojas="todas">Todas</button>
+      <button type="button" class="btn btn-sm" data-marcar-hojas="ninguna">Ninguna</button>
+      <button type="button" class="btn btn-sm btn-primary" data-imprimir-paquete>
+        <i class="ti ti-printer me-1"></i>Imprimir seleccionadas</button>
+    </div>
+  </div>
+  <div class="card-body">
+    <p class="text-secondary small">Reporte por gerente autorizador y luego, por contraseña, la contraseña con sus facturas y órdenes de compra. Desmarque las hojas que no quiera imprimir; en «Ver en grande» puede escribir una nota sobre la hoja.</p>
+    {% for grupo, del_grupo in grupos %}
+      <h4 class="mt-3 mb-2">{{ grupo }}</h4>
+      <div class="row row-cols-2 row-cols-sm-3 row-cols-xl-4 g-3">
+        {% for n, h in del_grupo %}
+          <div class="col">
+            <div class="card card-sm h-100" data-hoja="{{ n }}">
+              <img class="card-img-top border-bottom" loading="lazy" alt="Hoja {{ n }}: {{ h.tipo }}"
+                   src="{{ url_for('contrasenas.paquete_gerente_miniatura', n=n, **filtros) }}">
+              <div class="card-body p-2">
+                <label class="form-check mb-1">
+                  <input class="form-check-input" type="checkbox" checked data-hoja-elegida value="{{ n }}">
+                  <span class="form-check-label small fw-bold">{{ n }}. {{ h.tipo }}</span>
+                </label>
+                <div class="small text-secondary text-truncate" title="{{ h.nombre }}">
+                  {{ h.nombre }}{% if h.total > 1 %} · hoja {{ h.i + 1 }} de {{ h.total }}{% endif %}{% if h.oc %} · OC {{ h.oc }}{% endif %}
+                </div>
+                <div class="small text-primary" data-notas-de="{{ n }}"></div>
+                <button type="button" class="btn btn-sm btn-link px-0" data-bs-toggle="modal" data-bs-target="#modal-hoja"
+                        data-hoja-n="{{ n }}" data-hoja-grande="{{ url_for('contrasenas.paquete_gerente_miniatura', n=n, grande=1, **filtros) }}">
+                  <i class="ti ti-zoom-in me-1"></i>Ver en grande</button>
+              </div>
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+{% block modales %}{% include "contrasenas/_modal_hoja.html" %}{% endblock %}
+{% block scripts %}<script src="{{ url_for('contrasenas.static', filename='contrasenas.js') }}"></script>{% endblock %}

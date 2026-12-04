@@ -1,0 +1,1524 @@
+"""Proceso de cada correo del buzón de Tesorería: adjuntos, OCR, datos de SAP y STOD, conciliación por OC,
+carpetas de los trámites, solicitudes y su contraseña propuesta.
+
+Copia de ``email_service.py`` del prototipo. Diferencias, por las reglas de las tareas del hub:
+
+* corre como la tarea ``revisar_buzon`` (Programador de tareas) y no confirma nada a mitad: cada correo va en su
+  propio punto de guardado y todo se confirma al terminar la corrida;
+* cada correo se reserva en ``CONTRASENAS_CORREOS_PROCESADOS`` antes de procesarlo, así no lo toman dos robots;
+  también los que no traen PDF (el prototipo los recordaba en memoria, y aquí cada corrida es un proceso nuevo);
+* cada corrida procesa hasta ``lote`` trámites para que la transacción sea corta (los correos sin PDF solo se anotan);
+* la revisión de la forma de pago es su propia tarea (``revisar_forma_pago``).
+"""
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import tempfile
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
+
+from app.core.logs import get_logger
+from app.extensions import db
+
+from .. import reglas
+from ..configuracion import ConfiguracionAvisos, ConfiguracionRobot
+from ..models import Autorizador, CorreoProcesado, ProveedorTercero, Solicitud
+from .ocr import extract_metadata_from_documents
+
+log = get_logger("contrasenas")
+
+# Extensiones de adjuntos que aceptamos para procesamiento. Las imágenes (firmas, logos del
+# correo) nunca se procesan, ni se guardan en las carpetas, ni se muestran en el panel.
+EXTENSIONES_VALIDAS = {'.pdf', '.xml'}
+# En la carpeta de cada contraseña: OC y tipo de cada hoja, para compaginar al imprimir
+ARCHIVO_HOJAS_OC = '_paginas_oc.json'
+EXTENSIONES_IMAGEN = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.tif', '.tiff', '.webp', '.heic', '.svg'}
+
+# Configuración de la corrida en curso: la fija la tarea con ``configurar``
+_config = ConfiguracionRobot(carpeta="")
+_avisos = ConfiguracionAvisos()
+
+
+def configurar(config: ConfiguracionRobot, avisos: ConfiguracionAvisos) -> None:
+    global _config, _avisos
+    _config, _avisos = config, avisos
+
+
+def _ahora_utc() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _ahora_local() -> datetime:
+    return reglas.a_hora_local(_ahora_utc())
+
+
+def es_imagen(nombre):
+    return os.path.splitext(str(nombre or ''))[1].lower() in EXTENSIONES_IMAGEN
+
+
+def _marcar_leido(buzon, msg_id: str) -> bool:
+    """Marca el correo como leído, solo si CORREO_MARCAR_LEIDOS está activo (por defecto no se marca)."""
+    if not _config.marcar_leidos:
+        return False
+    return buzon.marcar_leido(msg_id)
+
+# Registros que todavía se están trabajando: mientras alguno siga así, su correo se queda en la bandeja
+_ESTADOS_EN_TRAMITE = ("PENDIENTE", "ERROR", "GRABANDO", "VALIDADA", "ESPERANDO_OC")
+_aviso_sin_carpeta = False
+
+
+def mover_correos_generados(buzon):
+    """Mueve a la carpeta de contraseñas generadas los correos cuya contraseña ya se generó en STOD.
+    Un correo con varias OC (varios registros) se mueve cuando ninguno de sus registros sigue en trámite."""
+    global _aviso_sin_carpeta
+    pendientes = Solicitud.query.filter(Solicitud.estado_contrasena == "GENERADA", Solicitud.correo_movido.is_(None)).all()
+    correos = {r.msg_id.split("#")[0] for r in pendientes}
+    movidos = 0
+    if not correos:
+        return movidos
+    destino = buzon.carpeta(_config.carpeta_generados)
+    if not destino:
+        if not _aviso_sin_carpeta:
+            log.warning(f"⚠️ No existe la carpeta '{_config.carpeta_generados}' en el buzón: créela en Outlook "
+                        "(junto a la Bandeja de entrada o dentro de ella) para que se muevan los correos generados.")
+            _aviso_sin_carpeta = True
+        return movidos
+    for correo_id in correos:
+        registros = Solicitud.query.filter(or_(Solicitud.msg_id == correo_id,
+                                               Solicitud.msg_id.startswith(correo_id + "#", autoescape=True))).all()
+        if any(r.estado_contrasena in _ESTADOS_EN_TRAMITE for r in registros):
+            continue   # otra contraseña del mismo correo todavía no se termina
+        try:
+            movido = buzon.mover(correo_id, destino)
+        except Exception as e:
+            log.error(f"❌ No se pudo mover el correo '{registros[0].asunto}': {e}")
+            continue
+        # Si ya no está (alguien lo movió o borró) no se vuelve a intentar
+        marca = ("Movido " if movido else "No encontrado ") + _ahora_local().strftime("%Y-%m-%d %H:%M")
+        for reg in registros:
+            reg.correo_movido = marca
+        db.session.flush()
+        if movido:
+            movidos += 1
+            log.info(f"📁 Correo '{registros[0].asunto}' movido a '{_config.carpeta_generados}'.")
+    return movidos
+
+
+_MESES = ("Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre",
+          "Noviembre", "Diciembre")
+
+
+def _fecha_recibido(msg) -> datetime:
+    try:
+        return datetime.fromisoformat(msg.get("receivedDateTime")[:19])
+    except Exception:
+        return _ahora_utc()
+
+def _ya_procesado(msg) -> bool:
+    """True si el robot ya leyó este correo antes (por su ID en el buzón o por su Message-ID, que no cambia
+    aunque el correo se mueva de carpeta)."""
+    condiciones = [CorreoProcesado.msg_id == msg["id"]]
+    if msg.get("internetMessageId"):
+        condiciones.append(CorreoProcesado.internet_message_id == msg["internetMessageId"])
+    return CorreoProcesado.query.filter(or_(*condiciones)).first() is not None
+
+
+def _reservar(msg) -> bool:
+    """Anota el correo en CONTRASENAS_CORREOS_PROCESADOS antes de procesarlo. ``msg_id`` es único: si otro robot ya
+    lo anotó (o lo está procesando), la inserción falla y el correo se omite. Si el proceso del correo falla, su
+    punto de guardado deshace la reserva y se vuelve a intentar en la siguiente corrida."""
+    try:
+        with db.session.begin_nested():
+            db.session.add(CorreoProcesado(
+                msg_id=msg["id"], internet_message_id=msg.get("internetMessageId"),
+                remitente=msg.get("from", {}).get("emailAddress", {}).get("address"),
+                asunto=(msg.get("subject") or "")[:255], fecha_recibido=_fecha_recibido(msg),
+                fecha_procesado=_ahora_local()))
+            db.session.flush()
+        return True
+    except IntegrityError:
+        return False
+
+
+def _ignorar_sin_pdf(msg_id, subject):
+    """Un correo sin ningún PDF no es un trámite de contraseña: no se registra ni se rechaza (queda reservado para
+    no volver a descargar sus adjuntos)."""
+    log.info(f"📧 Ignorado: '{subject}' (no trae ningún PDF)")
+
+def _conciliar_una_oc(metadata, oc, facturas, total_oc, nombre_proveedor, simbolo, simular):
+    """Concilia las facturas de UNA OC contra su total (ConciliadorLogico)."""
+    from decimal import Decimal
+    from .conciliador import ConciliadorLogico, DatosFacturaExtraidos
+    datos = []
+    for fac in facturas:
+        try:
+            monto_f = Decimal(str(fac.get("total", "0")).replace(",", ""))
+        except Exception:
+            monto_f = Decimal('0.0')
+        datos.append(DatosFacturaExtraidos(
+            nit_proveedor=metadata.get("NIT", "DEFAULT"),
+            numero_factura=fac.get("referencia", ""),
+            monto_total=monto_f,
+            nombre_proveedor=nombre_proveedor,
+            orden_compra=oc,
+            autorizador=metadata.get("Autorizador", "Desconocido"),
+            empresa_destino=metadata.get("Empresa", "Desconocido")
+        ))
+    return ConciliadorLogico.procesar_lote_facturas(
+        datos_facturas=datos,
+        monto_esperado_oc=Decimal(str(total_oc)),
+        orden_compra_global=oc,
+        simbolo_moneda=simbolo,
+        simular=simular
+    )
+
+
+def _conciliar_por_oc(metadata, facturas_individuales, nombre_proveedor, simbolo, simular=False):
+    """
+    Agrupa las facturas por su Orden de Compra y concilia cada grupo contra el total de SU OC.
+    Devuelve {oc: {"facturas": [...], "total": total_oc, "resultado": ResultadoConciliacion}}.
+
+    La OC de cada factura la decide ocr_service (número de OC en la factura, única OC de su
+    mismo PDF, monto o campo "SEGUN OC"); si esa OC no viene adjunta se usa la OC global.
+      SIN_TOTAL_OC -> la factura apunta a una OC sin total legible / no adjunta
+      SIN_FACTURA  -> la OC vino adjunta pero no se identificó ninguna factura suya
+      COMPLETO_ACEPTADO / PENDIENTE_COMPLEMENTO / SOBREMONTO / DUPLICADO -> ConciliadorLogico
+    Con simular=True no registra nada (solo evalúa).
+    """
+    from decimal import Decimal
+    from .conciliador import ResultadoConciliacion
+
+    oc_totales = dict(metadata.get("OCTotales") or {})
+    oc_global = metadata.get("OrdenCompra", "OC_DESCONOCIDA")
+    if not oc_totales and metadata.get("OCTotal"):
+        oc_totales = {oc_global: metadata["OCTotal"]}
+
+    def oc_de(fac):
+        oc = fac.get("orden_compra")
+        if oc in oc_totales:
+            return oc
+        if oc_global in oc_totales:
+            return oc_global
+        if len(oc_totales) == 1:
+            return next(iter(oc_totales))
+        return oc or oc_global
+
+    grupos = {}
+    for fac in facturas_individuales:
+        oc = oc_de(fac)
+        grupos.setdefault(oc, []).append(dict(fac, orden_compra=oc))
+
+    # Proveedores que están en la lista de "facturas de terceros" del panel (solo cambia el texto de la alerta)
+    nit_oc = re.sub(r'[^0-9K]', '', str(metadata.get("NIT", "")).upper())
+    en_lista_terceros = any(re.sub(r'[^0-9K]', '', p.nit.upper()) == nit_oc for p in ProveedorTercero.query.all())
+
+    # OC con total 0 (según SAP o impreso en la OC): no se puede pagar, el grupo se rechaza como OC_EN_CERO
+    en_cero = dict(metadata.get("OCsEnCero") or {})
+    for oc, total in oc_totales.items():
+        if oc not in en_cero and total is not None and _monto_cero(total):
+            en_cero[oc] = {"abierta": None, "posibles": []}
+
+    from .ocr import mencion_otra_empresa
+    otra_empresa = metadata.get("OtraEmpresaPorOC") or {}
+    gestion = metadata.get("GestionPropiaPorOC")
+    if gestion is None:
+        # SAP no respondió: se usa lo impreso en la OC
+        gestion = {oc: {"area": a, "completa": True, "detalle": "según lo impreso en la OC"}
+                   for oc, a in (metadata.get("GestionPropiaTextoPorOC") or {}).items()}
+
+    def resultado_gestion_propia(oc):
+        g = gestion[oc]
+        return ResultadoConciliacion(
+            "GESTION_PROPIA", Decimal('0'), Decimal('0'),
+            f"La OC {oc} es de {g['area']}, que gestiona sus propias contraseñas.",
+            detalle_interno=f"GESTIÓN PROPIA ({g['area']}): no la hace Tesorería; no se genera la contraseña "
+                            f"ni se avisa al proveedor ({g['detalle']}).")
+
+    # Gerente que no está en la cartera de Tesorería (panel de Autorizadores): ver _marcar_fuera_de_cartera
+    fuera_cartera = metadata.get("FueraDeCarteraPorOC") or {}
+
+    def resultado_fuera_de_cartera(oc):
+        f = fuera_cartera[oc]
+        return ResultadoConciliacion(
+            "FUERA_DE_CARTERA", Decimal('0'), Decimal('0'),
+            f"La OC {oc} es del gerente {f['gerente']}, que no está en la cartera de Tesorería.",
+            detalle_interno=f"FUERA DE CARTERA: {f['gerente']} no está en Autorizadores; no se genera la contraseña "
+                            f"ni se avisa al proveedor ({f['detalle']}).")
+
+    salida = {}
+    for oc, facturas in grupos.items():
+        # OC de un área que gestiona sus propias contraseñas: se rechaza sin aviso al proveedor. Si la OC también
+        # tiene líneas de otras áreas, no se rechaza: queda una nota para que quien valida decida.
+        if oc in gestion and gestion[oc]["completa"]:
+            log.info(f"  OC {oc}: GESTION_PROPIA ({gestion[oc]['area']})")
+            salida[oc] = {"facturas": facturas, "total": oc_totales.get(oc), "resultado": resultado_gestion_propia(oc)}
+            continue
+        if oc in fuera_cartera:
+            log.info(f"  OC {oc}: FUERA_DE_CARTERA ({fuera_cartera[oc]['gerente']})")
+            salida[oc] = {"facturas": facturas, "total": oc_totales.get(oc), "resultado": resultado_fuera_de_cartera(oc)}
+            continue
+        if oc in gestion:
+            nota = (f"REVISAR: la OC {oc} tiene líneas de {gestion[oc]['area']} (gestiona sus propias contraseñas) "
+                    f"y de otras áreas ({gestion[oc]['detalle']}). Confirme si esta contraseña la hace Tesorería.")
+            for f in facturas:
+                f["nota"] = " | ".join(x for x in (f.get("nota"), nota) if x)
+        # La OC o una de sus facturas nombra a otra empresa del grupo (Mauto): no se genera la contraseña
+        frase = otra_empresa.get(oc) or next((mencion_otra_empresa(f.get("texto")) for f in facturas
+                                             if mencion_otra_empresa(f.get("texto"))), None)
+        if frase:
+            log.info(f"  OC {oc}: OTRA_EMPRESA_GRUPO ({frase})")
+            salida[oc] = {"facturas": facturas, "total": oc_totales.get(oc), "resultado": ResultadoConciliacion(
+                "OTRA_EMPRESA_GRUPO", Decimal('0'), Decimal('0'),
+                f"La OC {oc} o su factura menciona a otra empresa del grupo (Mauto / Mantenimiento Automotriz).",
+                detalle_interno=f"OTRA EMPRESA DEL GRUPO (Mauto): no se genera la contraseña. \"…{frase}…\"")}
+            continue
+        if oc in en_cero:
+            resultado = _resultado_oc_en_cero(oc, en_cero[oc], simbolo)
+            log.info(f"  OC {oc}: OC_EN_CERO")
+            salida[oc] = {"facturas": facturas, "total": 0.0, "resultado": resultado}
+            continue
+        # Factura emitida por otro NIT (tercero): no se rechaza; entra como aceptada y queda marcada para que
+        # quien valida confirme que corresponde a la OC
+        ajenas = [f for f in facturas if f.get("nit_emisor") == "NO_COINCIDE"]
+        for f in ajenas:
+            f["nit_emisor"] = "TERCERO"
+            f["tercero_autorizado"] = en_lista_terceros
+        if ajenas:
+            log.info(f"  OC {oc}: {len(ajenas)} factura(s) de terceros para el proveedor NIT {metadata.get('NIT')} (a validar)")
+        if oc not in oc_totales:
+            resultado = ResultadoConciliacion(
+                "SIN_TOTAL_OC", Decimal('0'), Decimal('0'),
+                f"No se encontró el TOTAL de la OC {oc} (no adjunta o ilegible)."
+            )
+        else:
+            resultado = _conciliar_una_oc(metadata, oc, facturas, oc_totales[oc], nombre_proveedor, simbolo, simular)
+        log.info(f"  OC {oc}: {resultado.estado} | Acumulado {resultado.monto_acumulado} | Pendiente {resultado.monto_pendiente}")
+        salida[oc] = {"facturas": facturas, "total": oc_totales.get(oc), "resultado": resultado}
+
+    # OCs adjuntas a las que no se les encontró ninguna factura
+    for oc in oc_totales:
+        if oc not in salida and oc in gestion and gestion[oc]["completa"]:
+            salida[oc] = {"facturas": [], "total": oc_totales[oc], "resultado": resultado_gestion_propia(oc)}
+        elif oc not in salida and oc in fuera_cartera:
+            salida[oc] = {"facturas": [], "total": oc_totales[oc], "resultado": resultado_fuera_de_cartera(oc)}
+        elif oc not in salida and oc in otra_empresa:
+            salida[oc] = {"facturas": [], "total": oc_totales[oc], "resultado": ResultadoConciliacion(
+                "OTRA_EMPRESA_GRUPO", Decimal('0'), Decimal('0'),
+                f"La OC {oc} menciona a otra empresa del grupo (Mauto / Mantenimiento Automotriz).",
+                detalle_interno=f"OTRA EMPRESA DEL GRUPO (Mauto): no se genera la contraseña. \"…{otra_empresa[oc]}…\"")}
+        elif oc not in salida and oc in en_cero:
+            salida[oc] = {"facturas": [], "total": 0.0, "resultado": _resultado_oc_en_cero(oc, en_cero[oc], simbolo)}
+        elif oc not in salida:
+            log.info(f"  OC {oc}: SIN_FACTURA (no se identificó su factura)")
+            salida[oc] = {"facturas": [], "total": oc_totales[oc], "resultado": ResultadoConciliacion(
+                "SIN_FACTURA", Decimal('0'), Decimal(str(oc_totales[oc])),
+                f"No se identificó la factura de la OC {oc}.")}
+    return salida
+
+def _monto_cero(valor):
+    try:
+        return abs(float(str(valor).replace(",", ""))) < 0.005
+    except ValueError:
+        return False
+
+
+def _resultado_oc_en_cero(oc, info, simbolo):
+    """Rechazo de una OC con total 0. El mensaje al proveedor le pide la OC correcta; la posible OC correcta
+    (misma fecha, proveedor y comentario en SAP) va solo en detalle_interno, para quien valida en el panel."""
+    from decimal import Decimal
+    from .conciliador import ResultadoConciliacion
+    cerrada = " (cerrada)" if info.get("abierta") is False else ""
+    posibles = info.get("posibles") or []
+    pista = ""
+    if posibles:
+        pista = " Posible OC correcta: " + ", ".join(
+            f"{p['oc']} ({'Q' if p.get('moneda', '').upper() in ('GTQ', 'QTZ', 'Q', '') else '$'}{p['total']:,.2f}, abierta)"
+            for p in posibles) + "."
+    return ResultadoConciliacion(
+        "OC_EN_CERO", Decimal('0'), Decimal('0'),
+        f"La Orden de Compra {oc} tiene total {simbolo}0.00, por lo que no se puede generar la contraseña con ella. "
+        f"Por favor reenvíe el correo con la Orden de Compra correcta de su factura.",
+        detalle_interno=f"OC EN CERO: la OC {oc} tiene total {simbolo}0.00 en SAP{cerrada}.{pista}")
+
+
+def _rechazar_si_ya_pagada(registro, por_oc, metadata, stod_db, simbolo):
+    """Si TODAS las OC de la contraseña ya están pagadas en SAP (pagos/anticipos no cancelados que cubren su
+    total, como valida STOD con CPRO_FacturaContrasenaDetalle_vali), no hay contraseña que generar: el registro
+    entra como Rechazada (OC_PAGADA). Un anticipo parcial no cambia nada: queda la alerta de bloqueo de la
+    propuesta para que Contabilidad decida. Solo lectura en SAP; si no responde, no se cambia el registro."""
+    try:
+        empresa = stod_db.empresa_stod(metadata.get("Empresa"))
+        anticipos = stod_db.anticipos_de_ocs(registro["ocs"], empresa["Id_Empresa"] if empresa else 1)
+    except Exception as e:
+        log.warning(f"No se pudieron consultar los anticipos en SAP: {e}")
+        return registro
+    pagadas = {}
+    for oc in registro["ocs"]:
+        pagos = anticipos.get(str(oc)) or []
+        total_oc = float(por_oc[oc]["total"] or 0)
+        if pagos and total_oc and sum(float(p["DocTotal"]) for p in pagos) >= total_oc - 0.01:
+            pagadas[oc] = pagos
+    if len(pagadas) < len(registro["ocs"]):
+        return registro
+    detalle = ", ".join(f"OC {oc} (DocNum {', '.join(str(p['DocNum']) for p in pagos)})" for oc, pagos in pagadas.items())
+    log.info(f"  OC ya pagada(s) en SAP: {detalle}")
+    pagos_oc = [[oc, " / ".join(f["referencia"] for f in por_oc[oc]["facturas"] if f.get("referencia")) or "—",
+                 f"{simbolo}{float(p['DocTotal']):,.2f}", p["DocDate"].strftime("%d/%m/%Y") if p.get("DocDate") else "—"]
+                for oc, pagos in pagadas.items() for p in pagos]
+    return dict(registro, estado="Rechazada", estado_final="OC_PAGADA", tipo_notificacion=None, mensaje_notificacion=None,
+                missing_str=f"OC PAGADA: {detalle} ya pagada(s) en SAP; no requiere contraseña."[:255], pagos_oc=pagos_oc)
+
+
+def _ocs_con_contrasena(por_oc, metadata, stod_db):
+    """OC del correo que ya tienen contraseña: {oc: motivo}. Todas sus facturas ya las registró el robot (DUPLICADO
+    en el backlog) o ya están en una contraseña vigente de STOD del mismo proveedor (p. ej. hecha a mano en
+    Tesorería). Solo SELECT en STOD; si no responde, solo cuenta el backlog."""
+    ya = {oc: f"{', '.join(d['resultado'].facturas_duplicadas)} ya ingresada(s) previamente"
+          for oc, d in por_oc.items() if d["resultado"].estado == "DUPLICADO"}
+    refs = {f["referencia"] for oc, d in por_oc.items() if oc not in ya for f in d["facturas"] if f.get("referencia")}
+    if not refs:
+        return ya
+    try:
+        filas = stod_db.contrasenas_de_facturas(sorted(refs))
+    except Exception as e:
+        log.warning(f"No se pudieron consultar en STOD las contraseñas de las facturas: {e}")
+        return ya
+
+    def solo_nit(nit):
+        return re.sub(r"[^0-9K]", "", str(nit or "").upper())
+    en_stod = {}   # {referencia: "SERIE-NUMERO"} de las contraseñas vigentes del mismo proveedor
+    for fila in filas:
+        if solo_nit(fila.get("Proveedor")) != solo_nit(metadata.get("NIT")):
+            continue
+        ref_stod = str(fila["Referencia"]).strip()
+        for ref in refs:
+            if ref_stod == ref or ref_stod.endswith("-" + ref):
+                en_stod[ref] = f"{fila['Serie']}-{fila['Numero']}" if fila.get("Serie") else f"ID {fila['Contrasena']}"
+    for oc, d in por_oc.items():
+        propias = [f["referencia"] for f in d["facturas"] if f.get("referencia")]
+        if oc not in ya and propias and all(r in en_stod for r in propias):
+            ya[oc] = f"{', '.join(propias)} ya en la contraseña {', '.join(sorted({en_stod[r] for r in propias}))} de STOD"
+    if ya:
+        log.info(f"  OC que ya tienen contraseña: {ya}")
+    return ya
+
+
+def _anotar_ya_con_contrasena(registro, omitidas, ya_con_contrasena, por_oc):
+    """Anota en el registro las OC que se dejaron fuera por tener ya contraseña. Si eran todas sus OC,
+    no hay contraseña que generar: Rechazada (DUPLICADO)."""
+    detalle = "; ".join(f"OC {oc}: {ya_con_contrasena[oc]}" for oc in omitidas)
+    if omitidas == registro["ocs"]:
+        return dict(registro, estado="Rechazada", estado_final="DUPLICADO", tipo_notificacion="DUPLICADO",
+                    missing_str=f"DUPLICADO: {detalle}."[:255],
+                    mensaje_notificacion=(f"Alerta de Duplicado: las facturas de la(s) Orden(es) de Compra "
+                                          f"{', '.join(omitidas)} ya tienen contraseña. Se omite el procesamiento."),
+                    duplicadas=[{"factura": f["referencia"], "oc": oc}
+                                for oc in omitidas for f in por_oc[oc]["facturas"] if f.get("referencia")])
+    nota = f"Se omitieron por tener ya contraseña: {detalle}"
+    return dict(registro, ocs_omitidas=omitidas,
+                missing_str=" | ".join(x for x in (nota, registro.get("missing_str")) if x)[:255])
+
+
+def _avisos_del_registro(r, por_oc, metadata):
+    """Avisos al proveedor que corresponden a un registro rechazado: [(tipo, filas)]. Solo los motivos que el
+    proveedor puede corregir; las fallas del robot (p. ej. un escaneo interno que mezcla proveedores) no avisan."""
+    if r.get("estado") != "Rechazada":
+        return []
+    if r.get("estado_final") == "OC_PAGADA":
+        return [("oc_pagada", r["pagos_oc"])]
+    avisos = []
+    if r.get("duplicadas"):
+        avisos.append(("duplicados", r["duplicadas"]))
+    if r.get("faltantes"):
+        avisos.append(("documentos_incompletos", r["faltantes"]))
+    if r.get("estado_final") == "DOCUMENTO_ILEGIBLE":
+        avisos.append(("ilegible", [[d] for d in r.get("ilegibles") or []]))
+    if not por_oc:
+        return avisos
+
+    def solo_nit(nit):
+        return re.sub(r"[^0-9K]", "", str(nit or "").upper())
+    nit_correo = solo_nit(metadata.get("NIT"))
+    proveedores = metadata.get("ProveedorPorOC") or {}
+    ajenas = [oc for oc in r["ocs"] if oc in proveedores and nit_correo and solo_nit(proveedores[oc]["nit"]) != nit_correo]
+    # OC de otro proveedor: solo si las demás OC del correo sí son del remitente (si todas son "ajenas", el NIT
+    # leído del correo es el que está mal y no se avisa)
+    if ajenas and len(ajenas) < len(r["ocs"]):
+        avisos.append(("oc_otro_proveedor", [[oc, proveedores[oc]["nombre"], proveedores[oc]["nit"]] for oc in ajenas]))
+    filas = {"monto": [], "facturas_repetidas": [], "documentos_pendientes": [], "nit": [], "falta_factura": [],
+             "oc_en_cero": []}
+    for oc in r["ocs"]:
+        datos = por_oc.get(oc)
+        if not datos or oc in ajenas:
+            continue
+        estado = datos["resultado"].estado
+        total_oc = float(datos["total"] or 0)
+        if estado in ("SOBREMONTO", "PENDIENTE_COMPLEMENTO"):
+            facturado = sum(float(str(f.get("total") or 0).replace(",", "")) for f in datos["facturas"])
+            repetidas = _facturas_por_el_total(datos["facturas"], total_oc) if estado == "SOBREMONTO" else []
+            if repetidas:
+                filas["facturas_repetidas"].append([oc, f"{total_oc:,.2f}", ", ".join(repetidas)])
+            elif estado == "SOBREMONTO":
+                filas["monto"].append([oc, f"{total_oc:,.2f}", f"{facturado:,.2f}", f"{facturado - total_oc:+,.2f}"])
+            else:
+                # Factura menor que la OC (caso 10): no es un error del proveedor, faltan documentos
+                filas["documentos_pendientes"].append([oc, f"{total_oc:,.2f}", f"{facturado:,.2f}",
+                                                       f"{total_oc - facturado:,.2f}"])
+        elif estado == "NIT_NO_COINCIDE":
+            nit_oc = (proveedores.get(oc) or {}).get("nit") or metadata.get("NIT")
+            filas["nit"] += [[f["referencia"], f.get("nit_emisor_leido") or "—", oc, nit_oc]
+                             for f in datos["facturas"] if f.get("nit_emisor") == "NO_COINCIDE"]
+        elif estado == "SIN_FACTURA":
+            filas["falta_factura"].append([oc, f"{total_oc:,.2f}"])
+        elif estado == "OC_EN_CERO":
+            filas["oc_en_cero"].append([oc, ", ".join(f["referencia"] for f in datos["facturas"]) or "—"])
+    avisos += [(tipo, f) for tipo, f in filas.items() if f]
+    return avisos
+
+
+def _envia_correos():
+    """True si el robot puede enviar algún aviso: el modo no es 'log' (interruptor general) y hay algún aviso activo."""
+    return _avisos.modo != "log" and bool(_avisos.avisos_proveedor)
+
+
+# Asuntos de respuestas automáticas y rebotes ("Respuesta automática: ...", "Undeliverable: ...")
+RE_ASUNTO_AUTOMATICO = re.compile(
+    r"^\s*(respuesta autom[aá]tica|automatic reply|auto(matic)?[- ]?reply|auto:|out of (the )?office|"
+    r"fuera de (la )?oficina|undeliverable|no se puede entregar|no entregado|entrega retrasada|"
+    r"delivery (status|failure|has failed)|mail delivery|returned mail)", re.I)
+
+
+def _motivo_por_direccion(direccion):
+    """Motivo para no responder a una dirección, o None si es un proveedor que puede recibir respuesta."""
+    direccion = (direccion or "").strip().lower()
+    if "@" not in direccion:
+        return "no es una dirección válida"
+    local, dominio = direccion.rsplit("@", 1)
+    interno = _avisos.dominio_interno
+    if dominio == interno or dominio.endswith("." + interno):
+        return "es personal de Canella"
+    if re.search(r"no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounce", local):
+        return "es una dirección que no recibe respuestas"
+    # Dirección reescrita por un reenvío automático ("dcarrillo=ccg.gt@camaradecomercio.com.gt", "SRS0=...")
+    if "=" in local or local.startswith(("srs0", "srs1", "prvs")):
+        return "es una dirección reescrita por un reenvío automático"
+    return None
+
+
+def _motivo_para_no_responder(remitente, asunto, msg_id, buzon):
+    """Motivo para no enviar ninguna respuesta a este correo, o None. Evita ciclos de correos: no se responde
+    a direcciones internas o automáticas, a respuestas automáticas/rebotes, ni más de AVISOS_MAX_POR_DIA
+    veces al mismo remitente en 24 horas."""
+    motivo = _motivo_por_direccion(remitente)
+    if motivo:
+        return motivo
+    if RE_ASUNTO_AUTOMATICO.search(asunto or ""):
+        return "es una respuesta automática o un rebote (asunto)"
+    try:
+        if buzon.es_automatico(msg_id):
+            return "es una respuesta automática (encabezados del correo)"
+    except Exception as e:
+        # Si no se puede confirmar, no se responde
+        return f"no se pudieron revisar los encabezados del correo ({e})"
+    desde = _ahora_local() - timedelta(hours=24)
+    enviados = Solicitud.query.filter(Solicitud.remitente == remitente, Solicitud.creado_en >= desde,
+                                      Solicitud.notificacion.like("%Enviada%")).count()
+    if enviados >= _avisos.avisos_max_por_dia:
+        return f"ya recibió {enviados} avisos en las últimas 24 horas (tope AVISOS_MAX_POR_DIA)"
+    return None
+
+
+def _facturas_ya_avisadas(destinatario):
+    """Facturas de las que ya se envió el aviso de duplicado a este remitente ("Aviso duplicados: Enviada [F1, F2]")."""
+    avisadas = set()
+    for (notificacion,) in Solicitud.query.with_entities(Solicitud.notificacion).filter(
+            Solicitud.remitente == destinatario, Solicitud.notificacion.like("Aviso duplicados: Enviada [%")):
+        avisadas.update(f.strip() for f in notificacion.split("[", 1)[1].rstrip("]").split(","))
+    return avisadas
+
+
+def _avisar_proveedor(email_log, destinatario, tipo, filas, asunto, fecha_correo, stod_db=None):
+    """Envía al proveedor el aviso `tipo` de un correo rechazado. Solo si `tipo` está en AVISOS_PROVEEDOR
+    (vacío por defecto: hoy ninguno se envía) y NOTIFICACIONES_MODO no es 'log'; nunca a direcciones noreply
+    (facturadores electrónicos) ni al personal de Canella (CORREO_DOMINIO_INTERNO). Un fallo no afecta el trámite."""
+    from . import avisos
+    if tipo not in _avisos.avisos_proveedor:
+        log.info(f"🔕 Aviso '{tipo}' a {destinatario} desactivado (AVISOS_PROVEEDOR): {filas}")
+        return
+    if _avisos.modo == "log":
+        log.info(f"🔕 Aviso '{tipo}' a {destinatario} no enviado (NOTIFICACIONES_MODO=log): {filas}")
+        return
+    if _avisos.modo == "prueba" and "@" not in (_avisos.correo_prueba or ""):
+        log.warning(f"🔕 Aviso '{tipo}' no enviado: NOTIFICACIONES_MODO=prueba pero falta NOTIFICACIONES_CORREO_PRUEBA")
+        return
+    motivo = _motivo_por_direccion(destinatario)
+    if motivo:
+        log.info(f"🔕 Aviso '{tipo}' omitido: {destinatario} {motivo}")
+        return
+    if tipo == "duplicados":
+        # Un solo aviso por factura a cada proveedor: si reenvía el mismo correo no se le vuelve a avisar
+        avisadas = _facturas_ya_avisadas(destinatario)
+        filas = [d for d in filas if str(d["factura"]) not in avisadas]
+        if not filas:
+            log.info(f"🔕 Aviso 'duplicados' omitido: ya se avisó a {destinatario} de esas facturas")
+            return
+    try:
+        # fecha_correo viene en UTC; Guatemala es UTC-6 todo el año
+        fecha = (fecha_correo - timedelta(hours=6)).strftime("%d/%m/%Y %H:%M")
+        if tipo == "duplicados":
+            # Contraseña de STOD de cada factura repetida, si ya tiene (solo lectura)
+            en_stod = {}
+            if stod_db:
+                en_stod = {str(x["Referencia"]).strip(): f"{str(x['Serie']).strip()}-{x['Numero']}"
+                           for x in stod_db.contrasenas_de_facturas([d["factura"] for d in filas])}
+            aviso = avisos.aviso_duplicados(asunto, fecha, [dict(d, contrasena=en_stod.get(str(d["factura"]))) for d in filas])
+        elif tipo == "documentos_incompletos":
+            aviso = avisos.aviso_documentos_incompletos(asunto, fecha, filas)
+        else:
+            aviso = avisos.aviso_proveedor(tipo, asunto, fecha, filas)
+        if _avisos.modo == "prueba":
+            destinatario = _avisos.correo_prueba
+        resultado = avisos.enviar_aviso(destinatario, aviso, _avisos)
+        # Las facturas avisadas quedan anotadas: con ellas se evita repetir el aviso (_facturas_ya_avisadas)
+        facturas = f" [{', '.join(str(d['factura']) for d in filas)}]" if tipo == "duplicados" else ""
+        email_log.notificacion = f"Aviso {tipo}: {resultado}{facturas}"[:255]
+    except Exception as e:
+        log.error(f"❌ No se pudo enviar el aviso '{tipo}': {e}")
+
+
+def revisar_forma_de_pago_pendiente(stod, emitir=None):
+    """Solicitudes pendientes bloqueadas porque el proveedor no tenía forma de pago en SAP: se vuelve a consultar
+    (CPRO_ObtenerDiasPagoCode). Si Cuentas por pagar ya la registró, se pone en la propuesta, se quita el bloqueo y,
+    con ``emitir``, se crea la contraseña si califica. Devuelve los ids de las que quedaron con forma de pago."""
+    from .propuesta import _estado
+    listos = []
+    for r in Solicitud.query.filter(Solicitud.estado == 'Aceptada', Solicitud.estado_contrasena == 'PENDIENTE', or_(
+            Solicitud.propuesta.like('%"forma_pago": null%'),
+            Solicitud.propuesta.like('%"forma_pago": ""%'))).all():
+        p = json.loads(r.propuesta)
+        e = p.get("encabezado") or {}
+        if str(e.get("forma_pago") or "").strip():
+            continue
+        if not e.get("codigo_proveedor"):
+            continue
+        res = stod.obtener_condiciones_por_codigo(e["codigo_proveedor"], r.empresa or e.get("empresa"))
+        forma = str(res.get("forma_pago") or "").strip() if res.get("exito") else ""
+        if not forma:
+            continue
+        e["forma_pago"] = forma
+        p["alertas"] = [a for a in p["alertas"] if a.get("tipo") != "forma_pago"]
+        p["estado"] = _estado(p["alertas"])
+        r.propuesta = json.dumps(p, ensure_ascii=False, default=str)
+        db.session.flush()
+        listos.append(r.id)
+        log.info(f"💳 Registro #{r.id}: SAP ya tiene la forma de pago del proveedor ({forma}); se quitó el bloqueo")
+        if emitir:
+            log.info(f"⚙️ Emisión automática de #{r.id}: {emitir(r)}")
+    return listos
+
+
+def revisar_buzon(buzon, stod, emitir=None, lote: int = 1) -> dict:
+    """Revisa los correos recientes de la bandeja (leídos o no) y procesa hasta ``lote`` trámites nuevos (los correos
+    sin PDF no cuentan: solo se anotan); lo ya reservado se omite. ``CONTRASENAS_CORREO_DESDE`` (hora de Guatemala) evita leer lo que llegó antes de usar este
+    buzón. Cada correo va en su propio punto de guardado: si falla, se deshace solo ese y se reintenta después.
+    Devuelve el conteo de la corrida."""
+    conteo = {"revisados": 0, "procesados": 0, "ignorados": 0, "con_error": 0, "movidos": 0}
+    log.info(f"Revisando el buzón {buzon.buzon} (OWA)...")
+    desde = _ahora_utc() - timedelta(days=_config.dias_revision)
+    if _config.desde:
+        desde = max(desde, datetime.fromisoformat(_config.desde) + timedelta(hours=6))
+    mensajes_recientes = buzon.mensajes_desde(desde)
+
+    # Correos con contraseña ya generada -> carpeta de generados
+    if _config.mover_generados:
+        try:
+            with db.session.begin_nested():
+                conteo["movidos"] = mover_correos_generados(buzon)
+        except Exception as e:
+            log.error(f"❌ Error moviendo correos de contraseñas generadas: {e}")
+
+    for msg in mensajes_recientes:
+        if conteo["procesados"] >= lote:
+            break
+        if _ya_procesado(msg) or Solicitud.query.filter(or_(
+                Solicitud.msg_id == msg["id"], Solicitud.msg_id.startswith(msg["id"] + "#", autoescape=True))).first():
+            _marcar_leido(buzon, msg["id"])
+            continue
+        conteo["revisados"] += 1
+        try:
+            with db.session.begin_nested():
+                if not _reservar(msg):
+                    continue
+                conteo["procesados" if _procesar_un_correo(msg, buzon, stod, emitir) else "ignorados"] += 1
+        except Exception as e:
+            conteo["con_error"] += 1
+            msg_id = msg.get("id", "desconocido")
+            subject = msg.get("subject") or "(Sin asunto)"
+            log.error(f"❌ Error procesando correo '{subject}' (id: {msg_id[-20:]}): {e}", exc_info=True)
+    return conteo
+
+
+def _procesar_un_correo(msg, buzon, stod, emitir=None) -> bool:
+    """Procesa un correo ya reservado. Devuelve False si no es un trámite (no trae PDF)."""
+
+    msg_id = msg["id"]
+    subject = msg.get("subject") or "(Sin asunto)"   # OWA da None si el correo no trae asunto
+    if not msg.get("hasAttachments"):
+        _ignorar_sin_pdf(msg_id, subject)
+        return False
+        
+    # Descargar adjuntos
+    adjuntos = buzon.adjuntos(msg_id)
+    
+    archivos_validos = [a for a in adjuntos if a.get("@odata.type") == "#microsoft.graph.fileAttachment"
+                        and not a.get("isInline") and not str(a.get("contentType", "")).lower().startswith("image/")
+                        and os.path.splitext(a.get("name", ""))[1].lower() in EXTENSIONES_VALIDAS and a.get("size", 0) > 10000]
+    ignoradas = [a.get("name") for a in adjuntos if es_imagen(a.get("name")) or str(a.get("contentType", "")).lower().startswith("image/")]
+    if ignoradas:
+        log.info(f"Imágenes del correo ignoradas (no se guardan): {', '.join(map(str, ignoradas))}")
+
+    if not any(os.path.splitext(a.get("name", ""))[1].lower() == '.pdf' for a in archivos_validos):
+        _ignorar_sin_pdf(msg_id, subject)
+        return False
+
+    log.info(f"📧 Procesando correo: '{subject}'")
+        
+    # 1. Guardar en carpeta temporal LOCAL
+    short_id = hashlib.md5(msg_id.encode()).hexdigest()
+    temp_dir = os.path.join(tempfile.gettempdir(), 'orbit_contrasenas_correo', short_id)
+    os.makedirs(temp_dir, exist_ok=True)
+    
+    rutas_pdfs = []
+    for att in archivos_validos:
+        file_path = os.path.join(temp_dir, att["name"])
+        content = base64.b64decode(att["contentBytes"])
+        with open(file_path, "wb") as f:
+            f.write(content)
+        rutas_pdfs.append(file_path)
+    
+    log.info(f"Se descargaron {len(rutas_pdfs)} adjuntos al directorio temporal.")
+    
+    # 2. Extraer datos con OCR
+    metadata = extract_metadata_from_documents(rutas_pdfs)
+    
+    # 2.5 Consultar datos reales de STOD (SQL Server) usando el NIT
+    stod_db = stod
+    _completar_con_sap(metadata, stod_db)
+    # --- FACTURAS INDIVIDUALES: extraemos referencia y total de cada PDF de factura ---
+    facturas_individuales = metadata.get("FacturasIndividuales", [])
+    # Fallback: si no hay lista individual, creamos una sola entrada con lo concatenado
+    if not facturas_individuales:
+        facturas_individuales = [{
+            "referencia": metadata.get("FacturaReferencia", ""),
+            "total": metadata.get("FacturaTotal", ""),
+            "orden_compra": metadata.get("OrdenCompra", "")
+        }]
+    try:
+        fecha_correo = datetime.fromisoformat(msg.get("receivedDateTime")[:19])
+    except Exception:
+        fecha_correo = _ahora_utc()
+
+    # Un correo con OC de varios proveedores (p. ej. un escaneo interno "Attached Image") se separa en una
+    # parte por proveedor según SAP; cada parte se evalúa como un correo propio, con su NIT.
+    partes = _separar_por_proveedor(metadata, facturas_individuales) or [(metadata, facturas_individuales)]
+    registros = []
+    for meta, facturas in partes:
+        registros += _evaluar_registros(meta, facturas, stod_db, fecha_correo)
+
+    for r in registros:
+        log.info(f"== RESULTADO contraseña {r['ocs'][0]} ({len(r['ocs'])} OC): {r['estado_final']} | Carpeta: {r['estado']} ==")
+
+    # Carpeta del día en que llegó el correo en Guatemala (UTC-6): la fecha de Graph/OWA viene en UTC y un
+    # correo recibido después de las 6 p. m. quedaba en la carpeta del día siguiente
+    fecha_correo = _fecha_recibido(msg)
+    fecha_local = fecha_correo - timedelta(hours=6)
+    # Año \ mes \ día ("2026\11-Noviembre\05"): el número del mes adelante para que Windows las ordene por fecha
+    carpeta_mes = f"{fecha_local.month:02d}-{_MESES[fecha_local.month - 1]}"
+    carpeta_dia = f"{fecha_local.day:02d}"
+    for r in registros:
+        estado_folder = r["estado"] + "s"
+        r["autorizador"] = (metadata.get("AutorizadorPorOC") or {}).get(r["ocs"][0], metadata["Autorizador"])
+        r["etiqueta"] = f"OC-{r['ocs'][0]}" if len(r["ocs"]) == 1 else f"OC-{r['ocs'][0]} y {len(r['ocs']) - 1} más"
+        if r["ocs"][0] in (None, "", "OC_DESCONOCIDA"):
+            # Sin OC: una carpeta por correo (por la hora de recibido). Con un nombre fijo, los rechazos del
+            # mismo NIT y día compartían carpeta y cada registro mostraba los documentos de los demás.
+            r["etiqueta"] = f"SIN-OC {fecha_local:%H-%M-%S}"
+        r["ruta"] = os.path.join(
+            _config.carpeta,
+            estado_folder,
+            _segmento_carpeta(metadata["Empresa"]),
+            str(fecha_local.year),
+            carpeta_mes,
+            carpeta_dia,
+            _segmento_carpeta(f"NIT-{r['metadata']['NIT']}"),
+            _segmento_carpeta(r["autorizador"]),
+            _segmento_carpeta(r["etiqueta"])
+        )
+        os.makedirs(r["ruta"], exist_ok=True)
+    _repartir_documentos(metadata, registros, rutas_pdfs)
+
+    # 5. El Comprobante_STOD_*.pdf ya no se genera (desactivado 2026-10-29): la contraseña oficial
+    #    es el PDF de STOD que se genera al grabarla
+    for r in registros:
+        log.info(f"✅ {r['etiqueta']}: documentos en {r['ruta']} | Estado: {r['estado']}")
+
+    # 5b. Contraseña propuesta (Fase 1): lo que se grabaría en STOD, validado con consultas
+    #     de solo lectura. No graba nada en STOD; un fallo aquí no detiene el trámite.
+    #     Las facturas que no cubren la OC se rechazan: la OC debe llegar con todas sus facturas.
+    from .propuesta import armar_contrasena_propuesta
+    for r in registros:
+        try:
+            r["propuesta"] = armar_contrasena_propuesta(r, r["metadata"], r["datos_comprobante"], stod_db)
+            if r["propuesta"]:
+                log.info(f"🧾 Contraseña propuesta {r['etiqueta']}: {r['propuesta']['estado']} "
+                         f"({len(r['propuesta']['alertas'])} alerta(s))")
+        except Exception as e:
+            r["propuesta"] = None
+            log.error(f"No se pudo armar la contraseña propuesta de {r['etiqueta']}: {e}")
+        r["estado_contrasena"] = "PENDIENTE" if r["estado"] == "Aceptada" and r["propuesta"] else None
+
+    # --- Solicitudes (una por contraseña), después de mover los documentos. Se confirman junto con las facturas
+    # registradas por el conciliador al terminar la corrida.
+    # Con varias contraseñas, cada registro usa "<id del correo>#OC-<primera OC>" (msg_id es único).
+    sender_email = msg.get("from", {}).get("emailAddress", {}).get("address", "Desconocido")
+    for r in registros:
+        refs = [f.get("referencia") for f in r["facturas"] if f.get("referencia")]
+        ocs_validas = [oc for oc in r["ocs"] if oc and oc != "OC_DESCONOCIDA"]
+        r["log"] = Solicitud(
+            msg_id=msg_id if len(registros) == 1 else f"{msg_id}#OC-{r['ocs'][0]}",
+            remitente=sender_email,
+            asunto=subject,
+            recibido=fecha_correo,
+            estado=r["estado"],
+            motivo=r["missing_str"],
+            empresa=metadata.get("Empresa"),
+            nit=r["metadata"].get("NIT"),
+            ordenes_compra=" / ".join(ocs_validas) if ocs_validas else None,
+            facturas=" / ".join(refs) if refs else None,
+            carpeta=r["ruta"],
+            propuesta=json.dumps(r["propuesta"], ensure_ascii=False, default=str) if r.get("propuesta") else None,
+            estado_contrasena=r.get("estado_contrasena"),
+            creado_en=_ahora_local(),
+        )
+        db.session.add(r["log"])
+    db.session.flush()
+
+    # Emisión automática: solo las solicitudes que se acaban de crear
+    if emitir:
+        for r in registros:
+            if r["log"].estado_contrasena == "PENDIENTE":
+                resultado = emitir(r["log"])
+                log.info(f"⚙️ Emisión automática de {r.get('etiqueta') or r['log'].id}: {resultado}")
+
+    # 6. Marcar como leído en el servidor para no volver a procesarlo
+    if _marcar_leido(buzon, msg_id):
+        log.info("✅ Correo marcado como LEÍDO en el buzón para no procesarlo de nuevo.")
+
+    # 7. Avisar al proveedor de lo rechazado (al final del correo, después de registrarlo).
+    #    Un fallo aquí no afecta el trámite; solo queda registrado en la notificación de la solicitud.
+    #    Antes se revisa que el remitente pueda recibir respuesta, para no entrar en un ciclo de correos.
+    #    (Las aceptadas no llevan aviso: el proveedor recibe su contraseña cuando se genera en STOD.)
+    motivo = _motivo_para_no_responder(sender_email, subject, msg_id, buzon) if _envia_correos() else None
+    if motivo:
+        log.info(f"🔕 No se responde a {sender_email}: {motivo}")
+    for r in ([] if motivo else registros):
+        for tipo, filas in _avisos_del_registro(r, r["por_oc"], r["metadata"]):
+            _avisar_proveedor(r["log"], sender_email, tipo, filas, subject, fecha_correo, stod_db)
+
+    # Limpiar temporal local
+    try:
+        shutil.rmtree(temp_dir)
+    except OSError:
+        pass
+    return True
+
+
+def _separar_por_proveedor(metadata, facturas):
+    """Si las OC del correo son de varios proveedores según SAP, separa el correo en una parte por proveedor:
+    [(metadata, facturas)], cada una con su NIT, sus OC y sus facturas (cada factura va con su OC; una factura
+    cuya OC no vino adjunta va con el proveedor que la emitió). El emisor de cada factura se vuelve a comprobar
+    contra el NIT de su propio proveedor. Devuelve None si el correo es de un solo proveedor o le falta la OC
+    o la factura (se procesa entero, como siempre)."""
+    from .ocr import _verificar_nit_emisor
+    if metadata.get("OrdenCompra") == "OC_DESCONOCIDA" or metadata.get("FacturaReferencia") == "FACTURA_DESCONOCIDA":
+        return None
+    totales = metadata.get("OCTotales") or {}
+    proveedores = metadata.get("ProveedorPorOC") or {}
+
+    def digitos(n):
+        return re.sub(r'[^0-9K]', '', str(n or '').upper())
+    # Una OC que no está en SAP queda con el NIT leído en el correo
+    nit_de = {oc: (proveedores.get(oc) or {}).get("nit") or metadata.get("NIT") for oc in totales}
+    if len({digitos(n) for n in nit_de.values() if digitos(n)}) < 2:
+        return None
+
+    grupos = {}   # {dígitos del NIT: {"nit", "ocs", "facturas"}}
+    for oc, nit in nit_de.items():
+        grupos.setdefault(digitos(nit), {"nit": nit, "ocs": [], "facturas": []})["ocs"].append(oc)
+    for f in facturas:
+        clave = digitos(nit_de.get(f.get("orden_compra")))
+        emisor = [k for k, g in grupos.items() if f.get("texto") and _verificar_nit_emisor(f["texto"], g["nit"])[0] == "COINCIDE"]
+        if len(emisor) == 1 and emisor[0] != clave:
+            # La factura es de otro proveedor del correo (el OCR la emparejó con una OC ajena, p. ej. por monto):
+            # va con su emisor, a la OC de ese proveedor con su mismo total si hay una sola
+            mismo_total = [oc for oc in grupos[emisor[0]]["ocs"]
+                           if abs(float(totales[oc] or 0) - float(str(f.get("total") or 0).replace(",", ""))) < 0.01]
+            f = dict(f, orden_compra=mismo_total[0] if len(mismo_total) == 1 else None)
+            clave = emisor[0]
+        elif clave not in grupos:
+            # Su OC no vino adjunta: va con el proveedor que la emitió
+            clave = emisor[0] if len(emisor) == 1 else digitos(nit_de.get(metadata.get("OrdenCompra"))) or next(iter(grupos))
+        grupos[clave]["facturas"].append(f)
+
+    partes = []
+    for g in grupos.values():
+        facs = [dict(f) for f in g["facturas"]]
+        for f in facs:
+            if f.get("texto"):
+                f["nit_emisor"], f["nit_emisor_leido"] = _verificar_nit_emisor(f["texto"], g["nit"])
+        refs = [f["referencia"] for f in facs if f.get("referencia")]
+        sub = dict(metadata, NIT=g["nit"], OrdenCompra=g["ocs"][0], OCTotal=totales[g["ocs"][0]],
+                   OCTotales={oc: totales[oc] for oc in g["ocs"]},
+                   DatosSAP={oc: d for oc, d in (metadata.get("DatosSAP") or {}).items() if oc in g["ocs"]},
+                   FacturasIndividuales=facs,
+                   FacturaReferencia=" / ".join(refs) if refs else "FACTURA_DESCONOCIDA")
+        partes.append((sub, facs))
+    log.info("🔀 Correo con OC de varios proveedores, separado en " + ", ".join(
+        f"NIT {g['nit']} ({len(g['ocs'])} OC, {len(g['facturas'])} factura(s))" for g in grupos.values()))
+    return partes
+
+
+def _evaluar_registros(metadata, facturas_individuales, stod_db, fecha_correo):
+    """Evalúa las OC y facturas de un proveedor (todo el correo, o una parte si mezcla proveedores) y devuelve
+    sus registros (uno por contraseña); cada uno guarda su metadata, datos_comprobante y por_oc."""
+    # El proveedor de la OC en SAP corrige un NIT mal leído por el OCR (si las facturas lo confirman)
+    nota_proveedor = _proveedor_segun_sap(metadata, facturas_individuales)
+
+    datos_comprobante = {
+        "nit": metadata.get("NIT", ""),
+        "autorizador": metadata.get("Autorizador", ""),
+        "factura_referencia": metadata.get("FacturaReferencia", ""),  # Para BD (unido)
+        "factura_total": metadata.get("FacturaTotal", ""),             # Total suma para BD
+        "orden_compra": metadata.get("OrdenCompra", ""),
+        "facturas": facturas_individuales,  # Lista detallada para el PDF
+        "nota_proveedor": nota_proveedor
+    }
+    _datos_del_proveedor(metadata, datos_comprobante, stod_db, fecha_correo)
+
+    # --- EVALUAR ESTADO CON MÁQUINA DE ESTADOS (FASE 4) ---
+    # Cada OC se concilia contra SU propio total, pero las OCs que realizó una misma persona
+    # ("OC realizada por:") dentro de un correo forman UNA sola contraseña: un solo registro
+    # (carpeta, documentos, comprobante y estado en el panel) con todas sus facturas.
+    missing = []
+    if metadata.get("OrdenCompra") == "OC_DESCONOCIDA":
+        missing.append("Orden de Compra")
+    if metadata.get("FacturaReferencia") == "FACTURA_DESCONOCIDA":
+        missing.append("Factura")
+
+    # El conciliador SOLO se ejecuta si el trámite trae OC, Factura y el total de la OC.
+    # Si no, las facturas quedarían registradas en el backlog bajo una OC inválida y
+    # al reenviar el trámite completo se verían como duplicadas.
+    simbolo = "$" if datos_comprobante.get("moneda") == "Dolares" else "Q"
+    registros = []
+    por_oc = {}
+    if missing:
+        # Si falta algo y hay páginas escaneadas que no se pudieron leer, el problema es la calidad del escaneo
+        estado_faltante = "DOCUMENTO_ILEGIBLE" if metadata.get("PaginasIlegibles") else "FALTAN_DOCUMENTOS"
+        if estado_faltante == "DOCUMENTO_ILEGIBLE":
+            missing = metadata["PaginasIlegibles"]
+        registros.append(dict(_armar_registro(metadata["OrdenCompra"], estado_faltante, None, facturas_individuales, missing, simbolo),
+                              ocs=[metadata["OrdenCompra"]]))
+    elif not metadata.get("OCTotales") and not metadata.get("OCTotal"):
+        registros.append(dict(_armar_registro(metadata["OrdenCompra"], "SIN_TOTAL_OC", None, facturas_individuales, [], simbolo),
+                              ocs=[metadata["OrdenCompra"]]))
+    else:
+        nombre_proveedor = datos_comprobante.get("nombre", "Desconocido")
+        # 1. Evaluar cada OC SIN grabar nada, para decidir el estado de cada contraseña completa
+        por_oc = _conciliar_por_oc(metadata, facturas_individuales, nombre_proveedor, simbolo, simular=True)
+        ya_con_contrasena = _ocs_con_contrasena(por_oc, metadata, stod_db)
+        for ocs in _agrupar_por_realizador(metadata, list(por_oc)):
+            # Las OC que ya tienen contraseña (del robot o hecha a mano en STOD) se dejan fuera y la contraseña
+            # se arma con las nuevas; si todas la tienen, el registro se rechaza como DUPLICADO
+            omitidas = [oc for oc in ocs if oc in ya_con_contrasena]
+            if omitidas and len(omitidas) < len(ocs):
+                ocs = [oc for oc in ocs if oc not in omitidas]
+            registro = _armar_registro_grupo(ocs, por_oc, simbolo)
+            if omitidas:
+                registro = _anotar_ya_con_contrasena(registro, omitidas, ya_con_contrasena, por_oc)
+            if registro["estado"] != "Rechazada":
+                registro = _rechazar_si_ya_pagada(registro, por_oc, metadata, stod_db, simbolo)
+            # 2. Solo una contraseña aceptada registra sus facturas en el backlog
+            #    (flush; se confirma con las solicitudes). Si cualquier OC de la contraseña
+            #    tiene un problema, se rechaza entera y no se registra ninguna de sus facturas.
+            if registro["estado"] != "Rechazada":
+                for oc in ocs:
+                    _conciliar_una_oc(metadata, oc, por_oc[oc]["facturas"], por_oc[oc]["total"],
+                                      nombre_proveedor, simbolo, simular=False)
+            registros.append(registro)
+
+    # Facturas cuyo número no se pudo leer con seguridad: no se usan, y el registro lo dice para que se revise
+    # Cada hoja va solo en la contraseña de su OC (#5734: la hoja de la OC 29001140 salía también en la 32001982);
+    # si no se sabe de qué OC es, va en todas
+    sin_numero = metadata.get("FacturasSinNumero") or []
+    oc_de_hoja = {(os.path.basename(p["pdf"]), p["idx"] + 1): oc
+                  for oc, paginas in (metadata.get("PaginasPorOC") or {}).items() for p in paginas}
+
+    def oc_de(entrada):
+        m = re.match(r"(.+) \(página (\d+)\)$", entrada)
+        return oc_de_hoja.get((m.group(1), int(m.group(2)))) if m else None
+    todas_ocs = {oc for r in registros for oc in r.get("ocs") or []}
+    for r in registros:
+        mias = [s for s in sin_numero if oc_de(s) in (r.get("ocs") or []) or oc_de(s) not in todas_ocs]
+        if mias:
+            nota = f"REVISAR: no se pudo leer con seguridad el número de factura en {', '.join(mias)}"
+            r["missing_str"] = " | ".join(x for x in (nota, r.get("missing_str")) if x)[:255]
+        r.update(metadata=metadata, datos_comprobante=datos_comprobante, por_oc=por_oc)
+    return registros
+
+
+def _repartir_documentos(metadata, registros, rutas_pdfs):
+    """Mueve los PDF del correo a la carpeta de cada contraseña (r["ruta"]) y guarda la OC y tipo de cada hoja."""
+    # 4. Repartir los documentos en la carpeta de cada contraseña.
+    # Un PDF cuyas páginas son todas de una misma contraseña se mueve completo; un PDF que
+    # mezcla OCs de contraseñas distintas se separa en un PDF por contraseña.
+    # Las hojas de una OC omitida por tener ya contraseña quedan con el registro donde se anotó
+    registro_de_oc = {oc: i for i, r in enumerate(registros) for oc in r.get("ocs_omitidas", []) + r["ocs"]}
+    paginas_por_pdf = {}
+    for oc, paginas in (metadata.get("PaginasPorOC") or {}).items():
+        for p in paginas:
+            i = registro_de_oc.get(oc, 0)
+            paginas_por_pdf.setdefault(p["pdf"], {}).setdefault(i, []).append(dict(p, oc=oc))
+
+    def nombre_para(r, paginas, pdf_path):
+        ocs_paginas = {p["oc"] for p in paginas}
+        if len(ocs_paginas) <= 1:
+            return _nombre_documento(next(iter(ocs_paginas), r["ocs"][0]), paginas, pdf_path)
+        return f"{_segmento_carpeta(r['etiqueta'])}.pdf"
+
+    # OC y tipo de cada hoja de cada archivo final, por contraseña: para compaginar al imprimir
+    # (cada factura junto a su OC) sin volver a pasar el OCR. {i_registro: {archivo: [{oc, tipo}]}}
+    hojas_por_registro = {}
+
+    def hojas_de(paginas):
+        return [{"oc": p["oc"], "tipo": p["tipo"]} for p in sorted(paginas, key=lambda p: p["idx"])]
+
+    for pdf_path in rutas_pdfs:
+        grupos = paginas_por_pdf.get(pdf_path, {})
+        if len(grupos) <= 1:
+            i = next(iter(grupos), 0)
+            r = registros[i]
+            final = _mover_a_carpeta(pdf_path, r["ruta"], nombre_para(r, grupos.get(i, []), pdf_path))
+            if grupos:
+                hojas_por_registro.setdefault(i, {})[final] = hojas_de(grupos[i])
+        else:
+            for i, paginas in grupos.items():
+                r = registros[i]
+                nombre = nombre_para(r, paginas, pdf_path)
+                parte = os.path.join(os.path.dirname(pdf_path), f"parte_{i}_{nombre}")
+                _extraer_paginas(pdf_path, [p["idx"] for p in paginas], parte)
+                final = _mover_a_carpeta(parte, r["ruta"], nombre)
+                hojas_por_registro.setdefault(i, {})[final] = hojas_de(paginas)
+            log.info(f"✂️ {os.path.basename(pdf_path)} separado en {len(grupos)} documentos (uno por contraseña).")
+    for i, hojas in hojas_por_registro.items():
+        _guardar_hojas_oc(registros[i]["ruta"], hojas)
+
+
+def _normalizar_nombre(nombre):
+    """'REPUESTOS - Nincy Ortiz' -> 'repuestos nincy ortiz' (sin acentos ni signos), para comparar."""
+    import unicodedata
+    texto = unicodedata.normalize("NFKD", str(nombre or "")).encode("ascii", "ignore").decode()
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", texto.lower())).strip()
+
+
+def _completar_con_sap(metadata, stod_db):
+    """Con el número de cada OC, toma de SAP quién la realizó y su total (solo lectura). El OCR de una OC
+    escaneada puede mezclar en "OC realizada por" las anotaciones a mano de la hoja (y separar en varias
+    contraseñas lo que es de una sola persona) o leer mal el total. Si SAP no responde, se queda lo del OCR.
+    A una OC adjunta cuyo total no se pudo leer (OCsSinTotal) se le pone el total de SAP; a una OC que solo
+    se menciona en la factura, no (debe venir adjunta)."""
+    sin_total = set(metadata.get("OCsSinTotal") or [])
+    ocs = {oc for oc in list(metadata.get("OCTotales") or {}) + list(metadata.get("RealizadoPorOC") or {})
+           + list(sin_total) + [metadata.get("OrdenCompra")] if oc and oc != "OC_DESCONOCIDA"}
+    if not ocs:
+        return
+    try:
+        empresa = stod_db.empresa_stod(metadata.get("Empresa"))
+        datos = stod_db.datos_ocs_sap(ocs, empresa["Id_Empresa"] if empresa else 1)
+    except Exception as e:
+        log.warning(f"No se pudieron consultar las OC en SAP; se usa lo leído por OCR: {e}")
+        return
+    from .ocr import gerentes_de_persona
+    mapeo = Autorizador.query.all()
+    realizados = metadata.setdefault("RealizadoPorOC", {})
+    autorizadores = metadata.setdefault("AutorizadorPorOC", {})
+    posibles = metadata.setdefault("GerentesPosiblesPorOC", {})
+    totales = metadata.setdefault("OCTotales", {})
+    proveedores = metadata.setdefault("ProveedorPorOC", {})
+    for oc, d in datos.items():
+        proveedores[oc] = {"nit": d.get("nit_proveedor"), "nombre": d.get("proveedor")}
+        if d["realizada_por"] and d["realizada_por"] != realizados.get(oc):
+            log.info(f"OC {oc}: realizada por '{d['realizada_por']}' según SAP (OCR: '{realizados.get(oc)}')")
+            realizados[oc] = d["realizada_por"]
+        # Gerente de quien hizo la OC según el nombre exacto de SAP (si está registrado en el panel)
+        gerentes = gerentes_de_persona(d["realizada_por"], d["realizada_por"], mapeo) if d["realizada_por"] else []
+        if len(gerentes) == 1:
+            autorizadores[oc] = gerentes[0]
+            posibles.pop(oc, None)
+        elif gerentes:
+            # Varios gerentes: se respeta el que el OCR eligió por el texto de la OC ("AUTORIZA: ...", el
+            # departamento); si no pudo decidir (o eligió el de otra persona) queda en REVISAR
+            if autorizadores.get(oc) not in gerentes or oc in posibles:
+                autorizadores[oc] = autorizadores.get(oc) if autorizadores.get(oc) in gerentes else gerentes[0]
+                posibles[oc] = gerentes
+        if d["total"] > 0 and oc in totales and abs(float(totales[oc] or 0) - d["total"]) > 0.01:
+            log.info(f"OC {oc}: total {d['total']:,.2f} según SAP (OCR: {totales[oc]})")
+            totales[oc] = d["total"]
+        elif d["total"] > 0 and oc not in totales and oc in sin_total:
+            log.info(f"OC {oc}: total {d['total']:,.2f} según SAP (no se pudo leer en la OC)")
+            totales[oc] = d["total"]
+    faltantes = ocs - set(datos)
+    if faltantes:
+        log.info(f"OC no encontradas en SAP (se usa el OCR): {', '.join(sorted(faltantes))}")
+    metadata["DatosSAP"] = datos
+    _marcar_fuera_de_cartera(metadata, datos, mapeo, stod_db, empresa["Id_Empresa"] if empresa else 1)
+    # Áreas con gestión propia (Grafipronto, Taller zona 13, Taller Isuzu Periférico): por los centros de beneficio
+    # de SAP; si la OC no está en SAP, por lo impreso en la OC
+    from .ocr import area_gestion_propia
+    gestion = {}
+    for oc, d in datos.items():
+        encontrada = area_gestion_propia(d.get("centros"))
+        # Una OC que reparte un gasto entre muchas áreas (p. ej. de Administración) no es de estas áreas: solo
+        # se rechaza si toda la OC es suya y se deja para revisar si al menos la mitad del monto lo es
+        if encontrada and encontrada[1] >= 0.5:
+            area, parte = encontrada
+            gestion[oc] = {"area": area, "completa": parte >= 1.0,
+                           "detalle": "centro de beneficio en SAP" + ("" if parte >= 1.0 else f": {parte:.0%} del monto")}
+    for oc, area in (metadata.get("GestionPropiaTextoPorOC") or {}).items():
+        if oc not in datos:
+            gestion[oc] = {"area": area, "completa": True, "detalle": "según lo impreso en la OC (no se encontró en SAP)"}
+    metadata["GestionPropiaPorOC"] = gestion
+    # OC en cero (consignación o una OC "gemela" que se dejó en cero): nunca lleva contraseña. Como pista para
+    # quien valida se buscan OC abiertas del mismo proveedor, día y comentario; el robot NO las usa por su cuenta.
+    en_cero = metadata.setdefault("OCsEnCero", {})
+    for oc, d in datos.items():
+        if d["total"] > 0:
+            continue
+        posibles = []
+        try:
+            posibles = stod_db.ocs_parecidas_sap(oc, d.get("codigo_proveedor"), d.get("fecha"), d.get("comentario"),
+                                                 empresa["Id_Empresa"] if empresa else 1)
+        except Exception as e:
+            log.warning(f"No se pudieron buscar en SAP OC parecidas a la {oc}: {e}")
+        en_cero[oc] = {"abierta": d.get("abierta"), "posibles": posibles}
+        log.info(f"OC {oc}: total 0 en SAP" + (f" (posible OC correcta: {', '.join(p['oc'] for p in posibles)})" if posibles else ""))
+
+
+def _marcar_fuera_de_cartera(metadata, datos, mapeo, stod_db, id_empresa):
+    """La cartera de Tesorería son los gerentes del panel de Autorizadores (Excel de Tesorería). Si quien hizo
+    la OC no está en el panel y el historial de STOD (o su unidad) dice con claridad que su gerente es otro, la OC
+    no es de Tesorería: queda en metadata["FueraDeCarteraPorOC"] y se rechaza sin aviso al proveedor. Si no se sabe
+    de quién es, NO se rechaza: espera en "Empleados nuevos por asignar". Solo SELECT."""
+    from .ocr import gerentes_de_persona
+    from .propuesta import _normal
+    cartera = {_normal(m.gerente) for m in mapeo}
+    fuera = metadata.setdefault("FueraDeCarteraPorOC", {})
+    if not cartera:
+        return   # panel vacío: no hay cartera contra qué comparar
+    por_ocr = metadata.get("AutorizadorPorOC") or {}
+    for oc, d in datos.items():
+        quien = d.get("realizada_por")
+        if not quien or _normal(por_ocr.get(oc)) in cartera or gerentes_de_persona(quien, quien, mapeo):
+            continue   # su gerente está en el panel (por SAP o por lo leído en la OC)
+        try:
+            sugerido = stod_db.autorizador_sugerido([oc], id_empresa)
+        except Exception as e:
+            log.warning(f"OC {oc}: no se pudo buscar el gerente en STOD/SAP: {e}")
+            continue
+        if not sugerido or _normal(sugerido["nombre"]) in cartera:
+            continue
+        if sugerido["fuente"] == "historial":
+            if sugerido["veces"] < 0.8 * sugerido["total"]:
+                continue   # ha usado varios gerentes: lo decide quien valida
+            detalle = (f"{sugerido['veces']} de las {sugerido['total']} contraseñas anteriores de {quien} "
+                       f"fueron de ese gerente en STOD")
+        else:
+            detalle = f"la unidad '{sugerido['unidad']}' de STOD, departamento SAP '{sugerido['departamento']}'"
+        fuera[oc] = {"gerente": sugerido["nombre"], "realizador": quien, "detalle": detalle}
+        log.info(f"OC {oc}: de {quien}, gerente {sugerido['nombre']} (fuera de la cartera de Tesorería)")
+
+
+def _datos_del_proveedor(metadata, datos_comprobante, stod_db, fecha_correo):
+    """Valida en STOD al proveedor del NIT de metadata y completa datos_comprobante con su nombre, código,
+    condiciones y forma de pago, fecha de cheque (desde fecha_correo) y moneda. Solo lectura en STOD.
+    Se usa al procesar un correo y al recalcular un registro desde el panel."""
+    if metadata.get("NIT") and metadata.get("NIT") != "NIT_DESCONOCIDO":
+        res_prov = stod_db.validar_proveedor_por_nit(metadata["NIT"], metadata.get("Empresa"))
+        if res_prov.get("exito"):
+            datos_comprobante["nombre"] = res_prov["nombre_proveedor"]
+            datos_comprobante["codigo_proveedor"] = res_prov["codigo_proveedor"]
+            
+            res_cond = stod_db.obtener_condiciones_por_codigo(res_prov["codigo_proveedor"], metadata.get("Empresa"))
+            if res_cond.get("exito"):
+                from .propuesta import dias_de_condicion, viernes_de_pago
+                # La fecha del correo viene en UTC (Graph): un correo de la noche ya es "mañana" en UTC.
+                # Los días de crédito cuentan desde la fecha de recepción en Guatemala (UTC-6).
+                recibido = (fecha_correo - timedelta(hours=6)).date()
+                datos_comprobante["fecha_recibido"] = recibido.isoformat()
+                # Días de crédito provisionales: los del proveedor en STOD. Al armar la propuesta se reemplazan
+                # por la condición de pago de la OC en SAP (consulta, nunca el OCR); si la OC no está en SAP,
+                # se queda esta fecha con una alerta para que Tesorería la confirme.
+                cond_pago = res_cond["dias_credito"]
+                datos_comprobante["origen_condiciones"] = "stod"
+
+                datos_comprobante["condiciones_pago"] = cond_pago
+                datos_comprobante["forma_pago"] = res_cond["forma_pago"]
+
+                dias_credito = cond_pago if isinstance(cond_pago, int) else (dias_de_condicion(cond_pago) or 0)
+                datos_comprobante["fecha_cheque"] = viernes_de_pago(recibido, dias_credito).strftime('%Y-%m-%d')
+                
+                moneda_db = str(res_cond.get("moneda", "")).upper()
+                if "USD" in moneda_db or "DOLAR" in moneda_db:
+                    datos_comprobante["moneda"] = "Dolares"
+                elif moneda_db:
+                    datos_comprobante["moneda"] = "Quetzales"
+                else:
+                    datos_comprobante["moneda"] = ""
+
+
+def _proveedor_segun_sap(metadata, facturas):
+    """Compara el NIT leído en la OC con el proveedor que tiene la OC en SAP. El OCR de una OC escaneada
+    puede leer mal el NIT ("949026 4", un 8 por un 3); el número de OC casi siempre se lee bien.
+    Si SAP da otro NIT y las facturas (FEL, casi siempre digitales) son de ese NIT, se usa el de SAP:
+    cambia metadata["NIT"] y vuelve a comprobar el emisor de cada factura. Si las facturas no lo
+    confirman, se deja lo leído. Devuelve la alerta para el detalle {"nivel", "mensaje"} o None."""
+    from .ocr import _verificar_nit_emisor
+    proveedores = {(d["codigo_proveedor"], d["proveedor"], d.get("nit_proveedor"))
+                   for d in (metadata.get("DatosSAP") or {}).values() if d.get("codigo_proveedor")}
+    if len(proveedores) != 1:   # OCs no encontradas en SAP o de proveedores distintos
+        return None
+    codigo, nombre, nit_sap = proveedores.pop()
+    def digitos(n):
+        return re.sub(r'[^0-9K]', '', str(n or '').upper())
+    if not digitos(nit_sap) or digitos(nit_sap) == digitos(metadata.get("NIT")):
+        return None
+    leido = metadata.get("NIT")
+    leido_txt = f"'{leido}'" if leido and leido != "NIT_DESCONOCIDO" else "(no se pudo leer)"
+    confirman = [f for f in facturas if f.get("texto") and _verificar_nit_emisor(f["texto"], nit_sap)[0] == "COINCIDE"]
+    if not confirman:
+        log.warning(f"NIT leído {leido_txt} distinto al de SAP ({nit_sap}, {codigo}); las facturas no lo confirman, se deja lo leído")
+        return {"nivel": "revisar",
+                "mensaje": f"El NIT leído en la OC {leido_txt} no coincide con SAP: la OC es del proveedor {codigo} "
+                           f"{nombre} (NIT {nit_sap}), pero las facturas no lo confirman. Verifique el proveedor."}
+    log.info(f"NIT {leido_txt} corregido con SAP: {nit_sap} ({codigo} {nombre}), confirmado por {len(confirman)} factura(s)")
+    metadata["NIT"] = nit_sap
+    for f in facturas:
+        if f.get("texto"):
+            f["nit_emisor"], f["nit_emisor_leido"] = _verificar_nit_emisor(f["texto"], nit_sap)
+    return {"nivel": "info",
+            "mensaje": f"El NIT leído en la OC {leido_txt} no coincidía; se usó el proveedor de la OC en SAP: {codigo} "
+                       f"{nombre} (NIT {nit_sap}), confirmado con el NIT emisor de la factura."}
+
+
+def recalcular_propuesta(log_entry, stod):
+    """Vuelve a leer los PDF guardados (OC-* y FAC-*) de un registro aceptado y arma de nuevo su contraseña
+    propuesta con las reglas actuales del robot (OCR, SAP y STOD, solo lectura). No toca el buzón ni el backlog:
+    las facturas leídas deben ser las mismas del registro y con los mismos montos; si cambian, la conciliación
+    ya hecha no vale y el correo se debe reprocesar. Devuelve (propuesta, nit); RuntimeError si no se puede."""
+    from .propuesta import _monto, armar_contrasena_propuesta
+    anterior = json.loads(log_entry.propuesta or 'null') or {}
+    propias = [l for l in anterior.get('lineas') or [] if not l.get('de_entrega_previa')]
+    previas = [l for l in anterior.get('lineas') or [] if l.get('de_entrega_previa')]
+    if not propias:
+        raise RuntimeError("El registro no tiene facturas en su propuesta.")
+    carpeta = log_entry.carpeta
+    if not carpeta or not os.path.isdir(carpeta):
+        raise RuntimeError("No se encontró la carpeta con los documentos del registro.")
+    pdfs = sorted(os.path.join(carpeta, f) for f in os.listdir(carpeta)
+                  if f.lower().endswith('.pdf') and f.upper().startswith(('OC-', 'FAC-')))
+    if not pdfs:
+        raise RuntimeError("La carpeta del registro no tiene los PDF de la OC y las facturas.")
+
+    metadata = extract_metadata_from_documents(pdfs)
+    stod_db = stod
+    _completar_con_sap(metadata, stod_db)
+    esperadas = {str(l['referencia']): l for l in propias}
+    facturas = [f for f in metadata.get("FacturasIndividuales") or [] if str(f.get("referencia")) in esperadas]
+    leidas = {str(f['referencia']): round(_monto(f.get('total')), 2) for f in facturas}
+    distintas = [r for r, l in esperadas.items() if r not in leidas or abs(leidas[r] - float(l['total'] or 0)) > 0.01]
+    if distintas:
+        detalle = ", ".join(f"{r} (antes {float(esperadas[r]['total'] or 0):,.2f}, ahora "
+                            f"{'no se leyó' if r not in leidas else format(leidas[r], ',.2f')})" for r in distintas)
+        raise RuntimeError(f"Al leer de nuevo los documentos cambian las facturas: {detalle}. "
+                           "Este registro se debe reprocesar desde el correo.")
+    for f in facturas:   # cada factura conserva la OC con la que se concilió
+        f["orden_compra"] = esperadas[str(f["referencia"])].get("orden_compra") or f.get("orden_compra")
+    ocs = list(dict.fromkeys(str(l['orden_compra']) for l in propias if l.get('orden_compra')))
+
+    nota_proveedor = _proveedor_segun_sap(metadata, facturas)
+    datos_comprobante = {"nit": metadata.get("NIT", ""), "autorizador": metadata.get("Autorizador", ""),
+                         "orden_compra": ocs[0] if ocs else "", "facturas": facturas, "nota_proveedor": nota_proveedor}
+    _datos_del_proveedor(metadata, datos_comprobante, stod_db, log_entry.recibido or _ahora_utc())
+    registro = {"estado": "Aceptada", "ocs": ocs, "facturas": facturas,
+                "autorizador": (metadata.get("AutorizadorPorOC") or {}).get(ocs[0] if ocs else None, metadata.get("Autorizador"))}
+    # armar_contrasena_propuesta inserta cada línea previa al inicio: se pasan al revés para conservar su orden
+    propuesta = armar_contrasena_propuesta(registro, metadata, datos_comprobante, stod_db, lineas_previas=previas[::-1])
+    if not propuesta:
+        raise RuntimeError("No se pudo armar la contraseña propuesta.")
+    return propuesta, metadata.get("NIT")
+
+
+def _agrupar_por_realizador(metadata, ocs):
+    """Agrupa las OCs del correo por su gerente autorizador: las OCs de personas distintas con el mismo
+    gerente van en una sola contraseña. El gerente sale de quien realizó la OC ("OC realizada por:",
+    tomado de SAP) y del mapeo del panel; si la persona no tiene gerente registrado se agrupa por la
+    persona. Tolera pequeñas diferencias del OCR.
+    Una contraseña de STOD lleva una sola moneda: las OC en quetzales y en dólares (moneda de la OC en SAP)
+    van en contraseñas distintas aunque tengan el mismo gerente."""
+    from difflib import SequenceMatcher
+    realizados = metadata.get("RealizadoPorOC") or {}
+    autorizadores = metadata.get("AutorizadorPorOC") or {}
+    sap = metadata.get("DatosSAP") or {}
+
+    def moneda(oc):
+        cur = str((sap.get(oc) or {}).get("moneda") or "").strip().upper()
+        return ("$" if cur in ("USD", "US$", "$") else "Q") if cur else None
+
+    grupos = []  # [[clave, moneda, [ocs]]]
+    for oc in ocs:
+        clave = _normalizar_nombre(autorizadores.get(oc) or realizados.get(oc) or metadata.get("Autorizador"))
+        for grupo in grupos:
+            mismo_gerente = grupo[0] == clave or (clave and grupo[0] and SequenceMatcher(None, grupo[0], clave).ratio() >= 0.9)
+            if mismo_gerente and (grupo[1] == moneda(oc) or None in (grupo[1], moneda(oc))):
+                grupo[2].append(oc)
+                grupo[1] = grupo[1] or moneda(oc)
+                break
+        else:
+            grupos.append([clave, moneda(oc), [oc]])
+    if len(grupos) < len(ocs):
+        log.info(f"OCs agrupadas por gerente autorizador y moneda: {[(g[0], g[1], len(g[2])) for g in grupos]}")
+    return [g[2] for g in grupos]
+
+
+def _armar_registro_grupo(ocs, por_oc, simbolo):
+    """Arma el registro de una contraseña que agrupa una o varias OCs de la misma persona.
+    Estado: Rechazada si cualquier OC tiene un problema o no cuadra con sus facturas; Aceptada si todas cuadran."""
+    sub = {oc: _armar_registro(oc, por_oc[oc]["resultado"].estado, por_oc[oc]["resultado"], por_oc[oc]["facturas"], [], simbolo)
+           for oc in ocs}
+    facturas = [f for oc in ocs for f in por_oc[oc]["facturas"]]
+    if len(ocs) == 1:
+        return dict(sub[ocs[0]], ocs=ocs, facturas=facturas)
+
+    estados = {oc: por_oc[oc]["resultado"].estado for oc in ocs}
+    for estado_final in ("GESTION_PROPIA", "FUERA_DE_CARTERA", "OTRA_EMPRESA_GRUPO", "OC_EN_CERO", "NIT_NO_COINCIDE", "SIN_TOTAL_OC", "SIN_FACTURA", "SOBREMONTO", "DUPLICADO", "PENDIENTE_COMPLEMENTO"):
+        afectadas = [oc for oc in ocs if estados[oc] == estado_final]
+        if afectadas:
+            break
+    else:
+        estado_final, afectadas = "COMPLETO_ACEPTADO", []
+    notas = [f["nota"] for f in facturas if f.get("nota")]
+
+    if estado_final == "COMPLETO_ACEPTADO":
+        total = sum(por_oc[oc]["resultado"].monto_acumulado for oc in ocs)
+        registro = {"estado": "Aceptada", "missing_str": " | ".join(notas)[:255] or None,
+                    "tipo_notificacion": "COMPLETO_ACEPTADO",
+                    "mensaje_notificacion": (f"Confirmación de Recepción Completa: Se recibieron {len(facturas)} facturas de "
+                                             f"{len(ocs)} Órdenes de Compra por un total de {simbolo}{total:,.2f}. Todas quedaron "
+                                             f"cubiertas al 100% y su contraseña pasó a la cola de autorización de pago.")}
+    else:
+        # Problemas de cualquier tipo (no solo los de mayor prioridad) para que el detalle sea completo
+        problemas = [oc for oc in ocs if estados[oc] != "COMPLETO_ACEPTADO"]
+        detalle = " | ".join(f"OC {oc}: {sub[oc]['missing_str']}" for oc in problemas if sub[oc]["missing_str"])
+        mensaje = " ".join(sub[oc]["mensaje_notificacion"] for oc in problemas if sub[oc]["mensaje_notificacion"])
+        tipo = None if estado_final in ("SIN_TOTAL_OC", "OTRA_EMPRESA_GRUPO", "GESTION_PROPIA", "FUERA_DE_CARTERA") else (
+            "RECHAZADA" if estado_final in ("SIN_FACTURA", "NIT_NO_COINCIDE", "PENDIENTE_COMPLEMENTO", "OC_EN_CERO")
+            else estado_final)
+        registro = {"estado": "Rechazada",
+                    "missing_str": f"Contraseña de {len(ocs)} OCs rechazada. {detalle}"[:255],
+                    "tipo_notificacion": tipo, "mensaje_notificacion": mensaje}
+    duplicadas = [d for oc in ocs for d in sub[oc]["duplicadas"]]
+    return dict(registro, oc=ocs[0], ocs=ocs, estado_final=estado_final, facturas=facturas, duplicadas=duplicadas)
+
+
+def _facturas_por_el_total(facturas, total_oc):
+    """Números de las facturas que, cada una sola, son por el total de la OC, si son dos o más
+    (refacturación o doble cobro, caso 12). Lista vacía en cualquier otro caso."""
+    if not total_oc or total_oc <= 0:
+        return []
+    iguales = [f.get("referencia") for f in facturas
+               if abs(float(str(f.get("total") or 0).replace(",", "")) - total_oc) <= 0.05]
+    return iguales if len(iguales) >= 2 else []
+
+
+def _armar_registro(oc, estado_final, resultado, facturas, missing, simbolo):
+    """Traduce el resultado de una OC al estado del panel, la carpeta y la notificación al proveedor.
+    (tipo_notificacion = None -> no se notifica; ej. cuando el OCR no pudo leer el total,
+    que es un problema interno y no del proveedor)"""
+    tipo_notificacion = estado_final
+    mensaje_notificacion = resultado.mensaje_alerta if resultado else None
+    if estado_final == "FALTAN_DOCUMENTOS":
+        estado = "Rechazada"
+        missing_str = f"Faltan documentos base: {', '.join(missing)}"
+        tipo_notificacion = "RECHAZADA"
+        mensaje_notificacion = (f"Su trámite de contraseña no pudo ser procesado porque no se identificó: "
+                                f"{', '.join(missing)}. Por favor reenvíe el correo adjuntando la Orden de Compra "
+                                f"y la(s) Factura(s) en formato PDF.")
+    elif estado_final == "DOCUMENTO_ILEGIBLE":
+        estado = "Rechazada"
+        missing_str = f"DOCUMENTO ILEGIBLE: no se pudo leer {', '.join(missing)}"[:255]
+        tipo_notificacion = "RECHAZADA"
+        mensaje_notificacion = (f"Su trámite de contraseña no pudo ser procesado porque el documento escaneado no se "
+                                f"puede leer ({', '.join(missing)}). Por favor reenvíe la Orden de Compra y la(s) "
+                                f"Factura(s) en PDF original o escaneadas con mejor resolución.")
+    elif estado_final == "NIT_NO_COINCIDE":
+        estado = "Rechazada"
+        ajenas = [f"{f['referencia']} (NIT {f.get('nit_emisor_leido')})" for f in facturas if f.get("nit_emisor") == "NO_COINCIDE"]
+        missing_str = f"NIT NO COINCIDE: factura(s) {', '.join(ajenas)} no son del proveedor de la OC {oc}."[:255]
+        tipo_notificacion = "RECHAZADA"
+        mensaje_notificacion = resultado.mensaje_alerta if resultado else missing_str
+    elif estado_final in ("OTRA_EMPRESA_GRUPO", "GESTION_PROPIA", "FUERA_DE_CARTERA"):
+        # Decisión de Tesorería: no se genera ni se avisa al proveedor (Mauto: la gestiona Tesorería; Grafipronto y
+        # los talleres de zona 13 e Isuzu Periférico: cada área hace sus propias contraseñas; gerentes que no están
+        # en Autorizadores: no son de la cartera de Tesorería)
+        estado = "Rechazada"
+        missing_str = resultado.detalle_interno[:255]
+        tipo_notificacion = None
+    elif estado_final == "OC_EN_CERO":
+        estado = "Rechazada"
+        missing_str = resultado.detalle_interno[:255]
+        tipo_notificacion = "RECHAZADA"
+        mensaje_notificacion = resultado.mensaje_alerta
+    elif estado_final == "SIN_FACTURA":
+        estado = "Rechazada"
+        missing_str = f"No se identificó la factura de la OC {oc}."
+        tipo_notificacion = "RECHAZADA"
+        mensaje_notificacion = (f"En su trámite de contraseña no se identificó la factura correspondiente a la "
+                                f"Orden de Compra {oc}. Por favor reenvíela junto con su factura en formato PDF.")
+    elif estado_final == "SIN_TOTAL_OC":
+        estado = "Rechazada"
+        missing_str = (resultado.mensaje_alerta if resultado else "No se pudo leer el TOTAL de la Orden de Compra.")[:255]
+        tipo_notificacion = None
+    elif estado_final == "COMPLETO_ACEPTADO":
+        estado = "Aceptada"
+        missing_str = None
+    elif estado_final == "PENDIENTE_COMPLEMENTO":
+        # Las facturas no cubren el total de la OC: ya no se esperan entregas parciales, se rechaza
+        estado = "Rechazada"
+        missing_str = f"NO CUADRA: las facturas no cubren la OC {oc}, faltan {simbolo}{resultado.monto_pendiente:,.2f}"
+        tipo_notificacion = "RECHAZADA"
+        # Liquidaciones con gastos sin factura, OC de varios meses (caso 10): no se reclama un error
+        mensaje_notificacion = (f"Los documentos recibidos no cubren el total de la Orden de Compra {oc} (pendiente "
+                                f"{simbolo}{resultado.monto_pendiente:,.2f}). La contraseña de pago se generará cuando tengamos "
+                                f"todos los documentos: por favor envíe la Orden de Compra junto con todas sus facturas y "
+                                f"comprobantes en un solo correo.")
+    elif estado_final == "SOBREMONTO":
+        estado = "Rechazada"
+        total_oc = float(resultado.monto_acumulado + resultado.monto_pendiente)
+        repetidas = _facturas_por_el_total(facturas, total_oc)
+        if repetidas:
+            # Caso 12 (ASEMED #115/#116): factura vieja anulada con nota de crédito + factura nueva, enviadas juntas
+            missing_str = (f"FACTURAS REPETIDAS: {', '.join(repetidas)} son cada una por el total de la OC {oc} "
+                           f"({simbolo}{total_oc:,.2f}). Posible refacturación (una anulada con nota de crédito) "
+                           f"o doble cobro: verificar.")[:255]
+            mensaje_notificacion = (f"Recibimos {len(repetidas)} facturas, cada una por el total de la Orden de Compra {oc}. "
+                                    f"Si alguna fue anulada, por favor envíe solo la factura vigente junto con la Orden "
+                                    f"de Compra, en un solo correo.")
+        else:
+            missing_str = f"SOBREMONTO: Excede en {simbolo}{abs(resultado.monto_pendiente):,.2f} (facturas no registradas)"
+    elif estado_final == "DUPLICADO":
+        estado = "Rechazada"
+        missing_str = f"DUPLICADO: {', '.join(resultado.facturas_duplicadas)} ya ingresada(s) previamente."[:255]
+    else:
+        estado = "Rechazada"
+        missing_str = "Error de estado"
+        tipo_notificacion = None
+    # Notas de revisión del OCR (ej. factura que indicaba otra OC y se asignó por monto)
+    notas = [f["nota"] for f in facturas if f.get("nota")]
+    if notas:
+        missing_str = " | ".join(([missing_str] if missing_str else []) + notas)[:255]
+    duplicadas = [{"factura": d, "oc": oc} for d in (resultado.facturas_duplicadas if resultado else [])]
+    return {"oc": oc, "estado_final": estado_final, "estado": estado, "missing_str": missing_str,
+            "tipo_notificacion": tipo_notificacion, "mensaje_notificacion": mensaje_notificacion,
+            "facturas": facturas, "duplicadas": duplicadas,
+            "faltantes": list(missing) if estado_final == "FALTAN_DOCUMENTOS" else [],
+            "ilegibles": list(missing) if estado_final == "DOCUMENTO_ILEGIBLE" else []}
+
+
+def _segmento_carpeta(texto, maximo=80):
+    """Convierte un texto leído del PDF en un nombre de carpeta válido en Windows:
+    quita caracteres prohibidos, espacios repetidos y puntos finales, y limita el largo."""
+    limpio = re.sub(r'[\\/:*?"<>|\r\n\t]', ' ', str(texto or ''))
+    limpio = re.sub(r'\s+', ' ', limpio).strip(' .')[:maximo].strip(' .')
+    return limpio or "DESCONOCIDO"
+
+
+def _nombre_documento(oc, paginas, pdf_path):
+    """Nombre del archivo final: OC-<número>.pdf si incluye la OC, FAC-<número>.pdf si solo trae
+    facturas, o el nombre original (adjuntos que no se pudieron leer)."""
+    if any(p["tipo"] == "OC" for p in paginas) and oc and oc != "OC_DESCONOCIDA":
+        return f"OC-{oc}.pdf"
+    ref = next((p["ref"] for p in paginas if p["tipo"] == "FAC" and p.get("ref")), None)
+    if ref:
+        return f"FAC-{ref}.pdf"
+    return os.path.basename(pdf_path)
+
+
+def _guardar_hojas_oc(carpeta, hojas):
+    """Agrega a <carpeta>/_paginas_oc.json la OC y el tipo de cada hoja de los archivos de la contraseña."""
+    ruta = os.path.join(carpeta, ARCHIVO_HOJAS_OC)
+    try:
+        previas = json.load(open(ruta, encoding="utf-8")) if os.path.exists(ruta) else {}
+    except (OSError, ValueError):
+        previas = {}
+    previas.update(hojas)
+    try:
+        with open(ruta, "w", encoding="utf-8") as f:
+            json.dump(previas, f, ensure_ascii=False, indent=1)
+    except OSError as e:
+        log.warning(f"No se pudo guardar {ARCHIVO_HOJAS_OC} en {carpeta}: {e}")
+
+
+def _extraer_paginas(pdf_origen, indices, pdf_destino):
+    """Escribe en pdf_destino solo las páginas indicadas (en su orden original)."""
+    from PyPDF2 import PdfReader, PdfWriter
+    lector = PdfReader(pdf_origen)
+    escritor = PdfWriter()
+    for i in sorted(indices):
+        escritor.add_page(lector.pages[i])
+    with open(pdf_destino, "wb") as f:
+        escritor.write(f)
+
+
+def _hash_archivo(filepath):
+    hasher = hashlib.md5()
+    try:
+        with open(filepath, 'rb') as f:
+            for buf in iter(lambda: f.read(65536), b''):
+                hasher.update(buf)
+        return hasher.hexdigest()
+    except Exception:
+        return None
+
+
+def _mover_a_carpeta(origen, carpeta, nombre):
+    """Mueve el archivo a la carpeta con el nombre indicado. Si ya existe un archivo idéntico
+    (mismo contenido) lo omite; si existe otro con el mismo nombre agrega ' (1)', ' (2)', ...
+    Devuelve el nombre con que quedó el archivo en la carpeta."""
+    nuevo_hash = _hash_archivo(origen)
+    for existente in os.listdir(carpeta):
+        ruta_existente = os.path.join(carpeta, existente)
+        if os.path.isfile(ruta_existente) and _hash_archivo(ruta_existente) == nuevo_hash:
+            log.info(f"Omitiendo adjunto duplicado (ya existe en carpeta): {nombre}")
+            return existente
+    nombre_base, extension = os.path.splitext(nombre)
+    destino = os.path.join(carpeta, nombre)
+    contador = 1
+    while os.path.exists(destino):
+        destino = os.path.join(carpeta, f"{nombre_base} ({contador}){extension}")
+        contador += 1
+    shutil.move(origen, destino)
+    return os.path.basename(destino)

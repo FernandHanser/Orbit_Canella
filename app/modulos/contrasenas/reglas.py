@@ -278,3 +278,252 @@ def fecha_legible(texto) -> str:
     except ValueError:
         return str(texto)
     return valor.strftime("%d/%m/%Y") if len(str(texto)) == 10 else valor.strftime("%d/%m/%Y %H:%M")
+
+
+# ---------------------------------------------------------------- control de correos (spec 004)
+# Como control_correos de panel_views.py del prototipo: calendario del mes y correos del día elegido.
+
+MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto",
+         "Septiembre", "Octubre", "Noviembre", "Diciembre"]
+
+
+def mes_elegido(texto: str | None, hoy: date) -> tuple[int, int]:
+    """``AAAA-MM`` de la dirección, o el mes de hoy si falta o no es válido."""
+    try:
+        anio, mes = (int(x) for x in (texto or "").split("-"))
+        date(anio, mes, 1)
+        if not 2000 <= anio <= 2100:   # en los bordes del calendario el mes siguiente o el paso a UTC no existen
+            raise ValueError
+        return anio, mes
+    except ValueError:
+        return hoy.year, hoy.month
+
+
+def limites_mes_utc(anio: int, mes: int) -> tuple[datetime, datetime]:
+    inicio = date(anio, mes, 1)
+    fin = (inicio + timedelta(days=32)).replace(day=1)
+    return limites_utc(inicio, fin - timedelta(days=1))
+
+
+def control_mes(solicitudes, anio: int, mes: int, hoy: date, dia: int | None, estado: str | None) -> dict:
+    """Calendario y correos del día. Un correo con varias solicitudes cuenta una vez: aceptado si todas se
+    aceptaron, rechazado si ninguna y mixto si hay de los dos."""
+    import calendar
+    correos: dict[str, dict] = {}
+    for s in solicitudes:
+        local = a_hora_local(s.recibido)
+        c = correos.setdefault(_correo(s.msg_id), {"remitente": s.remitente, "asunto": s.asunto, "fecha": local,
+                                                   "registros": []})
+        c["registros"].append({"id": s.id, "estado": s.estado, "oc": s.ordenes_compra, "facturas": s.facturas,
+                               "motivo": s.motivo, "empresa": s.empresa, "nit": s.nit, "contrasena": bool(s.propuesta)})
+    por_dia: dict[int, list[dict]] = {}
+    for c in correos.values():
+        estados = {r["estado"] for r in c["registros"]}
+        c["estado"] = "Aceptado" if estados == {"Aceptada"} else ("Rechazado" if "Aceptada" not in estados else "Mixto")
+        por_dia.setdefault(c["fecha"].day, []).append(c)
+
+    def color(d: int) -> str:
+        if date(anio, mes, d) > hoy:
+            return "futuro"
+        estados = {c["estado"] for c in por_dia.get(d, [])}
+        if not estados:
+            return "vacio"
+        return "ok" if estados == {"Aceptado"} else ("mal" if estados == {"Rechazado"} else "mixto")
+
+    ultimo = calendar.monthrange(anio, mes)[1]
+    if not dia or not 1 <= dia <= ultimo:
+        dia = hoy.day if (anio, mes) == (hoy.year, hoy.month) else (max(por_dia) if por_dia else 1)
+    correos_dia = sorted(por_dia.get(dia, []), key=lambda c: c["fecha"])
+    resumen = {e: sum(1 for c in correos_dia if c["estado"] == e) for e in ("Aceptado", "Rechazado", "Mixto")}
+    estado = estado if estado in resumen else None
+    inicio = date(anio, mes, 1)
+    return {
+        "mes_valor": f"{anio}-{mes:02d}", "titulo_mes": f"{MESES[mes - 1]} {anio}",
+        "anterior": (inicio - timedelta(days=1)).strftime("%Y-%m"),
+        "siguiente": (inicio + timedelta(days=32)).replace(day=1).strftime("%Y-%m"),
+        "semanas": [[(d, color(d) if d else None, len(por_dia.get(d, []))) for d in semana]
+                    for semana in calendar.Calendar(firstweekday=0).monthdayscalendar(anio, mes)],
+        "dia": dia, "fecha_dia": date(anio, mes, dia), "total": len(correos_dia), "resumen": resumen,
+        "estado": estado, "correos_dia": [c for c in correos_dia if not estado or c["estado"] == estado],
+    }
+
+
+# ---------------------------------------------------------------- autorizadores
+# Como _normal_nombre, _nombre_empleado, _persona_sin_gerente, _empleados_nuevos y _gerente_valido de
+# panel_views.py del prototipo.
+
+def normal_nombre(texto) -> str:
+    """Minúsculas sin tildes ni signos y con espacios a los lados: así un nombre se busca dentro de otro texto
+    como palabra completa ("ana lopez" está en "compras ana lopez", pero no "ana" en "mariana")."""
+    texto = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode().lower()
+    return " " + re.sub(r"[^a-z0-9]+", " ", texto).strip() + " "
+
+
+def nombre_empleado(texto: str) -> str:
+    """Nombre para registrar a partir de "OC realizada por", sin correo ni área:
+    "SER - CORP - Julissa Gomez - kgomez @canella .com .gt" → "Julissa Gomez". Si lo último es una sola palabra
+    se deja todo, porque un nombre suelto se confundiría con el de otra persona."""
+    limpio = re.split(r"\s*-?\s*[\w.]+\s*@", texto)[0].strip(" -")
+    limpio = re.sub(r"(\s+\d[\d-]*[kK]?)+$", "", limpio).strip(" -")
+    partes = [p.strip() for p in re.split(r"\s+-\s*|\s*-\s+", limpio) if p.strip()]
+    if partes and len(partes[-1].split()) >= 2:
+        return partes[-1]
+    return limpio or texto.strip()
+
+
+def asignaciones_de(texto: str, mapeo) -> list:
+    """Personas del mapeo que el robot reconocería en "OC realizada por: <texto>": su nombre aparece en el texto."""
+    buscado = normal_nombre(texto)
+    return [m for m in mapeo if normal_nombre(m.persona).strip() and normal_nombre(m.persona) in buscado]
+
+
+def persona_sin_gerente(propuesta_texto, mapeo) -> str | None:
+    """Quién hizo la OC cuando todavía no tiene gerente en Autorizadores, o ``None``."""
+    e = (json_cargar(propuesta_texto) or {}).get("encabezado") or {}
+    # Propuestas anteriores no guardaban "realizado_por": sin código, el nombre es el de "OC realizada por"
+    persona = (e.get("realizado_por") or ("" if e.get("autorizador_codigo") else e.get("autorizador_nombre")) or "").strip()
+    if not persona:
+        return None
+    texto = normal_nombre(persona)
+    for m in mapeo:
+        if persona.lower() in (m.persona.strip().lower(), m.gerente.strip().lower()):
+            return None
+        if normal_nombre(m.persona).strip() and normal_nombre(m.persona) in texto:
+            return None
+    return persona
+
+
+def empleados_nuevos(solicitudes, mapeo) -> list[dict]:
+    """Quienes hicieron las OC de solicitudes pendientes y no están en Autorizadores, agrupados por nombre, con el
+    gerente que sugirió el historial de STOD o su unidad. Junta las variantes de la misma persona."""
+    from collections import Counter
+    cartera = {normal(m.gerente) for m in mapeo}
+    grupos: dict[str, dict] = {}
+    for s in solicitudes:
+        persona = persona_sin_gerente(s.propuesta, mapeo)
+        if not persona:
+            continue
+        e = (json_cargar(s.propuesta) or {}).get("encabezado") or {}
+        nombre = nombre_empleado(persona)
+        g = grupos.setdefault(normal_nombre(nombre), {"nombre": nombre, "variantes": [], "registros": [],
+                                                      "sugeridos": Counter(), "textos": set()})
+        g["registros"].append(s.id)
+        if persona not in g["variantes"]:
+            g["variantes"].append(persona)
+        g["textos"].add(normal_nombre(persona))
+        if e.get("autorizador_codigo") and e.get("autorizador_nombre"):
+            g["sugeridos"][e["autorizador_nombre"].strip()] += 1
+    # El nombre más corto aparece dentro de las variantes largas: registrado así, el robot reconoce todas. Con
+    # menos de 3 palabras no se une, porque "YAMAHA TALLER" es un área y juntaría a todas sus personas.
+    for clave in sorted(grupos, key=len):
+        if clave not in grupos or len(clave.split()) < 3:
+            continue
+        for otra in [o for o in grupos if o != clave and any(clave in t for t in grupos[o]["textos"])]:
+            o = grupos.pop(otra)
+            grupos[clave]["registros"] = sorted(grupos[clave]["registros"] + o["registros"])
+            grupos[clave]["textos"] |= o["textos"]
+            grupos[clave]["variantes"] += [v for v in o["variantes"] if v not in grupos[clave]["variantes"]]
+            grupos[clave]["sugeridos"] += o["sugeridos"]
+    salida = []
+    for g in grupos.values():
+        g.pop("textos")
+        sugerido = g.pop("sugeridos").most_common(1)
+        g["sugerido"] = sugerido[0][0] if sugerido else None
+        g["sugerido_en_cartera"] = bool(sugerido) and normal(sugerido[0][0]) in cartera
+        salida.append(g)
+    return sorted(salida, key=lambda g: (-len(g["registros"]), g["nombre"].lower()))
+
+
+def gerente_valido(nombre: str, gerentes) -> str | None:
+    """El nombre exacto de STOD si ``nombre`` es un autorizador activo, sin importar mayúsculas, tildes ni espacios."""
+    buscado = normal(nombre)
+    return next((n for _, nombres in gerentes for n in nombres if normal(n) == buscado), None)
+
+
+# ---------------------------------------------------------------- hojas del paquete de impresión
+# Como numero_oc y _classify_page de ocr_service.py y _oc_de_hoja de panel_views.py del prototipo: sirven
+# para compaginar las hojas de solicitudes anteriores a _paginas_oc.json, sin volver a pasar el OCR.
+
+RE_ETIQUETA_OC = r"[O0]rde[nr]\s?[a-z]{2}\s?c[A-Za-z]{1,3}pra\s?n.?[mn][eéc]r[o0]"
+RE_NUMERO_OC = rf"(?:{RE_ETIQUETA_OC}|ORDEN DE COMPRA)[^0-9]{{0,4}}?([0-9]{{8}})(?![0-9])"
+# OC escaneadas con ruido ("0rden de csmpra número: 260'1 3894"): un carácter suelto entre los 8 dígitos.
+RE_NUMERO_OC_RUIDO = (rf"{RE_ETIQUETA_OC}[^0-9]{{0,4}}?((?:[0-9][’'`´ .,]?){{7}}[0-9])"
+                      r"(?![’'`´ .,]?[0-9])")
+
+
+def numero_oc(texto: str) -> str | None:
+    """Número de OC de Canella (8 dígitos) en el texto de una OC."""
+    m = re.search(RE_NUMERO_OC, texto, re.IGNORECASE) or re.search(RE_NUMERO_OC_RUIDO, texto, re.IGNORECASE)
+    return re.sub(r"\D", "", m.group(1)) if m else None
+
+
+def clase_de_hoja(texto: str) -> str:
+    """``OC``, ``FAC`` o ``UNKNOWN``. La factura gana aunque mencione su OC; la OC exige su encabezado propio,
+    para no confundirla con hojas del proveedor que solo dicen «Orden de Compra: NO»."""
+    limpio = " ".join(texto.split())
+    if re.search(r"N[uú]mero de Autorizaci[oó]n|N[uú]mero Autorizacion|DOCUMENTO TR.?BUTARIO|Factura No\.|"
+                 r"FACTURA\s+ELECTR[OÓ]NICA|FACTURA\s+CA.?BIARIA|Serie.*N[uú]mero", limpio, re.IGNORECASE):
+        return "FAC"
+    if re.search(RE_ETIQUETA_OC + r"|ORDEN DE COMPRA[\s:#]*[0-9]{6}|OC realizada p", limpio, re.IGNORECASE):
+        return "OC"
+    return "UNKNOWN"
+
+
+def oc_de_hoja(texto: str, nombre: str, ocs_registro, oc_de_factura) -> tuple[str | None, str]:
+    """(OC, clase) de una hoja por su texto digital o, si es escaneada, por el nombre del archivo
+    (``OC-<número>.pdf`` / ``FAC-<número>.pdf``). ``oc_de_factura``: ``{referencia: OC}`` de la contraseña."""
+    clase = clase_de_hoja(texto) if texto else "UNKNOWN"
+    if clase == "OC":
+        oc = numero_oc(texto)
+        if oc:
+            return oc, "OC"
+    if clase == "FAC":
+        ref = next((r for r in oc_de_factura if re.search(rf"(?<![0-9]){re.escape(r)}(?![0-9])", texto)), None)
+        if ref:
+            return oc_de_factura[ref], "FAC"
+        mencionadas = [oc for oc in re.findall(r"\b([0-9]{8})\b", texto) if oc in ocs_registro]
+        if mencionadas:
+            return mencionadas[0], "FAC"
+    m = re.match(r"OC-([0-9]{8})\b", nombre, re.IGNORECASE)
+    if m:
+        return m.group(1), (clase if clase != "UNKNOWN" else "OC")
+    m = re.match(r"FAC-([0-9]+)", nombre, re.IGNORECASE)
+    if m and m.group(1) in oc_de_factura:
+        return oc_de_factura[m.group(1)], "FAC"
+    return None, clase
+
+
+# ---------------------------------------------------------------- validación (contrasena_service del prototipo)
+
+def nit_limpio(texto) -> str:
+    """NIT solo con dígitos y K: «5596357-9» y «55963579» son el mismo proveedor."""
+    return re.sub(r"[^0-9K]", "", str(texto or "").upper())
+
+
+def monto(valor) -> float:
+    """Monto de una factura de la propuesta (número, o texto con comas de miles)."""
+    return float(str(valor or 0).replace(",", ""))
+
+
+def parametros_stod(propuesta: dict, usuario: str) -> dict:
+    """Parámetros exactos de CPRO_InsertarContrasenasP1 y CPRO_InsertarContrasenasP2, en el orden y formato de la
+    pantalla CPRO_Contrasenas.aspx de STOD. No ejecuta nada: es lo que se graba, o se grabaría en simulación."""
+    e = propuesta["encabezado"]
+    p1 = {
+        "@IdEmpresa": e.get("id_empresa"),
+        "@Autorizador": e.get("autorizador_codigo"),
+        "@Proveedor": e.get("proveedor_nit"),
+        "@Nombre": e.get("proveedor_nombre"),
+        "@UsuarioP": usuario,
+        "@FechaEntregaCheque": e.get("fecha_cheque"),
+        "@usuario": usuario,
+        "@Moneda": e.get("moneda"),
+    }
+    p2 = [{
+        "@Contrasena": "(ID devuelto por P1)",
+        "@Referencia": l.get("referencia_stod"),
+        "@Total": l.get("total"),
+        "@OrdenCompra": int(l["orden_compra"]) if re.fullmatch(r"[0-9]{1,9}", str(l.get("orden_compra") or "")) else 0,
+        "@usuario": usuario,
+    } for l in propuesta["lineas"]]
+    return {"p1": p1, "p2": p2}

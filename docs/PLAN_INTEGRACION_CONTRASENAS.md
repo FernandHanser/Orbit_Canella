@@ -236,7 +236,7 @@ Todo lo que sale hacia afuera o graba está detrás de un interruptor. En ORBIT 
 | **Carpeta de documentos** | Recurso `AUTOMATIZACION_CONTRASEÑAS` del 128.1.200.70 (y su temporal `_T`) | Unidad `F$\Contraseñas` del 128.1.200.171 (apagada) | Escritura | Facturas, OC y PDF de cada trámite |
 | **AUTOMATE_CANELLA** (tablas `CONTRASENAS_*`) | 128.1.200.70, la base que comparten ORBIT y el prototipo | Servidor pendiente (`PENDIENTE_SERVIDOR_AUTOMATE_PRODUCCION`) | Lectura y escritura | Solicitudes, autorizadores, anulaciones… |
 | **Microsoft Graph** | Código sin uso (hallazgo M2) | No aplica | — | — |
-| **Módulo `contrasenas` de ORBIT** | STOD de pruebas (`CONTRASENAS_STOD_*`) y `CONTRASENAS_SOLICITUDES` | Se decide al pasar a producción | **Solo lectura** | Gerente vigente y su nombre; las solicitudes |
+| **Módulo `contrasenas` de ORBIT** | STOD de pruebas (`CONTRASENAS_STOD_*`) y las tablas `CONTRASENAS_*` | Se decide al pasar a producción | Lectura; escribe en STOD de pruebas solo para cambiar autorizador y anular (autorizado el 02/12/2026), y P1/P2 al Aceptar únicamente con `CONTRASENAS_STOD_GRABAR=1` (autorizado el 02/12/2026 para STOD de pruebas; apagado, Aceptar deja la solicitud VALIDADA en simulación). Los PDF de Crystal (contraseña oficial y reporte por gerente) leen STOD de pruebas con los ayudantes de `CONTRASENAS_CRYSTAL_DIR`. El robot (spec 005) lee el buzón de Tesorería por OWA (`CONTRASENAS_OWA_*`, mover y marcar apagados), SAP por los servidores vinculados de STOD (solo SELECT) y escribe en `CONTRASENAS_CARPETA`; con `CONTRASENAS_EMISION_AUTOMATICA=1` crea contraseñas en STOD de pruebas. Correos hacia afuera: `CONTRASENAS_NOTIFICACIONES_MODO=log` | Gerente vigente, solicitudes, validación, rechazo (libera `CONTRASENAS_FACTURAS_BACKLOG`), PDF oficial, solicitudes nuevas del buzón, `CONTRASENAS_CORREOS_PROCESADOS` |
 
 ### 7.4 Qué graba el prototipo en STOD de pruebas
 
@@ -274,3 +274,102 @@ Cada punto requiere la autorización del responsable. Nada de esto se hace dentr
 | 7 | Servidor de AUTOMATE_CANELLA de producción y sus migraciones | TI/DBA |
 | 8 | Cambios de los procedimientos del reporte por gerente en STOD de producción (`tools/stod_reporte_fecha_pago/` del prototipo) | DBA |
 | 9 | Emisión automática en producción | Decisión de Tesorería |
+
+### 7.7 Mapa de ORBIT: de pruebas a producción
+
+Revisado el 03/12/2026 contra el código del módulo, `.env.example`, el `.env` de pruebas y el
+`.env.produccion` del prototipo. Sin usuarios, contraseñas ni correos. Hoy todo lo que se escribe va a
+pruebas; producción exige cambios de `.env` **y**, donde se indica, de código.
+
+| Conexión | Variables de ORBIT | Pruebas (hoy) | Producción | Qué falta | Quién |
+|---|---|---|---|---|---|
+| **STOD (lectura)** | `CONTRASENAS_STOD_SERVIDOR`, `_BASE`, `_USUARIO`, `_CONTRASENA`, `_DRIVER`, `_TIMEOUT` | 128.1.200.70 · `STOD_SAPBONE` | 128.1.200.180 · `STOD_SAPBONE` | Login del robot en el .180 (hoy *Login failed 18456*): lectura y `EXECUTE` solo sobre los 4 procedimientos de 7.4 | TI/DBA |
+| **STOD (escritura)** | `CONTRASENAS_STOD_GRABAR` | `1` | Por decidir | **Cambio de código:** `stod_escritura.py` solo graba si el servidor es 128.1.200.70 y la conexión real es `SRV-DESAIT5/STOD_SAPBONE` (candado doble). Se abre con spec y autorización | Desarrollo, con autorización |
+| **Usuario que firma en STOD** | `CONTRASENAS_STOD_USUARIO_ROBOT` | Vacío = `ROBOT_STOD` | El mismo u otro | Confirmar que exista en los usuarios de STOD de producción | TI/DBA y Tesorería |
+| **PDF de Crystal** | `CONTRASENAS_CRYSTAL_DIR`, `CONTRASENAS_STOD_FORMATOS_DIR` | Ayudantes locales; formatos del .180 | Los mismos formatos del .180 | **Cambio de código:** `GenerarPdfContrasena.cs` y `GenerarReporteDiario.cs` solo aceptan `SRV-DESAIT5/STOD_SAPBONE`; hay que recompilarlos. Runtime de Crystal en el servidor | Desarrollo, con autorización |
+| **SAP Business One** | Ninguna: se lee por los servidores vinculados de STOD (`CPRO_Empresa`) | SAP de producción, solo lectura | El que diga `CPRO_Empresa` del .180 | Confirmar que apunte a los mismos SAP | TI/DBA |
+| **Buzón** | `CONTRASENAS_OWA_SERVIDOR`, `_USUARIO`, `_CONTRASENA`, `_CORREO` | Buzón real de Tesorería, solo lectura | El oficial de proveedores (pendiente) o el mismo | Definir el buzón | TI y Tesorería |
+| **Lectura del buzón** | `CONTRASENAS_CORREO_DESDE`, `_MOVER_GENERADOS`, `_CARPETA_GENERADOS`, `_MARCAR_LEIDOS` | Desde 05/11/2026 08:12; mover y marcar apagados | Fecha de salida; mover y marcar por decidir | Fecha de salida y si se mueve o marca en el buzón | Tesorería |
+| **Correos hacia afuera** | `CONTRASENAS_NOTIFICACIONES_MODO`, `_CORREO_PRUEBA`, `AVISOS_PROVEEDOR`, `ENVIAR_CONTRASENA_PROVEEDOR`, `AVISOS_MAX_POR_DIA` | Ausente = `log`; nada sale | `prueba` primero, luego `produccion` | Dirección de desvío (no existe en pruebas), qué avisos de los 11 se encienden y si se envía la contraseña | Tesorería |
+| **SMTP** | `CONTRASENAS_CORREO_SMTP_SERVIDOR`, `_REMITENTE`, `_ENVIO_MEDIO`, `CONTRASENA_REMITENTE`, `_COPIAS_CANELLA`, `_COPIAS_OTRAS_EMPRESAS` | `srv-ex2010`, remitente de STOD (sin uso por `log`) | Los mismos | Permitir el envío desde el servidor de ORBIT y confirmar remitente y copias | TI y Tesorería |
+| **Carpeta de documentos** | `CONTRASENAS_CARPETA` (en ORBIT no existe `STORAGE_PRODUCCION_ACTIVA`: se cambia la ruta) | `\\128.1.200.70\AUTOMATIZACION_CONTRASEÑAS` | `\\128.1.200.171\F$\Contraseñas` | Un recurso compartido propio (`F$` es administrativo) con lectura y escritura de la cuenta del servicio | TI |
+| **Emisión automática** | `CONTRASENAS_EMISION_AUTOMATICA`, `_MAX_POR_DIA` | `1`, 30 por día | El prototipo la dejaba apagada | Decidir si se enciende y el tope | Tesorería |
+| **Base de ORBIT** | `DATABASE_URL` (del hub, no del módulo) | `AUTOMATE_CANELLA` en el .70 | Servidor pendiente | Servidor, las migraciones del módulo y **qué datos pasan** (ver abajo) | TI/DBA |
+| **Servidor y tareas** | Tareas `revisar_buzon` y `revisar_forma_pago` (§8.1); `CONTRASENAS_POPPLER_DIR`, `_OCR_CACHE` | La PC de desarrollo | ORBIT de producción (`main`) | Instalar Poppler, OCR y Crystal, crear las tareas y quitar las de pruebas: un solo lector del buzón | TI |
+
+**Datos de pruebas en las tablas `CONTRASENAS_*`.** Las solicitudes, correos procesados y facturas en
+`CONTRASENAS_FACTURAS_BACKLOG` de pruebas apuntan a contraseñas que solo existen en STOD de pruebas. Si
+producción usara esas tablas, las facturas ya vistas en pruebas se rechazarían como duplicadas. Producción
+arranca con las tablas vacías y solo se copia la configuración: `MAPEO_AUTORIZADOR`, `PROVEEDORES_CONFIG` y
+`PROVEEDORES_TERCEROS`.
+
+---
+
+## 8. Robot en operación (pruebas)
+
+Todo contra pruebas: STOD de pruebas (128.1.200.70, `STOD_SAPBONE`), carpeta del 70 y correos en
+modo `log`. Antes de encender el robot en un equipo nuevo, confirmar esos tres valores en su `.env`.
+
+### 8.1 Tareas programadas
+
+| Tarea | Frecuencia | Qué hace |
+|---|---|---|
+| `revisar_buzon` | Cada minuto | Toma un trámite nuevo del buzón (OCR ~30 s por hoja escaneada) y, si corresponde, lo emite solo |
+| `revisar_forma_pago` | Cada 30 minutos | Vuelve a consultar en SAP la forma de pago de las solicitudes que la esperaban |
+
+En el Programador de tareas, con la cuenta del servicio (ver [EJECUCIONES.md](EJECUCIONES.md)):
+
+- Programa: `C:\ORBIT\.venv\Scripts\flask.exe`
+- Argumentos: `--app wsgi tareas ejecutar contrasenas revisar_buzon --proceso robot-contrasenas`
+  (y `... revisar_forma_pago --proceso robot-contrasenas`)
+- Iniciar en: `C:\ORBIT`
+- «Si la tarea ya se está ejecutando»: **No iniciar una instancia nueva**. Además, el hub admite una
+  sola ejecución del módulo a la vez (código de salida 3 = omitida).
+
+Un solo equipo lee el buzón: al pasar las tareas al 70 se quitan del equipo donde corrían. Aunque
+coincidan dos, ninguno toma un correo que el otro ya reservó (`CONTRASENAS_CORREOS_PROCESADOS`).
+
+### 8.2 Preparar el servidor de pruebas (70)
+
+Lo trae el despliegue de `dev` (`scripts/actualizar.ps1`): el código, `requirements-contrasenas.txt`
+(torch CPU, EasyOCR, exchangelib…) y las migraciones. Lo que se pone a mano, porque no se versiona:
+
+1. `instance\contrasenas_crystal`: `GenerarPdfContrasena.exe` y `GenerarReporteDiario.exe`
+   (`crystal_pdf\compilar.ps1 -Salida ...`) y los tres `.rpt`, con el runtime de Crystal Reports
+   instalado en el servidor.
+2. `instance\contrasenas_poppler` (binarios de Poppler) e `instance\contrasenas_ocr_cache`.
+3. `.env` del servidor: las variables `CONTRASENAS_*` de `.env.example` con los valores de pruebas
+   (STOD 70, `CONTRASENAS_CARPETA` del 70, buzón OWA, `CONTRASENAS_STOD_GRABAR=1`,
+   `CONTRASENAS_EMISION_AUTOMATICA=1`, `CONTRASENAS_NOTIFICACIONES_MODO=log`) y las rutas de los
+   puntos 1 y 2.
+4. Permiso de la cuenta del servicio para leer y escribir en `\\128.1.200.70\AUTOMATIZACION_CONTRASEÑAS`.
+5. Las dos tareas de 8.1 y quitarlas del equipo de desarrollo.
+
+Prueba: una corrida a mano de `revisar_buzon` en el servidor termina en `exito` o `sin_cambios`.
+
+### 8.3 Pruebas de las siete pestañas (03/12/2026)
+
+- `tests/test_contrasenas_pestanas.py`: cada pestaña con parámetros malformados (fechas imposibles, números
+  gigantes o negativos, inyecciones, textos de 3000 caracteres), formularios raros, ids inexistentes y STOD
+  caído. Nunca un error 500 ni una escritura en STOD; cada nivel ve y abre solo sus pestañas.
+- `tests/e2e/test_contrasenas_pestanas.py`: recorrido de las siete pestañas en el navegador, celular a 390 px,
+  y los flujos de Control de correos, Reporte por gerente, Facturas de terceros, Autorizadores, Cambiar
+  autorizador y Anular, con sus confirmaciones.
+
+Lo que encontraron y se corrigió:
+1. Cambiar autorizador y Anular enviaban a STOD ids negativos o fuera del rango `int`: con el STOD real el
+   driver fallaba con un error 500. Ahora se rechazan en la pantalla.
+2. Control de correos con un mes como `9999-12` daba error 500: fuera de 2000–2100 se muestra el mes actual.
+3. El PDF de la contraseña y el reporte sin Crystal configurado respondían 500; ahora 503 con el mismo mensaje.
+4. En el calendario de Control de correos, el lector de pantalla leía el día y su conteo pegados («102»);
+   cada día tiene ahora un nombre claro («Día 10, 2 correos»).
+
+### 8.4 Autorizadores: buscar y desplegar (04/12/2026)
+
+En «Personas por gerente», cada gerente es una lista desplegable: al entrar se ven solo los gerentes, con
+cuántas personas tienen, y al tocar uno se abren sus personas y las acciones (cambiar o quitar gerente). Un
+buscador filtra por gerente o por persona, sin distinguir mayúsculas ni tildes, mientras se escribe, y despliega
+los que coinciden. Sin JavaScript, el botón «Buscar» filtra en el servidor (`?buscar=`). Después de asignar,
+editar, quitar una persona o cambiar de gerente, el gerente tocado queda abierto (`?abrir=`). Pruebas:
+`test_buscar_filtra_por_gerente_o_persona_sin_tildes_y_despliega`, `test_tras_guardar_queda_desplegado_el_gerente_tocado`
+y la e2e `test_autorizadores_buscar_gerente_y_desplegar_sus_personas`.

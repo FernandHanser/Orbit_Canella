@@ -1,21 +1,39 @@
 {% extends "base.html" %}
 {% from "_macros.html" import encabezado %}
 {% block titulo %}Solicitud de contraseña{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('contrasenas.static', filename='contrasenas.css') }}">{% endblock %}
 {% block encabezado %}
   {% call encabezado("Solicitud de contraseña", "Contraseñas de pago", s.asunto) %}
     <a class="btn" href="{{ volver }}"><i class="ti ti-arrow-left me-2"></i>Volver a la lista</a>
+    {% if s.estado_contrasena == "GENERADA" %}
+      <a class="btn" href="{{ url_for('contrasenas.contrasena_oficial', solicitud_id=s.id) }}" target="_blank" rel="noopener"
+         data-bs-toggle="modal" data-bs-target="#ventana-contrasena" title="Contraseña oficial con el formato de STOD">
+        <i class="ti ti-file-certificate me-2"></i>Ver contraseña</a>
+    {% elif propuesta %}<a class="btn" href="{{ url_for('contrasenas.vista_previa', solicitud_id=s.id) }}" target="_blank" rel="noopener">
+      <i class="ti ti-file-type-pdf me-2"></i>Vista previa</a>{% endif %}
+    {% if s.carpeta %}
+      <a class="btn" href="{{ url_for('contrasenas.documentos_solicitud', solicitud_id=s.id, volver=volver) }}"
+         data-selector-hojas="{{ url_for('contrasenas.paquete_json', solicitud_id=s.id) }}" data-titulo="Elegir páginas para imprimir">
+        <i class="ti ti-layout-grid-add me-2"></i>Elegir páginas</a>
+      <button type="button" class="btn btn-primary" title="Contraseña, órdenes de compra y facturas"
+              data-imprimir-todo="{{ url_for('contrasenas.paquete_pdf', solicitud_id=s.id) }}">
+        <i class="ti ti-printer me-2"></i>Imprimir todo</button>
+    {% endif %}
   {% endcall %}
 {% endblock %}
 {% block contenido %}
-{% set e = (propuesta or {}).get("encabezado") or {} %}
+{% set p = v.vigente or propuesta %}
+{% set e = (p or {}).get("encabezado") or {} %}
 {% if gerente.aviso %}
 <div class="alert alert-warning" role="status">
   <div class="d-flex"><i class="ti ti-plug-connected-x alert-icon"></i><div>{{ gerente.aviso }}</div></div>
 </div>
 {% endif %}
 <div class="row row-cards">
+<div class="{{ 'col-xl-6' if archivos else 'col-12' }}">
+<div class="row row-cards">
 
-  <div class="col-lg-4">
+  <div class="{{ 'col-12' if archivos else 'col-lg-4' }}">
     <div class="card">
       <div class="card-header"><h3 class="card-title">Correo</h3></div>
       <div class="card-body">
@@ -36,7 +54,7 @@
     </div>
   </div>
 
-  <div class="col-lg-8">
+  <div class="{{ 'col-12' if archivos else 'col-lg-8' }}">
     <div class="card mb-3">
       <div class="card-header">
         <h3 class="card-title">Contraseña propuesta</h3>
@@ -66,25 +84,37 @@
           <table class="table table-vcenter card-table">
             <thead><tr><th>Factura</th><th>OC</th><th class="text-end">Monto</th></tr></thead>
             <tbody>
-              {% for l in propuesta.get("lineas") or [] %}
+              {% for l in p.get("lineas") or [] %}
                 <tr>
                   <td>{{ l.referencia or "—" }}{% if l.de_entrega_previa %} <span class="text-secondary small">(entrega anterior)</span>{% endif %}</td>
                   <td>{{ l.orden_compra or "—" }}</td>
-                  <td class="text-end">{{ l.total or "—" }}</td>
+                  <td class="text-end">{{ "{:,.2f}".format(l.total) if l.total is number else (l.total or "—") }}</td>
                 </tr>
               {% else %}
                 <tr><td colspan="3" class="text-secondary">Sin facturas.</td></tr>
               {% endfor %}
             </tbody>
-            <tfoot><tr><th colspan="2">Total</th><th class="text-end">{{ e.moneda or "" }} {{ propuesta.get("total") or "—" }}</th></tr></tfoot>
+            <tfoot><tr><th colspan="2">Total</th><th class="text-end">{{ e.moneda or "" }} {{ "{:,.2f}".format(p.total) if p.total is number else (p.get("total") or "—") }}</th></tr></tfoot>
           </table>
         </div>
-        {% if propuesta.get("alertas") %}
+        {% if p.get("alertas") or v.errores %}
           <div class="card-body border-top">
             <h4 class="mb-2">Alertas</h4>
-            {% for a in propuesta.alertas %}
+            {% for a in p.get("alertas") or [] %}
               {% set n = nivel_alerta(a) %}
-              <div class="mb-1"><span class="badge bg-{{ n[1] }}-lt me-2">{{ n[0] }}</span>{{ a.mensaje or a.tipo }}</div>
+              <div class="mb-1"><span class="badge bg-{{ n[1] }}-lt me-2">{{ n[0] }}</span>{{ a.mensaje or a.tipo }}
+                {% if a.tipo == "tercero" and v.tercero_registrado %}<span class="badge bg-green-lt ms-2">Proveedor en Facturas de terceros</span>
+                {% elif a.tipo == "tercero" and v.puede_operar %}
+                <form method="post" action="{{ url_for('contrasenas.registrar_tercero', solicitud_id=s.id) }}" class="d-inline ms-2"
+                      data-confirmar-titulo="¿Registrar al proveedor en Facturas de terceros?"
+                      data-confirmar="Sus facturas de terceros seguirán entrando con esta alerta para validar."
+                      data-confirmar-boton="Sí, registrar">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="volver" value="{{ volver }}">
+                  <input type="hidden" name="emisores" value="{{ a.mensaje.split('(')[1].split(')')[0] if a.mensaje and '(' in a.mensaje else '' }}">
+                  <button type="submit" class="btn btn-sm">Registrar tercero</button>
+                </form>{% endif %}
+              </div>
             {% endfor %}
           </div>
         {% endif %}
@@ -127,7 +157,187 @@
         {% endif %}
       </div>
     </div>
+
+    {% if v.editable %}
+    {% set base_e = (propuesta or {}).get("encabezado") or {} %}
+    {% set cv = (validacion or {}).get("correcciones") or {} %}
+    {% set quitadas = cv.lineas_quitadas or [] %}
+    <div class="card mt-3" id="validar">
+      <div class="card-header">
+        <h3 class="card-title">Validar</h3>
+        <div class="card-actions">
+          {% if v.grabacion %}<span class="badge bg-red-lt">Aceptar graba en STOD de pruebas</span>
+          {% else %}<span class="badge bg-azure-lt">Simulación: Aceptar no graba en STOD</span>{% endif %}
+          {% if s.estado == "Aceptada" and s.carpeta %}
+          <form method="post" action="{{ url_for('contrasenas.validar', solicitud_id=s.id) }}" class="d-inline ms-2"
+                data-confirmar-titulo="¿Recalcular la propuesta?"
+                data-confirmar="Se vuelven a leer la OC y las facturas de la carpeta con las reglas actuales del robot. Si ahora califica para emisión automática, la contraseña se crea en STOD de pruebas."
+                data-confirmar-boton="Sí, recalcular" data-cargando>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="volver" value="{{ volver }}">
+            <input type="hidden" name="accion" value="recalcular">
+            <button type="submit" class="btn btn-sm"><i class="ti ti-refresh me-1"></i>Recalcular</button>
+          </form>
+          {% endif %}
+        </div>
+      </div>
+      <form method="post" action="{{ url_for('contrasenas.validar', solicitud_id=s.id) }}" class="card-body"
+            data-confirmar-si="input[name=accion][value=aceptar]"
+            data-confirmar-titulo="¿Aceptar la contraseña?"
+            data-confirmar="{{ 'Se graba en STOD de pruebas' if v.grabacion else 'Queda VALIDADA en simulación, sin grabar en STOD' }} con el gerente, la fecha de cheque y las facturas que están en el formulario."
+            data-confirmar-boton="{{ 'Sí, crear contraseña' if v.grabacion else 'Sí, aceptar' }}" data-cargando>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="volver" value="{{ volver }}">
+        <input type="hidden" name="accion" value="corregir">
+        {% for err in v.errores %}<div class="alert alert-danger">{{ err }}</div>{% endfor %}
+        {% if v.aviso_stod %}<div class="alert alert-warning">{{ v.aviso_stod }}</div>{% endif %}
+        <div class="row g-3">
+          <div class="col-md-8">
+            <label class="form-label" for="autorizador_codigo">Gerente autorizador</label>
+            <select class="form-select" name="autorizador_codigo" id="autorizador_codigo">
+              <option value="">{{ (base_e.autorizador_codigo ~ " - " ~ base_e.autorizador_nombre) if base_e.autorizador_codigo
+                                  else "Elija el gerente (" ~ (base_e.autorizador_nombre or "sin gerente") ~ ")" }}</option>
+              {% for grupo, lista in (("Gerentes de Tesorería", v.cartera), ("Otros gerentes de STOD", v.autorizadores)) if lista %}
+                <optgroup label="{{ grupo }}">
+                  {% for a in lista if a.Autorizador|string != base_e.autorizador_codigo|string %}
+                    <option value="{{ a.Autorizador }}" {{ "selected" if cv.autorizador_codigo and cv.autorizador_codigo|string == a.Autorizador|string }}>{{ a.Autorizador }} - {{ a.Nombre }}</option>
+                  {% endfor %}
+                </optgroup>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label" for="fecha_cheque">Fecha de cheque</label>
+            <input class="form-control" type="date" name="fecha_cheque" id="fecha_cheque" value="{{ (v.vigente or propuesta).encabezado.fecha_cheque or '' }}">
+          </div>
+          {% if v.persona_sin_gerente %}
+          <div class="col-12">
+            <label class="form-check mb-1">
+              <input class="form-check-input" type="checkbox" name="recordar_autorizador" value="1" checked>
+              <span class="form-check-label">Recordar este gerente en Autorizadores para</span>
+            </label>
+            <input class="form-control" name="persona_autorizador" value="{{ v.persona_sin_gerente }}" aria-label="Empleado que hizo la OC">
+          </div>
+          {% endif %}
+          {% if (propuesta.lineas or [])|length > 1 %}
+          <div class="col-12">
+            <div class="form-label">Quitar facturas de esta contraseña</div>
+            {% for l in propuesta.lineas %}
+              <label class="form-check">
+                <input class="form-check-input" type="checkbox" name="quitar" value="{{ l.referencia }}" {{ "checked" if l.referencia in quitadas }}>
+                <span class="form-check-label">{{ l.referencia_stod or l.referencia }} · OC {{ l.orden_compra or "—" }} · {{ l.total }}</span>
+              </label>
+            {% endfor %}
+          </div>
+          {% endif %}
+        </div>
+        <div class="btn-list mt-3">
+          <button type="submit" class="btn" data-accion="corregir">Aplicar cambios</button>
+          <button type="submit" class="btn btn-primary" data-accion="aceptar"><i class="ti ti-check me-2"></i>Aceptar</button>
+          <a class="btn btn-ghost-secondary" href="{{ url_for('contrasenas.vista_previa', solicitud_id=s.id) }}" target="_blank" rel="noopener">
+            <i class="ti ti-file-type-pdf me-2"></i>Vista previa</a>
+        </div>
+      </form>
+      <form method="post" action="{{ url_for('contrasenas.validar', solicitud_id=s.id) }}" class="card-body border-top"
+            data-confirmar-titulo="¿Rechazar la contraseña?"
+            data-confirmar="Sus facturas quedan liberadas para que el proveedor las vuelva a enviar. No se avisa al proveedor ni se toca STOD."
+            data-confirmar-boton="Sí, rechazar">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="volver" value="{{ volver }}">
+        <input type="hidden" name="accion" value="rechazar">
+        <label class="form-label" for="motivo">Motivo del rechazo</label>
+        <div class="d-flex flex-wrap gap-2">
+          <input class="form-control flex-grow-1 w-auto" name="motivo" id="motivo" maxlength="250" required>
+          <button type="submit" class="btn btn-outline-danger">Rechazar</button>
+        </div>
+      </form>
+    </div>
+    {% elif v.puede_operar and s.estado_contrasena == "ANULADA" %}
+    <form method="post" action="{{ url_for('contrasenas.validar', solicitud_id=s.id) }}" class="mt-3"
+          data-confirmar-titulo="¿Volver a generar la contraseña?"
+          data-confirmar="La solicitud vuelve a revisión con sus correcciones; la contraseña anulada queda en su historial."
+          data-confirmar-boton="Sí, volver a revisión">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="volver" value="{{ volver }}">
+      <input type="hidden" name="accion" value="reabrir">
+      <button type="submit" class="btn"><i class="ti ti-refresh me-2"></i>Volver a generar</button>
+    </form>
+    {% endif %}
+
+    {% if (validacion or {}).get("parametros") and s.estado_contrasena in ("VALIDADA", "GENERADA") %}
+    <div class="card mt-3">
+      <div class="card-body">
+        <details>
+          <summary class="fw-bold">Datos exactos para STOD (P1 / P2)</summary>
+          <div class="table-responsive mt-2">
+            <table class="table table-sm"><tbody>
+              {% for k, valor in validacion.parametros.p1.items() %}<tr><td>{{ k }}</td><td>{{ valor }}</td></tr>{% endfor %}
+            </tbody></table>
+          </div>
+          {% if validacion.parametros.p2 %}
+          <div class="table-responsive">
+            <table class="table table-sm">
+              <thead><tr>{% for k in validacion.parametros.p2[0].keys() %}<th>{{ k }}</th>{% endfor %}</tr></thead>
+              <tbody>{% for fila in validacion.parametros.p2 %}<tr>{% for valor in fila.values() %}<td>{{ valor }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+            </table>
+          </div>
+          {% endif %}
+        </details>
+      </div>
+    </div>
+    {% endif %}
   </div>
 
 </div>
+</div>
+{% if archivos %}
+{# Vista previa de los documentos originales junto a los datos, como el prototipo: el visor de PDF del navegador
+   sin el panel de miniaturas y con la página ajustada al ancho. #}
+{% set visor_pdf = "#navpanes=0&view=FitH" %}
+<div class="col-xl-6">
+  <div class="card visor-columna">
+    <div class="card-header flex-wrap gap-2">
+      <h3 class="card-title">Documentos</h3>
+      {% if archivos|length > 1 %}
+        <div class="card-actions">
+          <select class="form-select form-select-sm" data-visor-documentos aria-controls="visor-documento" aria-label="Documento que se muestra">
+            {% for nombre in archivos %}<option value="{{ url_for('contrasenas.archivo_solicitud', solicitud_id=s.id, nombre=nombre) }}{{ visor_pdf if nombre.lower().endswith('.pdf') }}">{{ nombre }}</option>{% endfor %}
+          </select>
+        </div>
+      {% endif %}
+    </div>
+    <iframe class="visor-documento" id="visor-documento" title="Documento del trámite"
+            src="{{ url_for('contrasenas.archivo_solicitud', solicitud_id=s.id, nombre=archivos[0]) }}{{ visor_pdf if archivos[0].lower().endswith('.pdf') }}"></iframe>
+  </div>
+</div>
+{% endif %}
+</div>
+{% endblock %}
+{% block modales %}
+{% include "contrasenas/_ventanas.html" %}
+{% if s.estado_contrasena == "GENERADA" %}
+<div class="modal modal-blur fade" id="ventana-contrasena" tabindex="-1" aria-labelledby="ventana-contrasena-titulo" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h5 class="modal-title" id="ventana-contrasena-titulo">Contraseña oficial {{ numero or "" }}</h5>
+          {% set pe = ((validacion or {}).get("propuesta_validada") or propuesta or {}).get("encabezado") or {} %}
+          <div class="small text-secondary">{{ pe.proveedor_nombre or "" }}</div>
+        </div>
+        <div class="ms-auto d-flex align-items-center gap-3">
+          <a href="{{ url_for('contrasenas.contrasena_oficial', solicitud_id=s.id) }}" target="_blank" rel="noopener">Abrir en otra pestaña</a>
+          <button type="button" class="btn-close m-0" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+        </div>
+      </div>
+      <iframe class="marco-contrasena" title="Contraseña oficial en PDF"
+              data-src="{{ url_for('contrasenas.contrasena_oficial', solicitud_id=s.id) }}"></iframe>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('contrasenas.static', filename='contrasenas.js') }}"></script>
+<script src="{{ url_for('contrasenas.static', filename='ventanas.js') }}"></script>
 {% endblock %}

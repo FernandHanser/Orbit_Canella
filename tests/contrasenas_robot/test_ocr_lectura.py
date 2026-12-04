@@ -1,0 +1,462 @@
+"""Lectura de datos del texto de la OC y la factura (ocr_service): NIT, totales, serie, moneda y clasificación."""
+from types import SimpleNamespace
+
+import pytest
+
+from app.modulos.contrasenas.robot import ocr
+
+
+class TestTotalEnLetras:
+    def test_total_con_centavos(self):
+        texto = "TOTAL EN LETRAS: CIENTO CINCUENTA Y CUATRO MIL OCHENTA QUETZALES CON 50/100"
+        assert ocr._total_en_letras(texto) == 154080.50
+
+    def test_total_exacto(self):
+        assert ocr._total_en_letras("TOTAL EN LETRAS: DOS MIL QUETZALES EXACTOS") == 2000.0
+
+    def test_millones(self):
+        assert ocr._total_en_letras("TOTAL EN LETRAS: UN MILLON DOSCIENTOS MIL QUETZALES") == 1_200_000.0
+
+    def test_centavos_en_palabras(self):
+        """Perinola #5406: sin esto se leía 2,772.00 y no corregía el US$3,000.00 de la descripción."""
+        texto = ("Inversión Directa en Medios US$3,000.00Unidades 2,772.90 2,772.90 TOTAL EN LETRAS: DOS MIL "
+                 "SETECIENTOS SETENTA Y DOS QUETZALES CON NOVENTA CENTAVOSQ2,772.90")
+        assert ocr._total_en_letras(texto) == 2772.90
+        assert ocr._total_en_letras("TOTAL EN LETRAS: CIEN QUETZALES CON SETENTA Y CINCO CENTAVOS") == 100.75
+
+    def test_sin_total_en_letras(self):
+        assert ocr._total_en_letras("Factura sin montos escritos") is None
+
+
+class TestNitEmisor:
+    def test_coincide_con_guion_y_receptor_canella(self):
+        texto = "Nit Emisor: 5596357-9  DISTRIBUIDORA  NIT Receptor: 32561-9 CANELLA, S.A."
+        assert ocr._verificar_nit_emisor(texto, "5596357-9") == ("COINCIDE", "55963579")
+
+    def test_otro_emisor(self):
+        texto = "NIT Emisor: 1234567-8 NIT Receptor: 32561-9"
+        assert ocr._verificar_nit_emisor(texto, "5596357-9") == ("NO_COINCIDE", "12345678")
+
+    def test_solo_nit_del_certificador_sat_es_ilegible(self):
+        texto = "Datos del certificador: SAT NIT: 16693949"
+        assert ocr._verificar_nit_emisor(texto, "5596357-9") == ("ILEGIBLE", None)
+
+    def test_nit_parecido_es_error_de_ocr_no_otro_proveedor(self):
+        estado, leido = ocr._verificar_nit_emisor("NIT EMISOR: 55963578", "5596357-9")
+        assert estado == "ILEGIBLE" and leido == "55963578"
+
+    def test_nit_sin_etiqueta(self):
+        assert ocr._verificar_nit_emisor("DISTRIBUIDORA EJEMPLO 5596357-9 Zona 4", "5596357-9")[0] == "COINCIDE"
+
+    def test_etiqueta_mal_leida_por_el_ocr(self):
+        texto = "Nlt Emlsor: 12345678 MARCELO NIT Receptor: 325619"
+        assert ocr._verificar_nit_emisor(texto, "8332890-4") == ("NO_COINCIDE", "12345678")
+
+    @pytest.mark.parametrize("nit_oc", ["", None, "NIT_DESCONOCIDO"])
+    def test_sin_nit_de_la_oc(self, nit_oc):
+        assert ocr._verificar_nit_emisor("NIT Emisor: 5596357-9", nit_oc) == ("ILEGIBLE", None)
+
+    def test_etiqueta_nitdpi_y_nit_del_certificador(self):
+        # Cofiño: el emisor viene como "NITDPI:" y el único "NIT:" es el del certificador MEGAPRINT
+        texto = ("COFIÑO STAHL Y COMPAÑIA NITDPI:  33291-7 CANELLA, SOCIEDAD ANONIMA NITDPI: 32561-9 "
+                 "Certificador: MEGAPRINT, S.A.  NIT: 5051023-1  CLIENTES A CRÉDITO")
+        assert ocr._verificar_nit_emisor(texto, "33291-7") == ("COINCIDE", "332917")
+
+    def test_nit_del_certificador_no_se_toma_como_emisor(self):
+        texto = "Certificador: MEGAPRINT, S.A.  NIT: 5051023-1"
+        assert ocr._verificar_nit_emisor(texto, "33291-7") == ("ILEGIBLE", None)
+
+
+class TestSerieYMoneda:
+    def test_serie_del_campo(self):
+        assert ocr._serie_dte("Serie: 4B2C1D3E Número: 123456") == "4B2C1D3E"
+
+    def test_serie_del_numero_de_autorizacion(self):
+        texto = "Número de Autorización: 4b2c1d3e-1234-5678-9ABC-DEF012345678"
+        assert ocr._serie_dte(texto) == "4B2C1D3E"
+
+    def test_sin_serie(self):
+        assert ocr._serie_dte("Factura 123") is None
+
+    # Casos reales de la revisión del 26/11/2026 (aceptadas de 7 días: 21 series vacías o mal leídas)
+    def test_letra_imposible_se_corrige_si_la_autorizacion_lo_confirma(self):
+        # Perinola #5768: el escaneo lee "O" en lugar de 0 en las dos lecturas
+        texto = "D4OC1139-2F26-4EA3-9A9F-8197CGDECC5O SERIE: D4OC1139 No. DTE: 791039651"
+        assert ocr._leer_serie_dte(texto) == ("D40C1139", True)
+
+    def test_letra_imposible_sin_confirmacion_no_se_corrige(self):
+        # Cropa #5928: solo la etiqueta, con "O" y "G": no se inventa, se marca para revisión
+        assert ocr._leer_serie_dte("SERIE: EFC7BOFG No. DTE: 3517402609") == ("EFC7BOFG", False)
+
+    def test_serie_de_un_equipo_en_la_descripcion_no_es_la_serie_fel(self):
+        # MG Rental 01/12/2026: "Serie:" quedó separada de su valor y la única "Serie: XXXXXXXX" es la del montacargas;
+        # la autorización da el número de la factura (D2BB498F = 3535489423): manda la autorización
+        texto = ("12521337FEF33721-D2BB-498F-A9FE-C5FCBB38AA96325619Serie:\nE-mail:NIT:FEF33721\n"
+                 "Modelo: RD 5285S-30-400\nSerie: 1A296675\nID: RD22")
+        assert ocr._leer_serie_dte(texto, "3535489423") == ("FEF33721", True)
+
+    def test_etiqueta_con_i_pegada(self):
+        # COMPRO #5721: el borde del recuadro sale como "ISERIE"
+        texto = "Factura Cambiaría Electrónica COMPRO ISERIE: E8ABB617 COMPRO SOCIEDAD ANÓNIMA NUMERO: 48514358"
+        assert ocr._leer_serie_dte(texto) == ("E8ABB617", True)
+
+    def test_autorizacion_con_espacio_y_letra_mal_leida(self):
+        # Natalia Fuentes #5681 (hoja escaneada): "ODCAF792-EDE3 48BF-..." y "Serie; ODCAF792"
+        texto = "Nit Emisor: 75649616 ODCAF792-EDE3 48BF-B151-B6A242287037 GLOBARQ Serie; ODCAF792 Número de DTE"
+        assert ocr._leer_serie_dte(texto) == ("0DCAF792", True)
+
+    @pytest.mark.parametrize("texto, esperado", [
+        # Dual Investments #5670: último bloque cortado por un salto de línea ("...3F126 C")
+        ("AMATITLÁN, GUATEMALA A36FE4AD-45E7-4B43-AAAB-497F3C3F126 C NIT: 44029101A36FE4A D 1172785987SERIE NÚMERO",
+         "A36FE4AD"),
+        # Autocentro Gutiérrez #5940: pegado a la palabra anterior
+        ("Numeraciòn interna32C9CDA0-D7A7-4CE9-B263-9EDFE268E162 Numero autorizaciòn:", "32C9CDA0"),
+        # Accesorios Ilimitados #5744: pegado a la dirección ("ZONA 4")
+        ("7A. AV. 8-65, ZONA 4B473437F-E691-462C-A5EB-B59D40E48286 CIENTO", "B473437F"),
+    ])
+    def test_autorizacion_pegada_a_otro_texto(self, texto, esperado):
+        assert ocr._leer_serie_dte(texto) == (esperado, True)
+
+    def test_numero_de_autorizacion_confirma_la_factura(self):
+        # Perinola #5768: bloques 2 y 3 (2F264EA3) = 791039651, el número de la factura
+        texto = "D40C1139-2F26-4EA3-9A9F-8197C6DECC50 SERIE: D40C1139 No. DTE: 791039651"
+        assert ocr._leer_serie_dte(texto, "791039651") == ("D40C1139", True)
+
+    def test_numero_de_autorizacion_mal_leido_no_es_confiable(self):
+        # AYRE #5831 (escaneo): la etiqueta y la autorización coinciden, pero DBE3-4744 no da 3638773668
+        # (sería D8E3-47A4): el escaneo confundió 8/B y A/4, así que la serie tampoco es segura
+        texto = ("DE AUTORIZACION: AIRETEC 52DBEZF7-DBE3-4744-8816-FA4B96515589 BOULEVARD "
+                 "SERIE: S2DBEZF7 NO. 3638773668")
+        assert ocr._leer_serie_dte(texto, "3638773668") == ("52DBE2F7", False)
+
+    @pytest.mark.parametrize("texto, numero, esperado", [
+        # Autocentro Gutiérrez #5940: se tomó el número citado en la descripción, no el de la factura
+        ("Nit:32C9CDA0 3618065641 No. factura:Serie: según factura No. 410207805, vendido al cliente "
+         "Numeraciòn interna32C9CDA0-D7A7-4CE9-B263-9EDFE268E162 Numero autorizaciòn:", "410207805", 3618065641),
+        # Llantas y Reencauches #5634: el "1" de "1ra. calle" quedó pegado al número
+        ("Interno :48DB829B-FF6D-44BB-A861-D7692F6F7AB4Regimen FEL Serie:48DB829B - Número :42853510991ra. calle",
+         "42853510991", 4285351099),
+        # Coincide: no hay diferencia que reportar
+        ("D40C1139-2F26-4EA3-9A9F-8197C6DECC50 SERIE: D40C1139 No. DTE: 791039651", "791039651", None),
+        # Año antepuesto al número (#5625): coincide
+        ("20262773303430Serie:EA306E5A QREA306E5A-A54D-4086-B005-E25ADD0D14BC", "20262773303430", None),
+        # Sin Número de Autorización legible: no se puede comparar
+        ("Serie: 4B2C1D3E Número: 123456789", "123456789", None),
+    ])
+    def test_numero_segun_autorizacion(self, texto, numero, esperado):
+        assert ocr._numero_segun_autorizacion(texto, numero) == esperado
+
+    def test_lecturas_distintas_no_es_confiable(self):
+        texto = "Serie: 69550B75 Autorización: 69559875-1234-5678-9ABC-DEF012345678"
+        assert ocr._leer_serie_dte(texto) == ("69550B75", False)
+
+    def test_serie_valida_sola_es_confiable(self):
+        assert ocr._leer_serie_dte("Serie: 4B2C1D3E Número: 123456") == ("4B2C1D3E", True)
+
+    @pytest.mark.parametrize("texto, esperado", [
+        ("Moneda: GTQ  Total 100.00", "Q"),
+        ("Moneda: USD  Total 100.00", "$"),
+        ("TOTAL EN LETRAS: MIL DOLARES EXACTOS", "$"),
+        ("Cuenta Dólares No. 123-456  Total Q 1,000.00", "Q"),
+        ("Total US$ 500.00 y US$ 20.00", "$"),
+        ("Sin moneda", None),
+    ])
+    def test_moneda(self, texto, esperado):
+        assert ocr._moneda_factura(texto) == esperado
+
+
+class TestMontos:
+    @pytest.mark.parametrize("texto, esperado", [
+        ("2,036.80", 2036.80), ("799,83", 799.83), ("1.354,64", 1354.64), ("Q 15.00", 15.0), ("abc", None), ("", None),
+    ])
+    def test_a_numero(self, texto, esperado):
+        assert ocr._a_numero(texto) == esperado
+
+    def test_pie_de_oc(self):
+        texto = "Sub Total Sin IVA GTQ 1,000.00  IVA 120.00  TOTAL GTQ 1,120.00"
+        assert ocr._total_estructurado(texto) == (1120.0, 1120.0)
+
+    def test_pie_de_oc_sin_total_etiquetado(self):
+        assert ocr._total_estructurado("Sub Total GTQ 500.00 IVA 60.00") == (None, 560.0)
+
+    def test_fila_totales_toma_el_mayor(self):
+        assert ocr._total_fila_totales("Descuentos TOTALES: 0.00 0.00 2,000.00 Total en letras") == 2000.0
+
+    def test_fila_totales_en_cero(self):
+        assert ocr._total_fila_totales("TOTALES: 0.00 0.00") is None
+
+    def test_sin_fila_totales(self):
+        assert ocr._total_fila_totales("Total Q 2,000.00") is None
+
+
+class TestNitsExcluidos:
+    @pytest.mark.parametrize("nit", ["32561-9", "325619", "32581-9", "3256", "6001020-7",
+                                     "1669394-9"])   # SAT como certificador de la factura
+    def test_excluidos(self, nit):
+        assert ocr._es_nit_excluido(nit)
+
+    @pytest.mark.parametrize("nit", ["5596357-9", "9383257-5", "325"])
+    def test_no_excluidos(self, nit):
+        assert not ocr._es_nit_excluido(nit)
+
+
+class TestNumerosDeOcYFactura:
+    @pytest.mark.parametrize("texto", [
+        "Orden de compra número: 44021347 Código de Proveedor",
+        "Orden de compra número: 44021347Código de Proveedor: P002301",   # caso #284: texto pegado
+        "Orden de compra númerol.44021347",
+    ])
+    def test_numero_de_oc(self, texto):
+        import re
+        assert re.search(ocr.RE_NUMERO_OC, texto, re.IGNORECASE).group(1) == "44021347"
+
+    def test_numero_de_oc_con_mas_digitos_no_se_corta(self):
+        import re
+        assert re.search(ocr.RE_NUMERO_OC, "Orden de compra número: 440213471", re.IGNORECASE) is None
+
+    @pytest.mark.parametrize("texto, oc", [
+        ("AulorizadorLaser 0rden de csmpra número: 260'1 3894 CaniidadGódigo", "26013894"),   # #5321 escaneada
+        ("Orden de compra número: 2601.3894 Código", "26013894"),
+        ("Autorizadorlaser Orden de compranúmero:44022000 Código", "44022000"),            # #5343 sin espacio
+        ("AutorizadorLaser Orden de compra número:4402196'1 Cantidad", "44021961"),         # #5343
+        ("Orden de compra número: 44021347 Código de Proveedor", "44021347"),
+        ("usuarioa@canella com gt Orden ce compra número: 44022589 Código de Proveedor", "44022589"),   # #5734 "ce"
+        ("Orden do compra número: 44022589", "44022589"),
+        ("usuariob@canella com gt Orden ae compra número: 44021997 sódigo de Proveedor", "44021997"),
+        ("Ana Perez Aulorizadorlaser Order de compra numero; 28000138 Código", "28000138"),
+        ("Autorizadorlaser Orden de compra núnero: 44022512 Código de Proveedor", "44022512"),
+        ("Orden de compra númcro: 36002334 Código de Provecdor", "36002334"),
+    ])
+    def test_numero_de_oc_con_ruido_del_ocr(self, texto, oc):
+        assert ocr.numero_oc(texto) == oc
+
+    @pytest.mark.parametrize("texto", [
+        "Orden de compra número: 260'1 38945",         # 9 dígitos
+        "Orden de compra número: 260'1 3894 5",        # un dígito más tras el separador
+        "Orden de compra número: 2 6 0 1 3 8 9",       # solo 7 dígitos
+        "Total: 260'1 3894",                           # sin la etiqueta de la OC
+    ])
+    def test_numero_de_oc_con_ruido_no_inventa(self, texto):
+        assert ocr.numero_oc(texto) is None
+
+    @pytest.mark.parametrize("autorizacion, numero", [
+        ("860D06A0-007D-49D1-A65F-25B7E99B7968", "8210897"),      # caso #284: DTE de 7 dígitos
+        ("E1E694B4-4063-49B4-A65F-25B7E99B7968", "1080248756"),
+        ("FDBA8CF1-0103-45D2-BE7F-91EACO2DIGDD", "16991698"),     # Prolease: OCR lee mal el último bloque
+    ])
+    def test_numero_de_autorizacion_fel(self, autorizacion, numero):
+        assert ocr._numero_de_autorizacion(f"No.: {numero} NÚMERO DE AUTORIZACIÓN {autorizacion} SERIE") == numero
+
+    @pytest.mark.parametrize("autorizacion", [
+        "860D06A0-007D-49D1-A65F-25B7E99B7968",
+        "E1E694B4-4063-49B4-A65F-25B7E99B7968",
+    ])
+    def test_numero_de_autorizacion_no_escrito_no_se_usa(self, autorizacion):
+        texto = f"NÚMERO DE AUTORIZACIÓN {autorizacion} SERIE"
+        assert ocr._numero_de_autorizacion(texto) is None
+        assert ocr._tiene_autorizacion_fel(texto)
+
+    def test_nit_del_certificador_no_es_numero_de_factura(self):
+        texto = "certificado por NIT: 77454820SERIE:7A9OFAA1 FECHA: 16/11/2026 NO.: 1556039309 NIT; 32561-9"
+        assert ocr._es_numero_de_nit(texto, "77454820")
+        assert not ocr._es_numero_de_nit(texto, "1556039309")
+
+    def test_uuid_mal_leido_no_inventa_otro_numero(self):
+        # #5343 Globustek: 64B9 se leyó 6489 -> daría 1686718818; la factura dice 1689864546
+        texto = "NIT: 32561-9NO.r 1689864546 PRODUCTO UUID: 287D1A55-6489-4962-BBED-CA61613BABDD CERTIFICADOR"
+        assert ocr._numero_de_autorizacion(texto) is None
+
+    def test_sin_numero_de_autorizacion(self):
+        assert ocr._numero_de_autorizacion("Factura 123") is None
+
+    def test_primer_bloque_mal_leido_con_el_numero_escrito(self):
+        # #5342 Novex escaneada: "1B5B9639" se leyó "1B8589639"; el número sí está escrito en la factura
+        texto = "N? 1810581149 No. Autorización: 1B8589639-6BEB-469D-911F-AC27CC818D6E EMISOR"
+        assert ocr._numero_de_autorizacion(texto) == "1810581149"
+
+    def test_primer_bloque_mal_leido_sin_el_numero_escrito_no_se_usa(self):
+        assert ocr._numero_de_autorizacion("No. Autorización: 1B8589639-6BEB-469D-911F-AC27CC818D6E") is None
+
+    def test_numero_de_factura_con_igual_en_lugar_de_dos_puntos(self):
+        import re
+        texto = "FACTURA Serie: FDBA8CFI No.= 16991698 NIT. 85741191 ... Arrendamiento No. 202859 Renta No. 8/12"
+        assert re.search(ocr.RE_FACTURA_NO_OCR, texto, re.IGNORECASE).group(1) == "16991698"
+        assert re.search(ocr.RE_FACTURA_NO_OCR, "Arrendamiento No. 202859", re.IGNORECASE) is None
+        assert re.search(ocr.RE_FACTURA_NO_OCR, "Orden de Compra No: 32001948", re.IGNORECASE) is None
+
+
+class TestOcQueNombraSuFactura:
+    # Tropigas: varias OC con el mismo total; cada OC trae en sus comentarios la serie (y a veces el número) de su factura
+    TEXTOS = {"26013899": "Orden de compra número: 26013899 TOTAL GTQ 411.00 Comentarios:4EDC85AC-3110159251",
+              "26013900": "Orden de compra número: 26013900 TOTAL GTQ 411.00 Comentarios:D747DF51",
+              "26013902": "Orden de compra número: 26013902 TOTAL GTQ 411.00 Comentarios:43605733"}
+
+    @pytest.mark.parametrize("numero, serie, ocs", [
+        ("3110159251", "4EDC85AC", ["26013899"]),   # por número y serie
+        ("2256816015", "D747DF51", ["26013900"]),   # solo por la serie
+        ("2978236171", "43605733", ["26013902"]),   # serie toda en dígitos
+        ("999999999", "ABCDEF12", []),               # ninguna OC la menciona
+        (None, None, []),
+    ])
+    def test_ocs_que_nombran_la_factura(self, numero, serie, ocs):
+        assert ocr._ocs_que_nombran_factura(self.TEXTOS, numero, serie) == ocs
+
+    def test_serie_con_espacios_del_texto_del_pdf(self):
+        # Polaris: el texto extraído de la OC parte la serie ("FAC AC 48DBAD-180242607", "DEB 3426D- 1183205828")
+        textos = {"16000657": "Comentarios:Servicio - Sample Information Form FAC AC 48DBAD-180242607",
+                  "16000660": "Comentarios:Servicio - Vacuum Pump FAC DEB 3426D- 1183205828"}
+        assert ocr._ocs_que_nombran_factura(textos, "32610151003", "AC48DBAD") == ["16000657"]
+        assert ocr._ocs_que_nombran_factura(textos, None, "DEB3426D") == ["16000660"]
+
+    def test_no_coincide_dentro_de_otro_numero(self):
+        assert ocr._ocs_que_nombran_factura({"1": "Ref 143605733 y X43605733"}, None, "43605733") == []
+
+
+class TestCacheOcr:
+    def test_la_misma_pagina_no_se_vuelve_a_leer(self, monkeypatch):
+        import numpy as np
+        llamadas = []
+        lector = SimpleNamespace(readtext=lambda img, detail=1: llamadas.append(1) or [(None, "FACTURA 123", 0.9)])
+        monkeypatch.setattr(ocr, "reader", lector)
+        pagina = np.zeros((20, 10, 3), dtype=np.uint8)
+        assert ocr._ocr_de_imagen(pagina) == ("FACTURA 123", 0.9)
+        assert ocr._ocr_de_imagen(pagina.copy()) == ("FACTURA 123", 0.9)
+        assert len(llamadas) == 1
+        ocr._ocr_de_imagen(np.ones((20, 10, 3), dtype=np.uint8))   # otra imagen sí se lee
+        assert len(llamadas) == 2
+
+
+class TestNitProveedorDeOc:
+    def test_bloque_del_proveedor(self):
+        texto = "Canella, S.A. NIT: 32561-9 PBX: 2338-5900 Código de Proveedor: P005843 Nombre: EJEMPLO NIT: 5596357-9"
+        assert ocr._nit_proveedor_de_oc(texto) == "5596357-9"
+
+    def test_punto_y_coma_y_nit_de_canella_mal_leido(self):
+        # Caso #252: el OCR leyó "NIT;" en el bloque del proveedor y 32581-8 (dos dígitos cambiados) en el encabezado
+        texto = ("Canella, S.A. 7 Avenida 8-05 Zana 4 NIT: 32581-8 PBX; 2338-5900 "
+                 "código de Proveedor; POO7199 Nombre:MARCELO ARDON BOLAÑOS NIT; 8332890-4 Direccion:33' CALLE")
+        assert ocr._nit_proveedor_de_oc(texto) == "8332890-4"
+
+    def test_guion_leido_como_espacio(self):
+        assert ocr._nit_proveedor_de_oc("Código de Proveedor: P1 Nombre: X NIT: 949026 4 Direccion") == "9490264"
+
+    def test_solo_nit_de_canella(self):
+        assert ocr._nit_proveedor_de_oc("Canella, S.A. NIT: 32561-9 PBX") is None
+
+
+class TestClasificarPagina:
+    @pytest.mark.parametrize("texto, tipo", [
+        ("FACTURA ELECTRÓNICA  Serie ABC Número 1", "FAC"),
+        ("DOCUMENTO TRIBUTARIO ELECTRÓNICO Número de Autorización", "FAC"),
+        ("CANELLA, S.A. Orden de compra número 42017333", "OC"),
+        ("ORDEN DE COMPRA 42017333", "OC"),
+        ("Detalle ... OC realizada por: COMPRAS - LAURA", "OC"),
+        ("PEDIDO No. 55  Orden de Compra: NO", "UNKNOWN"),
+        ("", "UNKNOWN"),
+    ])
+    def test_clasificacion(self, texto, tipo):
+        assert ocr._classify_page(texto) == tipo
+
+    def test_factura_que_menciona_una_oc_sigue_siendo_factura(self):
+        assert ocr._classify_page("FACTURA ELECTRONICA ... ORDEN DE COMPRA 42017333") == "FAC"
+
+
+class TestGerenteDePersona:
+    MAPEO = [SimpleNamespace(persona="Laura Gomar", gerente="JUAN PEREZ - COMPRAS"),
+             SimpleNamespace(persona="Melisa Rubio", gerente="ANA LOPEZ - REPUESTOS"),
+             SimpleNamespace(persona="Ana", gerente="OTRO - UNIDAD")]
+
+    def test_nombre_exacto_sin_acentos_ni_mayusculas(self):
+        texto = "OC realizada por: COMPRAS - LAURA GÓMAR"
+        assert ocr.gerente_de_persona(texto, "", self.MAPEO) == "JUAN PEREZ - COMPRAS"
+
+    def test_nombre_aproximado(self):
+        assert ocr.gerente_de_persona("sin coincidencia", "REPUESTOS - Melissa Rubio", self.MAPEO) == "ANA LOPEZ - REPUESTOS"
+
+    def test_un_solo_nombre_no_se_aproxima(self):
+        assert ocr.gerente_de_persona("sin coincidencia", "Anna Torres", self.MAPEO) is None
+
+    def test_persona_no_registrada(self):
+        assert ocr.gerente_de_persona("OC realizada por: PEDRO SOLIS", "PEDRO SOLIS", self.MAPEO) is None
+
+
+class TestPersonaConVariosGerentes:
+    """Excel de Tesorería: una persona puede tener dos gerentes (Ingrid Velasquez: Dist. Canon y Ventas Retail)."""
+    MAPEO = [SimpleNamespace(persona="Ingrid Velasquez", gerente="Jorge Muralles - DIST. CANON"),
+             SimpleNamespace(persona="Ingrid Velasquez", gerente="Jose Miguel Garcia - VENTAS RETAIL"),
+             SimpleNamespace(persona="Laura Gomar", gerente="JUAN PEREZ - COMPRAS")]
+
+    def test_devuelve_todos_sus_gerentes(self):
+        assert ocr.gerentes_de_persona("OC realizada por: VENTAS - Ingrid Velasquez", "VENTAS - Ingrid Velasquez",
+                                       self.MAPEO) == ["Jorge Muralles - DIST. CANON", "Jose Miguel Garcia - VENTAS RETAIL"]
+
+    def test_elige_por_el_nombre_del_gerente_en_la_oc(self):
+        texto = "OC realizada por: Ingrid Velasquez ... Comentarios: AUTORIZA: JOSÉ MIGUEL GARCÍA"
+        assert ocr.elegir_gerente(ocr.gerentes_de_persona(texto, "Ingrid Velasquez", self.MAPEO), texto) == \
+            ("Jose Miguel Garcia - VENTAS RETAIL", False)
+
+    def test_elige_por_el_departamento_de_la_oc(self):
+        texto = "Departamento: DIST. CANON OC realizada por: Ingrid Velasquez"
+        assert ocr.gerente_de_persona(texto, "Ingrid Velasquez", self.MAPEO) == "Jorge Muralles - DIST. CANON"
+
+    def test_sin_pista_queda_dudoso(self):
+        texto = "OC realizada por: Ingrid Velasquez"
+        assert ocr.elegir_gerente(ocr.gerentes_de_persona(texto, "Ingrid Velasquez", self.MAPEO), texto) == \
+            ("Jorge Muralles - DIST. CANON", True)
+
+    def test_un_solo_gerente_no_es_dudoso(self):
+        assert ocr.elegir_gerente(["JUAN PEREZ - COMPRAS"], "") == ("JUAN PEREZ - COMPRAS", False)
+
+    def test_prefiere_a_quien_realizo_la_oc(self):
+        # "Laura Gomar" aparece en el texto (p. ej. como solicitante), pero la OC la realizó Ingrid
+        texto = "OC realizada por: Ingrid Velasquez SOLICITA: LAURA GOMAR Departamento: DIST. CANON"
+        assert ocr.gerente_de_persona(texto, "Ingrid Velasquez", self.MAPEO) == "Jorge Muralles - DIST. CANON"
+
+
+class TestNumeroPegado:
+    """El número de la factura escrito pegado a otro dato: se confirma con su Número de Autorización FEL."""
+
+    @pytest.mark.parametrize("texto, numero", [
+        # #5346: pegado al NIT del emisor; la descripción cita otra factura
+        ("6F6893B3-FEDD-43E5-A1E6-950AF0E7761F NIT: 78809954275913701Serie:6F6893B3 FACTURA NO. 2604876034", "4275913701"),
+        # #9: pegado a la hora de certificación
+        ("2026-08-19T15:20:16-06:00367415071Serie:E09D3162 E09D3162-15E6-4F1F-ADAE-F325F9FC519D", "367415071"),
+        # #1319: pegado a la fecha
+        ("SERIE: 11713653 NÚMERO: 175035549212/11/2026 Autorización: 11713653-6854-4E24-97F6-66166802CE9C", "1750355492"),
+        # #5347: año delante del número y autorización pegada a una palabra
+        ("16 NOVIEMBRE 20263431485355Serie:3124C02F desde tu celular3124C02F-CC88-4FAB-9709-0BF400694DDB", "3431485355"),
+    ])
+    def test_numero_segun_autorizacion(self, texto, numero):
+        assert ocr._numero_de_autorizacion(texto) == numero
+
+    def test_numero_corto_pegado_no_se_acepta(self):
+        # Menos de 8 dígitos: pegado a otros dígitos puede ser casualidad
+        assert ocr._escrito_en("123458210897", "8210897") is False
+        assert ocr._escrito_en("No. 8210897 ", "8210897") is True
+
+    def test_autorizacion_mal_leida_no_inventa_numero(self):
+        # Globustek #5343: un bloque mal leído da otro número que no está escrito en la factura
+        assert ocr._numero_de_autorizacion("No. 1689864546 Autorización: 0A1B2C3D-6489-4E62-8B11-123456789ABC") is None
+
+    def test_serie_pegada_al_numero(self):
+        texto = "20263431485355Serie:3124C02F ... celular3124C02F-CC88-4FAB-9709-0BF400694DDB ... Serie 1A417246"
+        assert ocr._leer_serie_dte(texto, "3431485355") == ("3124C02F", True)
+
+
+class TestSegundaLecturaFel:
+    def test_se_relee_si_el_numero_no_se_confirma(self):
+        # EEGSA #6007: la autorización leída (41B9 como 4189) no da el número escrito
+        texto = "Factura FEL Serie:98B2C4C9 No.3397403065 Autorización:98B2C4C9-CA80-4189-8854-ECED7588B3D3"
+        assert ocr._necesita_relectura(texto)
+
+    def test_no_se_relee_si_todo_cuadra(self):
+        texto = "Factura FEL Serie:9BB2C4C9 No.3397403065 Autorización:9BB2C4C9-CA80-41B9-8854-ECED7588B3D3"
+        assert not ocr._necesita_relectura(texto)
+
+    def test_no_se_relee_una_pagina_sin_fel(self):
+        assert not ocr._necesita_relectura("Orden de compra número: 44021677 Autorizado. TOTAL 16,000.00")
+
+    def test_la_segunda_lectura_confirma_la_serie(self):
+        original = "Serie:98B2C4C9 No.3397403065 Autorización:98B2C4C9-CA80-4189-8854-ECED7588B3D3"
+        relectura = "Serie 9BB2C4C9 No.3397403065 Autorizacion 9BB2C4C9-CA80 41B9-8854-ECED7588B303"
+        assert ocr._leer_serie_dte(f"{original} {relectura}", "3397403065") == ("9BB2C4C9", True)

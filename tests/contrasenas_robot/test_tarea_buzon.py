@@ -1,0 +1,218 @@
+"""Tarea ``revisar_buzon`` de punta a punta (spec 005, T5): buzón, STOD y OCR simulados, carpeta temporal y la tarea
+corriendo como en el Programador de tareas (``ejecutar_tarea``)."""
+import base64
+import json
+from datetime import datetime
+from types import SimpleNamespace
+
+import pytest
+
+from app.core.ejecuciones import ejecutar_tarea
+from app.extensions import db
+from app.modulos.contrasenas import configuracion, tareas, views
+from app.modulos.contrasenas.models import CorreoProcesado, FacturaAcumulada, Solicitud
+from app.modulos.contrasenas.robot import correo
+
+from .conftest import StodFalso
+
+PDF = b"%PDF-1.4 " + b"x" * 20000   # más de 10 KB, como exige el robot para tomar un adjunto
+
+
+def _mensaje(i, adjuntos=True):
+    return {"id": f"ID-{i}", "internetMessageId": f"<m{i}@prov>", "subject": f"Contraseña OC {i}",
+            "receivedDateTime": "2026-12-02T16:00:00Z", "hasAttachments": adjuntos, "isRead": False,
+            "from": {"emailAddress": {"address": "ventas@proveedor.com"}}}
+
+
+def _adjunto(nombre, contenido=PDF, tipo="application/pdf"):
+    return {"@odata.type": "#microsoft.graph.fileAttachment", "name": nombre, "contentType": tipo, "isInline": False,
+            "size": len(contenido), "contentBytes": base64.b64encode(contenido).decode()}
+
+
+class BuzonFalso:
+    buzon = "tesoreria@canella.test"
+
+    def __init__(self, mensajes, adjuntos=None):
+        self.mensajes, self.por_id, self.leidos = list(mensajes), adjuntos or {}, []
+
+    def mensajes_desde(self, desde_utc):
+        return list(self.mensajes)
+
+    def adjuntos(self, msg_id):
+        return self.por_id.get(msg_id, [_adjunto("OC-1.pdf")])
+
+    def es_automatico(self, msg_id):
+        return False
+
+    def marcar_leido(self, msg_id):
+        self.leidos.append(msg_id)
+        return True
+
+
+def _metadata(pdfs, oc="1"):
+    """Lo que devolvería el OCR: una OC de Q100 con su factura F<oc>, en el primer PDF."""
+    return {"NIT": "5596357-9", "OrdenCompra": oc, "FacturaReferencia": f"F{oc}", "Empresa": "CANELLA, S.A.",
+            "Autorizador": "JUAN PEREZ - COMPRAS", "OCTotales": {oc: 100.0},
+            "FacturasIndividuales": [{"referencia": f"F{oc}", "total": "100.00", "orden_compra": oc, "nit_emisor": "COINCIDE"}],
+            "PaginasPorOC": {oc: [{"pdf": pdfs[0], "idx": 0, "tipo": "OC"}]}}
+
+
+@pytest.fixture
+def robot(app, tmp_path, monkeypatch):
+    estado = SimpleNamespace(buzon=BuzonFalso([]), stod=StodFalso(), emitidas=[], falla_en=set(),
+                             config=configuracion.ConfiguracionRobot(carpeta=str(tmp_path / "tramites"),
+                                                                     owa_servidor="owa", owa_usuario="u",
+                                                                     owa_contrasena="c", owa_correo="t@c"))
+    monkeypatch.setattr(configuracion, "leer_robot", lambda: estado.config)
+    monkeypatch.setattr(views, "fuente_stod", lambda: estado.stod)
+    monkeypatch.setattr(tareas, "fuente_buzon", lambda config: estado.buzon)
+
+    def leer(pdfs):
+        import os
+        oc = os.path.basename(pdfs[0]).split("-")[1].split(".")[0]
+        if oc in estado.falla_en:
+            raise RuntimeError("OCR falló")
+        return _metadata(pdfs, oc)
+    monkeypatch.setattr(correo, "extract_metadata_from_documents", leer)
+    monkeypatch.setattr(correo, "_completar_con_sap", lambda metadata, stod: None)
+    monkeypatch.setattr(tareas.emision, "emitir_si_corresponde",
+                        lambda s, stod, config: estado.emitidas.append(s.msg_id) or "manual: prueba")
+    return estado
+
+
+def _correr(**parametros):
+    r = ejecutar_tarea("contrasenas", "revisar_buzon", proceso="prueba", parametros=parametros or None)
+    return SimpleNamespace(estado=r.estado, error=r.error, resultado=json.loads(r.resultado) if r.resultado else {})
+
+
+def test_un_correo_nuevo_queda_registrado_con_su_carpeta_y_su_propuesta(robot, tmp_path):
+    robot.buzon = BuzonFalso([_mensaje(1)])
+    r = _correr()
+    assert r.estado == "exito" and r.resultado["procesados"] == 1
+    s = Solicitud.query.one()
+    assert (s.msg_id, s.estado, s.estado_contrasena, s.ordenes_compra, s.facturas) == ("ID-1", "Aceptada", "PENDIENTE", "1", "F1")
+    assert s.creado_en is not None and json.loads(s.propuesta)["lineas"][0]["referencia"] == "F1"
+    # Como el prototipo: estado, empresa (sin el punto final), año, mes, día, NIT, gerente y OC
+    assert s.carpeta == str(tmp_path / "tramites" / "Aceptadas" / "CANELLA, S.A" / "2026" / "12-Diciembre" / "02"
+                            / "NIT-5596357-9" / "JUAN PEREZ - COMPRAS" / "OC-1")
+    assert (tmp_path / "tramites" / s.carpeta / "OC-1.pdf").is_file()
+    assert [c.msg_id for c in CorreoProcesado.query.all()] == ["ID-1"]
+    assert [f.numero_factura for f in FacturaAcumulada.query.all()] == ["F1"]
+
+
+def test_lo_ya_procesado_no_se_vuelve_a_tomar(robot):
+    robot.buzon = BuzonFalso([_mensaje(1)])
+    _correr()
+    r = _correr()
+    assert r.estado == "sin_cambios" and Solicitud.query.count() == 1
+
+
+def test_otro_robot_ya_lo_tomo(robot):
+    db.session.add(CorreoProcesado(msg_id="ID-1", internet_message_id="<otro>"))
+    db.session.commit()
+    robot.buzon = BuzonFalso([_mensaje(1)])
+    assert _correr().estado == "sin_cambios" and Solicitud.query.count() == 0
+
+
+def test_sin_pdf_se_ignora_y_queda_anotado(robot):
+    robot.buzon = BuzonFalso([_mensaje(1, adjuntos=False), _mensaje(2)],
+                             {"ID-2": [_adjunto("firma.png", tipo="image/png")]})
+    r = _correr()
+    assert r.resultado["ignorados"] == 2 and Solicitud.query.count() == 0
+    assert {c.msg_id for c in CorreoProcesado.query.all()} == {"ID-1", "ID-2"}
+    assert _correr().estado == "sin_cambios"
+
+
+def test_un_correo_que_falla_no_deja_nada_suyo_y_no_detiene_a_los_demas(robot):
+    robot.buzon = BuzonFalso([_mensaje(1), _mensaje(2)], {"ID-1": [_adjunto("OC-1.pdf")], "ID-2": [_adjunto("OC-2.pdf")]})
+    robot.falla_en = {"1"}
+    r = _correr()
+    assert r.estado == "advertencia" and r.resultado["con_error"] == 1 and r.resultado["procesados"] == 1
+    assert [s.msg_id for s in Solicitud.query.all()] == ["ID-2"]
+    assert [c.msg_id for c in CorreoProcesado.query.all()] == ["ID-2"]   # el que falló se reintenta después
+    robot.falla_en = set()
+    assert _correr().resultado["procesados"] == 1 and Solicitud.query.count() == 2
+
+
+def test_cada_corrida_toma_hasta_el_lote(robot):
+    robot.buzon = BuzonFalso([_mensaje(i) for i in range(1, 4)],
+                             {f"ID-{i}": [_adjunto(f"OC-{i}.pdf")] for i in range(1, 4)})
+    assert _correr(lote="2").resultado["procesados"] == 2
+    assert _correr(lote="2").resultado["procesados"] == 1
+    assert Solicitud.query.count() == 3
+
+
+def test_emision_automatica_solo_si_esta_encendida(robot):
+    robot.buzon = BuzonFalso([_mensaje(1)])
+    _correr()
+    assert robot.emitidas == []
+    from dataclasses import replace
+    robot.config = replace(robot.config, emision_automatica=True)
+    robot.buzon = BuzonFalso([_mensaje(2)], {"ID-2": [_adjunto("OC-2.pdf")]})
+    _correr()
+    assert robot.emitidas == ["ID-2"]
+
+
+def test_sin_credenciales_del_buzon_la_corrida_falla_con_un_mensaje_claro(robot):
+    from dataclasses import replace
+    robot.config = replace(robot.config, owa_contrasena="")
+    r = _correr()
+    assert r.estado == "error" and "CONTRASENAS_OWA_CONTRASENA" in (r.error or "")
+
+
+def test_el_buzon_entrega_los_correos_como_el_prototipo():
+    from app.modulos.contrasenas.buzon import BuzonOwa
+    from exchangelib import UTC
+    m = SimpleNamespace(id="X", message_id="<a@b>", subject="S", datetime_received=datetime(2026, 12, 2, 16, tzinfo=UTC),
+                        has_attachments=True, is_read=False, sender=SimpleNamespace(email_address="p@x.com"))
+    assert BuzonOwa._como_dict(m) == {"id": "X", "internetMessageId": "<a@b>", "subject": "S",
+                                      "receivedDateTime": "2026-12-02T16:00:00Z", "hasAttachments": True, "isRead": False,
+                                      "from": {"emailAddress": {"address": "p@x.com"}}}
+    with pytest.raises(configuracion.ConfiguracionIncompleta, match="CONTRASENAS_OWA_SERVIDOR"):
+        BuzonOwa(configuracion.ConfiguracionRobot(carpeta="x"))
+
+
+class BuzonConCarpetas(BuzonFalso):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.movidos = []
+
+    def carpeta(self, nombre):
+        return f"carpeta:{nombre}"
+
+    def mover(self, msg_id, destino):
+        self.movidos.append((msg_id, destino))
+        return True
+
+
+def _generada(msg_id, estado="GENERADA"):
+    db.session.add(Solicitud(msg_id=msg_id, remitente="p@x.com", asunto="s", recibido=datetime(2026, 12, 2),
+                             estado="Aceptada", estado_contrasena=estado))
+    db.session.commit()
+
+
+def test_mover_generados_esta_apagado_por_defecto(robot):
+    _generada("ID-9")
+    robot.buzon = BuzonConCarpetas([])
+    _correr()
+    assert robot.buzon.movidos == [] and Solicitud.query.one().correo_movido is None
+
+
+def test_mover_generados_espera_a_que_todas_sus_contrasenas_terminen(robot):
+    from dataclasses import replace
+    robot.config = replace(robot.config, mover_generados=True)
+    _generada("ID-9")
+    _generada("ID-8#OC-1")
+    _generada("ID-8#OC-2", estado="PENDIENTE")
+    robot.buzon = BuzonConCarpetas([])
+    r = _correr()
+    assert r.estado == "exito" and r.resultado["movidos"] == 1
+    assert robot.buzon.movidos == [("ID-9", "carpeta:Contraseñas generadas")]
+    assert db.session.get(Solicitud, 1).correo_movido.startswith("Movido ")
+
+
+def test_los_correos_sin_pdf_no_cuentan_para_el_lote(robot):
+    robot.buzon = BuzonFalso([_mensaje(i, adjuntos=False) for i in range(1, 8)] + [_mensaje(9)],
+                             {"ID-9": [_adjunto("OC-9.pdf")]})
+    r = _correr(lote="1")
+    assert r.resultado["ignorados"] == 7 and r.resultado["procesados"] == 1
