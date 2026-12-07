@@ -54,6 +54,14 @@ class TestPropuesta:
         p = armar(stod_falso(), facturas=[factura(documentos_fel=2)])
         assert "documentos" in tipos(p, "revisar")
 
+    def test_factura_descartada_con_razon_solo_informa(self, stod_falso):
+        # #7201: la factura vieja escondida en el PDF se descartó porque la OC nombra la correcta
+        descartada = [{"numero": "3732228655", "fecha": "2021-09-29", "razon": "la OC nombra otra factura"}]
+        p = armar(stod_falso(), facturas=[factura(numero_verificado=True, documentos_fel=1, fel_descartadas=descartada)])
+        assert "documentos" not in tipos(p, "revisar") and "documentos" in tipos(p, "info")
+        info = next(a["mensaje"] for a in p["alertas"] if a["tipo"] == "documentos")
+        assert "3732228655 del 29/09/2021" in info and "la OC nombra otra factura" in info
+
     def test_sin_autorizacion_legible_y_sin_sap(self, stod_falso):
         p = armar(stod_falso(), facturas=[factura(autorizacion_legible=False)])
         assert "fel" in tipos(p, "revisar") and p["lineas"][0]["verificacion"] is None
