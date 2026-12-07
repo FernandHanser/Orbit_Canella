@@ -37,17 +37,70 @@
 {% endif %}
 
 <ul class="nav nav-pills mb-3">
-  <li class="nav-item"><a class="nav-link{% if vista not in ('nuevos', 'excluidos') %} active{% endif %}" href="{{ url_for('contrasenas.autorizadores') }}"
-      {% if vista not in ('nuevos', 'excluidos') %}aria-current="page"{% endif %}>Personas por gerente</a></li>
+  <li class="nav-item"><a class="nav-link{% if vista not in ('nuevos', 'excluidos', 'departamentos') %} active{% endif %}" href="{{ url_for('contrasenas.autorizadores') }}"
+      {% if vista not in ('nuevos', 'excluidos', 'departamentos') %}aria-current="page"{% endif %}>Personas por gerente</a></li>
   <li class="nav-item"><a class="nav-link{% if vista == 'nuevos' %} active{% endif %}" href="{{ url_for('contrasenas.autorizadores', pestana='nuevos') }}"
       {% if vista == 'nuevos' %}aria-current="page"{% endif %}>Empleados nuevos por asignar
       {% if nuevos %}<span class="badge bg-yellow-lt ms-1">{{ nuevos|length }}</span>{% endif %}</a></li>
+  <li class="nav-item"><a class="nav-link{% if vista == 'departamentos' %} active{% endif %}" href="{{ url_for('contrasenas.autorizadores', pestana='departamentos') }}"
+      {% if vista == 'departamentos' %}aria-current="page"{% endif %}>Departamentos
+      {% if departamentos %}<span class="badge bg-secondary-lt ms-1">{{ departamentos|length }}</span>{% endif %}</a></li>
   <li class="nav-item"><a class="nav-link{% if vista == 'excluidos' %} active{% endif %}" href="{{ url_for('contrasenas.autorizadores', pestana='excluidos') }}"
       {% if vista == 'excluidos' %}aria-current="page"{% endif %}>Excluidos
       {% if excluidas %}<span class="badge bg-secondary-lt ms-1">{{ excluidas|length }}</span>{% endif %}</a></li>
 </ul>
 
-{% if vista == "excluidos" %}
+{% if vista == "departamentos" %}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">Registrar un departamento</h3></div>
+  <form class="card-body row g-2 align-items-end" method="post" action="{{ url_for('contrasenas.departamento_agregar') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="col-sm-5">
+      <label class="form-label" for="d-departamento">Departamento (como aparece en la OC)</label>
+      <input class="form-control" id="d-departamento" name="departamento" required maxlength="150" placeholder="TIENDAS HOME OFFICE">
+    </div>
+    <div class="col-sm-5">
+      <label class="form-label" for="d-gerente">Gerente autorizador en STOD</label>
+      {{ elegir_gerente(gerentes, id="d-gerente", chico=False) }}
+    </div>
+    <div class="col-sm-2"><button type="submit" class="btn btn-primary w-100">Registrar</button></div>
+  </form>
+</div>
+<div class="card">
+  <div class="card-header"><h3 class="card-title">Para quien tiene varios gerentes: el departamento de la OC decide</h3></div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Departamento</th><th>Gerente</th><th>Origen</th><th></th></tr></thead>
+      <tbody>
+        {% for d in departamentos %}
+          <tr>
+            <td>{{ d.departamento }}</td>
+            <td>
+              <form method="post" action="{{ url_for('contrasenas.departamento_editar', departamento_id=d.id) }}" class="d-flex flex-wrap gap-2">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                {{ elegir_gerente(gerentes, d.gerente, "Gerente de " ~ d.departamento, conservar=True) }}
+                <button type="submit" class="btn btn-sm">Guardar</button>
+              </form>
+            </td>
+            <td class="small">{{ "Aprendido al aceptar" if d.origen == "aprendido" else "Registrado" }}{% if d.usuario %} · {{ d.usuario }}{% endif %}</td>
+            <td class="text-end">
+              <form method="post" action="{{ url_for('contrasenas.departamento_quitar', departamento_id=d.id) }}"
+                    data-confirmar-titulo="¿Quitar {{ d.departamento }}?"
+                    data-confirmar="Sus OC volverán a pedir que se confirme el gerente cuando quien las hizo tenga varios."
+                    data-confirmar-boton="Sí, quitar">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-sm btn-outline-danger" aria-label="Quitar {{ d.departamento }}">Quitar</button>
+              </form>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="4" class="text-center text-secondary py-4">Todavía no hay departamentos. Se aprenden al aceptar contraseñas de quien tiene varios gerentes.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% elif vista == "excluidos" %}
 <div class="card">
   <div class="card-header"><h3 class="card-title">No son de Tesorería: sus OC se rechazan solas</h3></div>
   <div class="table-responsive">

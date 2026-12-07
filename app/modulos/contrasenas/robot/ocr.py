@@ -12,7 +12,8 @@ import tempfile
 from app.core.logs import get_logger
 from app.extensions import db
 
-from ..models import Autorizador, ReglaProveedor
+from .. import reglas
+from ..models import Autorizador, DepartamentoGerente, ReglaProveedor
 
 log = get_logger("contrasenas")
 
@@ -869,11 +870,13 @@ def gerentes_de_persona(texto, nombre_oc, autorizadores_db):
     return list(dict.fromkeys(m.gerente for m in autorizadores_db if _normal_nombre(m.persona) == persona_n))
 
 
-def elegir_gerente(gerentes, texto):
+def elegir_gerente(gerentes, texto, departamentos=()):
     """(gerente, dudoso) para una OC cuando quien la hizo tiene varios gerentes en el panel:
       1. el gerente cuyo nombre aparece en la OC ("AUTORIZA: JOSE LUIS NUÑEZ" en los comentarios);
       2. el gerente cuya unidad aparece en la OC ("Departamento: DIST. CANON");
-      3. si no se puede decidir, el primero del panel y dudoso=True (la contraseña queda en REVISAR)."""
+      3. el que la tabla Departamento → Gerente (``departamentos``) da al «Departamento:» de la OC
+         ("TIENDAS HOME OFFICE" → VENTAS RETAIL), aunque tenga alguna letra distinta;
+      4. si no se puede decidir, el primero del panel y dudoso=True (la contraseña queda en REVISAR)."""
     if len(gerentes) <= 1:
         return (gerentes[0] if gerentes else None), False
     texto_n = _normal_nombre(texto)
@@ -885,6 +888,9 @@ def elegir_gerente(gerentes, texto):
                   and _normal_nombre(g.split(" - ", 1)[1]) in texto_n]
     if len(por_unidad) == 1:
         return por_unidad[0], False
+    por_departamento = reglas.gerente_por_departamento(reglas.departamento_de_oc(texto), departamentos, gerentes)
+    if por_departamento:
+        return por_departamento, False
     return gerentes[0], True
 
 
@@ -1194,6 +1200,7 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
     # En lugar de depender de una expresión regular frágil, buscamos si el nombre
     # del empleado (que ya está registrado en la UI) existe en el PDF.
     autorizadores_db = Autorizador.query.all()
+    departamentos_db = DepartamentoGerente.query.all()
 
     def realizada_por(texto):
         """Nombre que sigue a "OC realizada por:". Se corta donde empieza el correo, el NIT u
@@ -1213,7 +1220,7 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
     def buscar_autorizador(texto, oc=None):
         nombre_oc = realizada_por(texto)
         gerentes = gerentes_de_persona(texto, nombre_oc, autorizadores_db)
-        gerente, dudoso = elegir_gerente(gerentes, texto)
+        gerente, dudoso = elegir_gerente(gerentes, texto, departamentos_db)
         if dudoso and oc:
             gerentes_posibles[oc] = gerentes
         # Fallback: el nombre de "OC realizada por:" (si no está en la BD)
@@ -1232,6 +1239,8 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
     # Quién realizó cada OC ("OC realizada por:"). Las OCs de una misma persona en un mismo
     # correo forman UNA sola contraseña (un solo registro).
     metadata["RealizadoPorOC"] = {oc: realizada_por(t) for oc, t in textos_por_oc.items()}
+    # «Departamento:» de cada OC: al aceptar se aprende su gerente si quien la hizo tiene varios (validacion.py)
+    metadata["DepartamentoPorOC"] = {oc: d for oc, d in ((oc, reglas.departamento_de_oc(t)) for oc, t in textos_por_oc.items()) if d}
     # OCs que nombran a otra empresa del grupo (Mauto): su contraseña no se genera (email_service)
     metadata["OtraEmpresaPorOC"] = {oc: frase for oc, frase in ((oc, mencion_otra_empresa(t)) for oc, t in textos_por_oc.items()) if frase}
     # Áreas con gestión propia según lo impreso en la OC; solo se usa si la OC no está en SAP (email_service)
