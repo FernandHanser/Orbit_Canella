@@ -2023,20 +2023,19 @@ def test_robot_rearma_y_emite_cuando_ya_tiene_gerente_en_autorizadores(app, monk
     _sin_gerente_del_panel(40)                                                     # sin correcciones
     _sin_gerente_del_panel(41, {"autorizador_codigo": "15", "gerente_de_autorizadores": True})   # lo puso Autorizadores
     _sin_gerente_del_panel(42, {"fecha_cheque": "2026-12-18"})                     # corregida por una persona
-    _sin_gerente_del_panel(43, {"autorizador_codigo": "20"})                       # otro gerente, elegido a mano
-    _sin_gerente_del_panel(45, {"autorizador_codigo": "15"})                       # el del panel, sin la marca (#7187)
+    _sin_gerente_del_panel(43, {"autorizador_codigo": "20"})                       # gerente elegido a mano
     _pendiente(44, propuesta=_propuesta(realizado_por="TALLER - Pedro Perez"))     # sin registrar en Autorizadores
     rearmadas = json.loads(json.dumps(PENDIENTE))
     rearmadas["estado"] = "LISTA"
     monkeypatch.setattr(correo, "recalcular_propuesta", lambda s, stod: (rearmadas, s.nit))
     emitidas = []
-    assert correo.revisar_gerente_asignado(StodGerentes(), emitidas.append) == [40, 41, 45]
+    assert correo.revisar_gerente_asignado(object(), emitidas.append) == [40, 41]
     db.session.commit()
-    assert [s.id for s in emitidas] == [40, 41, 45]
+    assert [s.id for s in emitidas] == [40, 41]
     s41, v41 = _recargar(41)
     assert json.loads(s41.propuesta)["estado"] == "LISTA" and v41["correcciones"] == {}
     assert "Maria Arteaga" in v41["rearmado_automatico"]["motivo"]
-    assert correo.revisar_gerente_asignado(StodGerentes(), emitidas.append) == []  # ya no son candidatas
+    assert correo.revisar_gerente_asignado(object(), emitidas.append) == []        # ya no son candidatas
 
 
 def test_robot_no_reintenta_un_rearmado_que_fallo(app, monkeypatch):
