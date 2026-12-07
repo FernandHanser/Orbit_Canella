@@ -2012,6 +2012,55 @@ def test_aceptar_sin_varios_gerentes_no_aprende(app, opera, validar):
     assert DepartamentoGerente.query.count() == 0
 
 
+def _sin_gerente_del_panel(ident, correcciones=None):
+    p = _propuesta(realizado_por="YAMAHA VTAS - Maria Arteaga Barrientos", autorizador_codigo=15)
+    return _pendiente(ident, propuesta=p, validacion={"correcciones": correcciones} if correcciones else None)
+
+
+def test_robot_rearma_y_emite_cuando_ya_tiene_gerente_en_autorizadores(app, monkeypatch):
+    from app.modulos.contrasenas.robot import correo
+    db.session.add(Autorizador(persona="Maria Arteaga", gerente="ANA LOPEZ - COMPRAS"))
+    _sin_gerente_del_panel(40)                                                     # sin correcciones
+    _sin_gerente_del_panel(41, {"autorizador_codigo": "15", "gerente_de_autorizadores": True})   # lo puso Autorizadores
+    _sin_gerente_del_panel(42, {"fecha_cheque": "2026-12-18"})                     # corregida por una persona
+    _sin_gerente_del_panel(43, {"autorizador_codigo": "20"})                       # gerente elegido a mano
+    _pendiente(44, propuesta=_propuesta(realizado_por="TALLER - Pedro Perez"))     # sin registrar en Autorizadores
+    rearmadas = json.loads(json.dumps(PENDIENTE))
+    rearmadas["estado"] = "LISTA"
+    monkeypatch.setattr(correo, "recalcular_propuesta", lambda s, stod: (rearmadas, s.nit))
+    emitidas = []
+    assert correo.revisar_gerente_asignado(object(), emitidas.append) == [40, 41]
+    db.session.commit()
+    assert [s.id for s in emitidas] == [40, 41]
+    s41, v41 = _recargar(41)
+    assert json.loads(s41.propuesta)["estado"] == "LISTA" and v41["correcciones"] == {}
+    assert "Maria Arteaga" in v41["rearmado_automatico"]["motivo"]
+    assert correo.revisar_gerente_asignado(object(), emitidas.append) == []        # ya no son candidatas
+
+
+def test_robot_no_reintenta_un_rearmado_que_fallo(app, monkeypatch):
+    from app.modulos.contrasenas.robot import correo
+    db.session.add(Autorizador(persona="Maria Arteaga", gerente="ANA LOPEZ - COMPRAS"))
+    _sin_gerente_del_panel(40)
+    llamadas = []
+
+    def falla(s, stod):
+        llamadas.append(s.id)
+        raise RuntimeError("La carpeta del registro no tiene los PDF de la OC y las facturas.")
+    monkeypatch.setattr(correo, "recalcular_propuesta", falla)
+    assert correo.revisar_gerente_asignado(object()) == [] and correo.revisar_gerente_asignado(object()) == []
+    db.session.commit()
+    assert llamadas == [40] and "no tiene los PDF" in _recargar(40)[1]["rearmado_automatico"]["error"]
+    assert _recargar(40)[0].estado_contrasena == "PENDIENTE"
+
+
+def test_asignar_en_autorizadores_marca_que_lo_puso_el_panel(app, administra):
+    p = _propuesta(realizado_por="SER - CORP - Julissa Gomez", autorizador_codigo=None, autorizador_nombre="")
+    _pendiente(40, propuesta=p)
+    administra.post(f"{AUTORIZADORES}/agregar", data={"persona": "Julissa Gomez", "gerente": "LUIS PAZ - VENTAS"})
+    assert _recargar(40)[1]["correcciones"] == {"autorizador_codigo": "20", "gerente_de_autorizadores": True}
+
+
 def test_rechazar_empleado_nuevo_rechaza_sus_pendientes(app, entrar_como, validar):
     c = entrar_como(_con_nivel("administra", "jefa_teso"))
     p = _propuesta(autorizador_codigo=None, autorizador_nombre="", realizado_por="TALLER - Pedro Perez")
