@@ -1259,6 +1259,21 @@ def revisar_gerente_asignado(stod, emitir=None) -> list[int]:
     correcciones de quien valida (fecha, facturas quitadas, gerente elegido a mano): esas siguen con Aceptar. Un
     rearmado que falla se anota y no se reintenta. Devuelve los ids rearmados (sin commit)."""
     mapeo = Autorizador.query.all()
+    codigos: dict = {}
+
+    def codigo_del_panel(persona, id_empresa):
+        """Código en STOD del único gerente de ``persona`` en Autorizadores, o None."""
+        gerentes = {m.gerente for m in reglas.asignaciones_de(persona, mapeo)}
+        if len(gerentes) != 1 or not id_empresa:
+            return None
+        if id_empresa not in codigos:
+            try:
+                codigos[id_empresa] = stod.autorizadores(id_empresa)
+            except Exception:
+                codigos[id_empresa] = []
+        buscado = reglas.normal(next(iter(gerentes)))
+        return next((str(a["Autorizador"]) for a in codigos[id_empresa] if reglas.normal(a["Nombre"]) == buscado), None)
+
     rearmadas = []
     for s in Solicitud.query.filter(Solicitud.estado == "Aceptada", Solicitud.estado_contrasena == "PENDIENTE",
                                     Solicitud.propuesta.like('%"realizado_por"%')).all():
@@ -1267,8 +1282,13 @@ def revisar_gerente_asignado(stod, emitir=None) -> list[int]:
         validacion = reglas.json_cargar(s.validacion) or {}
         correcciones = validacion.get("correcciones") or {}
         if (not persona or not reglas.asignaciones_de(persona, mapeo) or validacion.get("rearmado_automatico")
-                or set(correcciones) - _CORRECCIONES_DE_AUTORIZADORES
-                or (correcciones.get("autorizador_codigo") and not correcciones.get("gerente_de_autorizadores"))):
+                or set(correcciones) - _CORRECCIONES_DE_AUTORIZADORES):
+            continue
+        # Un gerente ya puesto cuenta como de Autorizadores si lo marcó el panel o si es el mismo que la persona tiene
+        # allí (el panel lo ponía sin la marca, #7187); otro gerente lo eligió una persona: sigue con Aceptar
+        if (correcciones.get("autorizador_codigo") and not correcciones.get("gerente_de_autorizadores")
+                and str(correcciones["autorizador_codigo"]) != codigo_del_panel(
+                    persona, (p.get("encabezado") or {}).get("id_empresa"))):
             continue
         try:
             propuesta, nit = recalcular_propuesta(s, stod)
