@@ -221,6 +221,20 @@ def _nit_emisor_de_la_hoja(texto: str, nit_proveedor: str, pdf_path: str | None,
     return resultado
 
 
+_GUIONES_UNICODE = re.compile('[‐-―−]')
+_UUID_CON_GUION_SUAVE = re.compile('[0-9A-F]{8}­[0-9A-F]{4}­[0-9A-F]{4}­[0-9A-F]{4}­[0-9A-F]{12}',
+                                   re.IGNORECASE)
+
+
+def _guiones_normales(texto: str) -> str:
+    """Algunos PDF (Intcomex, #7185) separan los bloques de la autorización FEL con guiones suaves (U+00AD):
+    "DEB2E32A­E47B­4101…", y sin "-" la autorización no se reconoce. Fuera de una autorización el guion
+    suave solo marca dónde cortar una palabra ("Certi­ficación"): se quita para no partirla."""
+    texto = _GUIONES_UNICODE.sub('-', texto or '')
+    texto = _UUID_CON_GUION_SUAVE.sub(lambda m: m.group(0).replace('­', '-'), texto)
+    return texto.replace('­', '')
+
+
 def _juntar_letras_espaciadas(texto: str) -> str:
     """Algunos PDF (DIGIFACT, #7059) traen cada carácter separado por un espacio: "N Ú M E R O : 2 0 2 9 ...".
     Las tiradas de 8 o más caracteres sueltos se juntan; las palabras normales no se tocan."""
@@ -252,7 +266,8 @@ def _extract_pages_from_pdf(pdf_path: str, ilegibles: list | None = None) -> lis
             extracted_text = page.extract_text()
             
             # Limpiar texto base
-            text_limpio = _juntar_letras_espaciadas(" ".join(extracted_text.split())) if extracted_text else ""
+            text_limpio = (_juntar_letras_espaciadas(_guiones_normales(" ".join(extracted_text.split())))
+                           if extracted_text else "")
             
             # Si el texto digital es válido y abundante, lo usamos al instante.
             if len(text_limpio) > 100:
