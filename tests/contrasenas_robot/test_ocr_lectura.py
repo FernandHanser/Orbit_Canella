@@ -668,3 +668,24 @@ class TestCuidareFacturaConOtraOculta:
     def test_sin_fecha_en_alguna_no_se_elige(self):
         texto = self.FACTURA.replace("29/09/2021", "")
         assert ocr._fel_vigente_por_fecha(texto, ["3732228655", "2615232144"]) is None
+
+
+class TestConfusionesDelEscaneoEnLaAutorizacion:
+    """El escaneo confunde caracteres que sí son hexadecimales (B↔8, D↔0): la autorización leída da otro número.
+    Casos reales del 07/12/2026: #7239, #7137, #7167, #6007 y #6015."""
+
+    @pytest.mark.parametrize("autorizacion, numero", [
+        ("O6FEIOFE-BBD7-43FB-89E1-5D48082757C2", "3101115387"),   # #7239: B8D7 leído BBD7
+        ("1A2B3C4D-8006-4F60-89E1-5D48082757C2", "2366000992"),   # #7137: 8D06 leído 8006
+        ("1A2B3C4D-8389-4922-89E1-5D48082757C2", "2209958178"),   # #7167: 83B9 leído 8389
+        ("1A2B3C4D-CA80-4189-89E1-5D48082757C2", "3397403065"),   # #6007: 41B9 leído 4189
+    ])
+    def test_cuadra_al_corregir_la_confusion(self, autorizacion, numero):
+        texto = f"FACTURA No. {numero} Autorización: {autorizacion}"
+        assert ocr._numero_verificado_fel(texto, numero) is True
+        assert ocr._numero_segun_autorizacion(texto, numero) is None
+
+    def test_un_numero_realmente_distinto_sigue_alertando(self):
+        texto = "FACTURA No. 3101115388 Autorización: O6FEIOFE-BBD7-43FB-89E1-5D48082757C2"
+        assert ocr._numero_verificado_fel(texto, "3101115388") is False
+        assert ocr._numero_segun_autorizacion(texto, "3101115388") == 3151447035
