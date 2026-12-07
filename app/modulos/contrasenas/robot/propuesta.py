@@ -246,6 +246,11 @@ def armar_contrasena_propuesta(registro, metadata, datos_comprobante, stod, line
             leido = f" (se leyó '{f['nit_emisor_leido']}')" if f.get("nit_emisor_leido") else ""
             alerta("revisar", f"No se pudo confirmar que la factura {f.get('referencia')} sea del NIT {nit}{leido}; "
                               "verifique el emisor en el documento.", "nit", f.get("referencia"))
+        for d in f.get("fel_descartadas") or []:
+            # #7201: el PDF traía otra factura (una vieja escondida en su texto); se descartó con una razón clara
+            cuando = f" del {'/'.join(reversed(d['fecha'].split('-')))}" if d.get("fecha") else ""
+            alerta("info", f"El PDF de la factura {f.get('referencia')} trae además la factura {d['numero']}{cuando}; "
+                           f"se descartó ({d['razon']}).", "documentos", f.get("referencia"))
         if (f.get("documentos_fel") or 0) > 1:
             # #1304: una hoja con dos facturas FEL; el sistema toma una y la otra podría faltar en la contraseña
             alerta("revisar", f"La hoja de la factura {f.get('referencia')} trae {f['documentos_fel']} facturas FEL "

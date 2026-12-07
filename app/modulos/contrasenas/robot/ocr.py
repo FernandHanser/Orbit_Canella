@@ -1329,19 +1329,24 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
         # Hoja con varias facturas FEL (#7201: el PDF de CUIDARE trae en su texto otra factura de 2021): si la OC
         # adjunta nombra solo a una de ellas ("FAC. 2615232144" en Comentarios), esa es la factura del trámite
         fel_de_la_hoja = _numeros_de_autorizacion(texto_fac)
+        # Las otras facturas FEL de la hoja que se descartan con una razón clara: la propuesta solo informa
+        fel_descartadas = []
         if len(fel_de_la_hoja) > 1:
             nombradas = [n for n in fel_de_la_hoja if _ocs_que_nombran_factura(texto_por_oc, n, None)]
-            if len(nombradas) == 1 and nombradas[0] != ref:
-                log.info(f"  Número de factura {nombradas[0]} (la que nombra la OC) en lugar de {ref}: la hoja trae "
-                         f"{len(fel_de_la_hoja)} facturas FEL")
-                ref = nombradas[0]
+            elegida, razon = None, None
+            if len(nombradas) == 1:
+                elegida, razon = nombradas[0], "la OC nombra otra factura"
             elif not nombradas:
                 # Ninguna la nombra la OC: se descarta la factura certificada mucho antes que la otra
-                reciente = _fel_vigente_por_fecha(texto_fac, fel_de_la_hoja)
-                if reciente and reciente != ref:
-                    log.info(f"  Número de factura {reciente} (la certificada más reciente) en lugar de {ref}: la hoja "
-                             f"trae {len(fel_de_la_hoja)} facturas FEL")
-                    ref = reciente
+                elegida, razon = _fel_vigente_por_fecha(texto_fac, fel_de_la_hoja), "certificada mucho antes"
+            if elegida:
+                if elegida != ref:
+                    log.info(f"  Número de factura {elegida} en lugar de {ref} ({razon}): la hoja trae "
+                             f"{len(fel_de_la_hoja)} facturas FEL")
+                    ref = elegida
+                fechas = _fechas_de_autorizaciones(texto_fac)
+                fel_descartadas = [{"numero": n, "fecha": str(fechas[n]) if n in fechas else None, "razon": razon}
+                                   for n in fel_de_la_hoja if n != elegida]
         # NOTA: referencias_encontradas se actualiza DESPUÉS del Fix 1 (más abajo)
         
         # Extracción de Total Dinámica
@@ -1498,7 +1503,8 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
         # Número comprobado por su Número de Autorización FEL (dos lecturas que coinciden), documentos FEL distintos
         # de la hoja (dos: trae otra factura) y si se leyó alguna autorización (sin ella no se pudo comprobar)
         entrada["factura"]["numero_verificado"] = _numero_verificado_fel(texto_fac, ref)
-        entrada["factura"]["documentos_fel"] = len(_documentos_fel(texto_fac))
+        entrada["factura"]["documentos_fel"] = max(1, len(_documentos_fel(texto_fac)) - len(fel_descartadas))
+        entrada["factura"]["fel_descartadas"] = fel_descartadas
         entrada["factura"]["autorizacion_legible"] = _tiene_autorizacion_fel(texto_fac) or bool(
             _RE_SERIE_AUTORIZACION.search(texto_fac))
         # Cómo se emparejó con su OC: "monto" o "global" son vínculos débiles (la factura no nombra su OC)

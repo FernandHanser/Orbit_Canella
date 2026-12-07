@@ -614,6 +614,9 @@ class TestCuidareFacturaConOtraOculta:
         f = m["FacturasIndividuales"][0]
         assert m["NIT"] == "11009303-8"
         assert (f["referencia"], f["serie"], f["nit_emisor"]) == ("2615232144", "AE4A7DC8", "COINCIDE")
+        # La vieja se descartó con una razón clara: ya no cuenta como «2 facturas FEL» (solo se informa)
+        assert f["documentos_fel"] == 1 and f["fel_descartadas"] == [
+            {"numero": "3732228655", "fecha": "2021-09-29", "razon": "la OC nombra otra factura"}]
 
     def test_sin_que_la_oc_la_nombre_se_toma_la_certificada_mas_reciente(self, bd, monkeypatch):
         oc = self.OC.replace("//FAC. 2615232144 ", "")
@@ -621,6 +624,7 @@ class TestCuidareFacturaConOtraOculta:
         monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
         f = ocr.extract_metadata_from_documents(["C:/t/OC.pdf", "C:/t/FAC.pdf"])["FacturasIndividuales"][0]
         assert (f["referencia"], f["serie"]) == ("2615232144", "AE4A7DC8")
+        assert f["documentos_fel"] == 1 and f["fel_descartadas"][0]["razon"] == "certificada mucho antes"
 
     def test_fechas_de_cada_autorizacion(self):
         from datetime import date
