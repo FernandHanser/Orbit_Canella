@@ -386,3 +386,33 @@ def empleado_rechazar():
           "solas.", "success")
     return redirect(url_for("contrasenas.autorizadores", pestana="nuevos"))
 
+
+
+@bp.route("/solicitudes/<int:solicitud_id>/enviar-proveedor", methods=["POST"])
+def enviar_al_proveedor(solicitud_id: int):
+    """Envía (o reenvía) la contraseña grabada al proveedor con el mismo correo y PDF oficial que el envío
+    automático. Sirve cuando al generarla el proveedor no tenía correo en STOD: se registra allí y se pulsa este
+    botón. Los correos se vuelven a leer de STOD en este momento; qué sale lo decide el modo de notificaciones."""
+    if not puede_operar():
+        abort(403)
+    s = db.session.get(Solicitud, solicitud_id) or abort(404)
+    destino = redirect(url_for("contrasenas.detalle", solicitud_id=s.id, volver=request.form.get("volver") or None))
+    if s.estado_contrasena != "GENERADA":
+        flash("Solo se puede enviar una contraseña ya grabada en STOD.", "danger")
+        return destino
+    from .crystal import CrystalNoDisponible
+    from .robot.envio import enviar_contrasena_al_proveedor
+    try:
+        ruta = documentos.pdf_oficial(s, views.fuente_crystal)
+        stod = views.fuente_stod()
+        envio = enviar_contrasena_al_proveedor(s, stod, str(ruta), configuracion.leer_avisos(),
+                                               configuracion.leer().usuario_robot, origen=f"manual:{current_user.usuario_stod}")
+    except (CrystalNoDisponible, ConfiguracionIncompleta, StodNoDisponible) as exc:
+        flash(f"No se envió: {exc}", "danger")
+        return destino
+    db.session.commit()
+    resultado = envio.get("resultado") or ""
+    _evento("Contraseña enviada al proveedor (manual)", "envio_manual", s, resultado=resultado, para=envio.get("para"))
+    fallo = resultado.startswith(("Error", "Pendiente"))
+    flash(f"Contraseña {envio.get('contrasena')}: {resultado}", "danger" if fallo else "success")
+    return destino

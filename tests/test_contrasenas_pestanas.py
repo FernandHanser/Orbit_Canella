@@ -98,6 +98,8 @@ FORMULARIOS = [
     ("autorizadores/gerente/quitar", {"gerente": "NO EXISTE"}),
     ("autorizadores/empleado/rechazar", {}),
     ("autorizadores/excluidos/999999/quitar", {}),
+    ("solicitudes/999999/enviar-proveedor", {}),
+    ("solicitudes/1/enviar-proveedor", {"volver": "https://otro.sitio"}),
     ("cambiar-autorizador", {}),
     ("cambiar-autorizador", {"contrasena_id": "abc", "autorizador": "xyz"}),
     ("cambiar-autorizador", {"contrasena_id": "-1", "autorizador": "99999999999999999999"}),
