@@ -115,9 +115,13 @@
             <tfoot><tr><th colspan="2">Total</th><th class="text-end">{{ e.moneda or "" }} {{ "{:,.2f}".format(p.total) if p.total is number else (p.get("total") or "—") }}</th></tr></tfoot>
           </table>
         </div>
-        {% if p.get("alertas") or v.errores %}
+        {% if p.get("alertas") or v.errores or condicion_manual %}
           <div class="card-body border-top">
             <h4 class="mb-2">Alertas</h4>
+            {% if condicion_manual %}
+              <div class="mb-1"><span class="badge bg-azure-lt me-2">Información</span>Condición de pago
+                {{ condicion_manual|join(", ") }}: esta contraseña no se emite sola, se crea con Aceptar.</div>
+            {% endif %}
             {% for a in p.get("alertas") or [] %}
               {% set n = nivel_alerta(a) %}
               <div class="mb-1"><span class="badge bg-{{ n[1] }}-lt me-2">{{ n[0] }}</span>{{ a.mensaje or a.tipo }}
