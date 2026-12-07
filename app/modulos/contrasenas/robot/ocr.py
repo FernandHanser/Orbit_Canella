@@ -402,7 +402,8 @@ def _total_en_letras(texto: str) -> float | None:
 
 # NIT que aparecen en las facturas pero NO son del emisor: comprador (Canella) y certificadores FEL
 _NITS_NO_EMISOR = {"325619", "60010207", "98978802", "12521337", "774548",
-                   "16693949"}   # SAT, cuando certifica la factura ("Datos del certificador: SAT")
+                   "16693949",   # SAT, cuando certifica la factura ("Datos del certificador: SAT")
+                   "50510231"}   # MEGAPRINT: su NIT no siempre va junto a «Certificador» (CUIDARE, #7201)
 # Etiqueta del NIT: "NIT:", "Nit Emisor:", "NIT del Vendedor:", "NIT Proveedor:", "NITDPI:" (Cofiño)... (el OCR lee "Nlt Emlsor")
 _ETIQUETA_NIT = r'N[I1L]T(?:\s*(?:/|O\s)?\s*DP[I1L])?(?:\s*(?:DEL\s+)?(?:EM[I1L]SOR|VENDEDOR|PROVEEDOR))?\W{0,4}'
 
@@ -634,13 +635,21 @@ def _numero_de_autorizacion(texto: str) -> str | None:
     También vale escrito pegado a su propia serie ("7140976503F4B3E06", Accesorios Ilimitados/INFILE): si la serie
     empieza con un dígito, el número no queda suelto; número y serie salen de la misma autorización y se confirman.
     Delante puede ir la fecha ("2026-12-0319550877530C4FDC2A", #7080)."""
+    numeros = _numeros_de_autorizacion(texto)
+    return numeros[0] if numeros else None
+
+
+def _numeros_de_autorizacion(texto: str) -> list[str]:
+    """Todos los números de factura que dan las autorizaciones FEL de la página y que están escritos en ella, en
+    orden y sin repetir (ver _numero_de_autorizacion)."""
+    numeros = []
     for m in re.finditer(RE_AUTORIZACION_FEL, texto, re.IGNORECASE):
         numero = str(int(m.group(1) + m.group(2), 16))
         serie = m.group(0).split('-')[0][-8:]
-        if _escrito_en(texto, numero) or re.search(numero + re.escape(serie),
-                                                   texto, re.IGNORECASE):
-            return numero
-    return None
+        if numero not in numeros and (_escrito_en(texto, numero) or re.search(numero + re.escape(serie),
+                                                                              texto, re.IGNORECASE)):
+            numeros.append(numero)
+    return numeros
 
 
 def _moneda_factura(texto: str) -> str | None:
@@ -872,10 +881,11 @@ _SEPARADOR_NIT = r'[\s:;,.-]*'
 def _nit_proveedor_de_oc(texto_oc: str) -> str | None:
     """NIT del proveedor en la OC de Canella. Está en el bloque "Código de Proveedor ... NIT"; el del
     encabezado es el de Canella. Primero se busca en ese bloque y después cualquier "NIT" que no sea de Canella.
-    En OCs escaneadas el OCR puede leer el guion del dígito verificador como espacio ("NIT: 949026 4")."""
-    nits = (re.findall(r'C[oó]digo de Proveedor.{0,160}?NIT' + _SEPARADOR_NIT + r'([0-9]{4,12}(?:-|\s)?[0-9Kk])(?![0-9])',
+    En OCs escaneadas el OCR puede leer el guion del dígito verificador como espacio ("NIT: 949026 4"), y en las
+    digitales puede quedar un espacio antes del guion ("NIT: 11009303 -8", #7201)."""
+    nits = (re.findall(r'C[oó]digo de Proveedor.{0,160}?NIT' + _SEPARADOR_NIT + r'([0-9]{4,12}(?:\s?-\s?|\s)?[0-9Kk])(?![0-9])',
                        texto_oc, re.IGNORECASE)
-            + re.findall(r'NIT' + _SEPARADOR_NIT + r'([0-9]{4,12}-?[0-9Kk])', texto_oc, re.IGNORECASE))
+            + re.findall(r'NIT' + _SEPARADOR_NIT + r'([0-9]{4,12}(?:\s?-\s?)?[0-9Kk])', texto_oc, re.IGNORECASE))
     for nit in nits:
         nit_limpio = nit.upper().replace(' ', '')
         if not _es_nit_excluido(nit_limpio):
@@ -1021,7 +1031,8 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
 
     # Si no se encontró en la OC, buscar en todos los documentos como fallback
     if not nit_encontrado:
-        todos_los_nits = re.findall(r'NIT' + _SEPARADOR_NIT + r'([0-9]{4,12}-?[0-9Kk])', texto_total_limpio, re.IGNORECASE)
+        todos_los_nits = re.findall(r'NIT' + _SEPARADOR_NIT + r'([0-9]{4,12}(?:\s?-\s?)?[0-9Kk])', texto_total_limpio,
+                                    re.IGNORECASE)
         for nit in todos_los_nits:
             nit_limpio = nit.upper().replace(' ', '')
             if not _es_nit_excluido(nit_limpio):
@@ -1277,6 +1288,15 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
             # otro que una regla tomó antes (Polaris: "Número de referencia 32610151003" pegado a "Número")
             log.info(f"  Número de factura {numero_fel} (Número de Autorización FEL, escrito en la factura) en lugar de {ref}")
             ref = numero_fel
+        # Hoja con varias facturas FEL (#7201: el PDF de CUIDARE trae en su texto otra factura de 2021): si la OC
+        # adjunta nombra solo a una de ellas ("FAC. 2615232144" en Comentarios), esa es la factura del trámite
+        fel_de_la_hoja = _numeros_de_autorizacion(texto_fac)
+        if len(fel_de_la_hoja) > 1:
+            nombradas = [n for n in fel_de_la_hoja if _ocs_que_nombran_factura(texto_por_oc, n, None)]
+            if len(nombradas) == 1 and nombradas[0] != ref:
+                log.info(f"  Número de factura {nombradas[0]} (la que nombra la OC) en lugar de {ref}: la hoja trae "
+                         f"{len(fel_de_la_hoja)} facturas FEL")
+                ref = nombradas[0]
         # NOTA: referencias_encontradas se actualiza DESPUÉS del Fix 1 (más abajo)
         
         # Extracción de Total Dinámica
