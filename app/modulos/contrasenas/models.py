@@ -75,6 +75,23 @@ class Autorizador(db.Model):
     gerente = db.Column("autorizador_stod", db.Unicode(200), nullable=False)
 
 
+class PersonaExcluida(db.Model):
+    """Persona que hace OC pero no es de Tesorería: el robot rechaza sus solicitudes nuevas sin avisar al
+    proveedor, en vez de dejarlas en «Empleados nuevos por asignar» cada vez. Se compara el nombre exacto (sin
+    tildes ni mayúsculas) para no excluir a alguien de nombre parecido."""
+
+    __tablename__ = "CONTRASENAS_PERSONAS_EXCLUIDAS"
+    __table_args__ = (
+        db.PrimaryKeyConstraint("id", name="PK_CONTRASENAS_PERSONAS_EXCLUIDAS"),
+        db.UniqueConstraint("persona", name="UQ_CONTRASENAS_PERSONAS_EXCLUIDAS_persona"),
+    )
+
+    id = db.Column(db.Integer)
+    persona = db.Column(db.Unicode(100), nullable=False)
+    usuario = db.Column(db.Unicode(60))
+    fecha = db.Column(_FECHA, default=lambda: reglas.a_hora_local(datetime.now(timezone.utc).replace(tzinfo=None)))
+
+
 class CambioAutorizador(db.Model):
     """Historial de los cambios de autorizador hechos desde el módulo: STOD solo guarda el último."""
 

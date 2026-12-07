@@ -14,7 +14,7 @@ from app.core.permisos import solo_quien_administra
 from app.extensions import db
 
 from . import consulta, reglas, views
-from .models import Autorizador, Solicitud
+from .models import Autorizador, PersonaExcluida, Solicitud
 from .views import bp
 
 log = get_logger("contrasenas")
@@ -65,12 +65,30 @@ def autorizadores():
     pendientes = (Solicitud.query.filter(Solicitud.estado == "Aceptada",
                                          Solicitud.estado_contrasena.in_(("PENDIENTE", "ERROR")))
                   .order_by(Solicitud.id).all())
+    excluidas = PersonaExcluida.query.order_by(PersonaExcluida.persona).all()
     return render_template(
         "contrasenas/autorizadores.html", pestana="autorizadores", vista=request.args.get("pestana", "mapeo"),
         abrir=request.args.get("abrir"),
         agrupados=agrupados, gerentes=gerentes, buscar=buscar, total_gerentes=total_gerentes,
         no_en_stod={g for g in agrupados if gerentes and not reglas.gerente_valido(g, gerentes)},
-        nuevos=reglas.empleados_nuevos(pendientes, mapeo), sin_stod=not gerentes)
+        nuevos=reglas.empleados_nuevos(pendientes, mapeo, [p.persona for p in excluidas]), excluidas=excluidas,
+        sin_stod=not gerentes)
+
+
+@bp.route("/autorizadores/excluidos/<int:excluida_id>/quitar", methods=["POST"])
+@solo_quien_administra
+def excluida_quitar(excluida_id: int):
+    """La persona vuelve a entrar normal: sus próximas OC llegan a «Empleados nuevos por asignar». Lo ya rechazado
+    no cambia."""
+    p = db.session.get(PersonaExcluida, excluida_id)
+    if p:
+        persona = p.persona
+        db.session.delete(p)
+        db.session.commit()
+        log.info("Persona quitada de Excluidos", extra={"evento": "contrasenas.excluida.quitada",
+                                                        "datos": {"persona": persona}})
+        flash(f"{persona} ya no está en Excluidos: sus próximas OC entrarán normal.", "success")
+    return _volver("excluidos")
 
 
 @bp.route("/autorizadores/agregar", methods=["POST"])

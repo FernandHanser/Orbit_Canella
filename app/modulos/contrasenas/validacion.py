@@ -26,7 +26,7 @@ from app.core.permisos import puede_operar, solo_quien_administra
 from app.extensions import db
 
 from . import configuracion, consulta, documentos, reglas, views
-from .models import Autorizador, FacturaAcumulada, ProveedorTercero, Solicitud
+from .models import Autorizador, FacturaAcumulada, PersonaExcluida, ProveedorTercero, Solicitud
 from .configuracion import ConfiguracionIncompleta
 from .stod import StodNoDisponible
 from .stod_escritura import EscrituraBloqueada
@@ -364,18 +364,25 @@ def vista_previa(solicitud_id: int):
 @solo_quien_administra
 def empleado_rechazar():
     """Empleado nuevo cuyo gerente no es de la cartera de Tesorería: se rechazan sus solicitudes pendientes (sin
-    aviso al proveedor) y no se registra en Autorizadores."""
-    persona = (request.form.get("persona") or "").strip()
+    aviso al proveedor), no se registra en Autorizadores y queda en Excluidos para que el robot rechace las
+    próximas."""
+    persona = " ".join((request.form.get("persona") or "").split())[:100]
     ids = [int(i) for i in request.form.getlist("registros") if str(i).isdigit()]
     stod, mapeo, rechazadas = views.fuente_stod_o_nada(), Autorizador.query.all(), []
     for s in Solicitud.query.filter(Solicitud.id.in_(ids)).order_by(Solicitud.id).all() if ids else []:
         if s.estado_contrasena in EDITABLES and reglas.persona_sin_gerente(s.propuesta, mapeo) and rechazar_solicitud(
                 s, f"No es de Tesorería: el gerente de {persona} no está en la cartera.", stod):
             rechazadas.append(s.id)
+    nueva = bool(persona) and not any(reglas.normal_nombre(p.persona) == reglas.normal_nombre(persona)
+                                      for p in PersonaExcluida.query.all())
+    if nueva:
+        db.session.add(PersonaExcluida(persona=persona, usuario=current_user.usuario_stod))
     db.session.commit()
     log.info("Solicitudes de un empleado nuevo rechazadas", extra={"evento": "contrasenas.empleado.rechazado",
-                                                                    "datos": {"persona": persona, "solicitudes": rechazadas}})
+                                                                    "datos": {"persona": persona, "solicitudes": rechazadas,
+                                                                              "excluida": nueva}})
     flash(f"Se rechazaron {len(rechazadas)} solicitud(es) de {persona}: "
-          f"{', '.join(f'#{i}' for i in rechazadas) or 'ninguna'}.", "success")
+          f"{', '.join(f'#{i}' for i in rechazadas) or 'ninguna'}. Quedó en Excluidos: sus próximas OC se rechazarán "
+          "solas.", "success")
     return redirect(url_for("contrasenas.autorizadores", pestana="nuevos"))
 

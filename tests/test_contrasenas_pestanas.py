@@ -97,6 +97,7 @@ FORMULARIOS = [
     ("autorizadores/gerente/cambiar", {"anterior": "NO EXISTE", "nuevo": "TAMPOCO"}),
     ("autorizadores/gerente/quitar", {"gerente": "NO EXISTE"}),
     ("autorizadores/empleado/rechazar", {}),
+    ("autorizadores/excluidos/999999/quitar", {}),
     ("cambiar-autorizador", {}),
     ("cambiar-autorizador", {"contrasena_id": "abc", "autorizador": "xyz"}),
     ("cambiar-autorizador", {"contrasena_id": "-1", "autorizador": "99999999999999999999"}),
