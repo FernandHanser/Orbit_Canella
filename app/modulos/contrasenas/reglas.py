@@ -537,3 +537,32 @@ def parametros_stod(propuesta: dict, usuario: str) -> dict:
         "@usuario": usuario,
     } for l in propuesta["lineas"]]
     return {"p1": p1, "p2": p2}
+
+
+_RE_DEPARTAMENTO_OC = re.compile(
+    r'Departamento\s*[:;.]?\s*(.{2,80}?)\s*(?=OC\s*realizada|N[uú]mero\s+de\s+Identif|Fecha\s*:|Hora\s*:|C[oó]digo\s+de|$)',
+    re.IGNORECASE)
+
+
+def departamento_de_oc(texto: str) -> str | None:
+    """El «Departamento:» impreso en la OC de Canella ("TIENDAS HOME OFFICE"), o None."""
+    m = _RE_DEPARTAMENTO_OC.search(" ".join(str(texto or "").split()))
+    valor = m.group(1).strip(" -:;.") if m else ""
+    return valor or None
+
+
+def gerente_por_departamento(departamento: str | None, tabla, gerentes) -> str | None:
+    """De ``gerentes`` (los de quien hizo la OC), el que la tabla Departamento → Gerente asigna a ``departamento``.
+    Tolera letras mal escritas o mal leídas ("PERIFERCOS"): se toma el departamento más parecido si se parece al
+    menos en un 85 % y no empata con otro. None si no hay uno claro o si su gerente no es de esa persona."""
+    from difflib import SequenceMatcher
+    buscado = normal(departamento)
+    if not buscado or not gerentes:
+        return None
+    puntajes = sorted(((SequenceMatcher(None, buscado, normal(d.departamento)).ratio(), d) for d in tabla),
+                      key=lambda p: -p[0])
+    if not puntajes or puntajes[0][0] < 0.85 or (len(puntajes) > 1 and puntajes[1][0] == puntajes[0][0]
+                                                  and normal(puntajes[1][1].gerente) != normal(puntajes[0][1].gerente)):
+        return None
+    elegido = normal(puntajes[0][1].gerente)
+    return next((g for g in gerentes if normal(g) == elegido), None)

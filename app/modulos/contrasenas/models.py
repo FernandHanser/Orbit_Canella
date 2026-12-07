@@ -92,6 +92,25 @@ class PersonaExcluida(db.Model):
     fecha = db.Column(_FECHA, default=lambda: reglas.a_hora_local(datetime.now(timezone.utc).replace(tzinfo=None)))
 
 
+class DepartamentoGerente(db.Model):
+    """Gerente que autoriza las OC de un departamento (el «Departamento:» impreso en la OC). Solo se usa cuando quien
+    hizo la OC tiene varios gerentes en Autorizadores y ese gerente es uno de ellos. Se registra a mano o se aprende
+    al aceptar una contraseña de esa persona (``origen``)."""
+
+    __tablename__ = "CONTRASENAS_GERENTE_POR_DEPARTAMENTO"
+    __table_args__ = (
+        db.PrimaryKeyConstraint("id", name="PK_CONTRASENAS_GERENTE_POR_DEPARTAMENTO"),
+        db.UniqueConstraint("departamento", name="UQ_CONTRASENAS_GERENTE_POR_DEPARTAMENTO_departamento"),
+    )
+
+    id = db.Column(db.Integer)
+    departamento = db.Column(db.Unicode(150), nullable=False)
+    gerente = db.Column(db.Unicode(200), nullable=False)
+    origen = db.Column(db.Unicode(20), nullable=False, default="manual")   # manual | aprendido
+    usuario = db.Column(db.Unicode(60))
+    fecha = db.Column(_FECHA, default=lambda: reglas.a_hora_local(datetime.now(timezone.utc).replace(tzinfo=None)))
+
+
 class CambioAutorizador(db.Model):
     """Historial de los cambios de autorizador hechos desde el módulo: STOD solo guarda el último."""
 

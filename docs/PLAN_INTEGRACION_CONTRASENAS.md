@@ -402,3 +402,13 @@ si ya salió), para quien opera: vuelve a leer los correos de STOD en ese moment
 oficial de siempre, según `CONTRASENAS_NOTIFICACIONES_MODO`. Cada intento queda en `envios_proveedor` con
 `origen: manual:<usuario>`. Pruebas: `test_enviar_al_proveedor_busca_el_correo_en_stod_al_pulsar`,
 `test_enviar_al_proveedor_solo_con_la_contrasena_grabada` y `test_quien_supervisa_no_envia_al_proveedor`.
+
+**Gerente por departamento (07/12/2026).** Para quien tiene varios gerentes en Autorizadores (Ingrid Velásquez,
+Taller Yamaha, Isuzu), el robot elige el gerente por el nombre del gerente en la OC, por su unidad y, si nada de eso
+decide, por el «Departamento:» impreso en la OC según `CONTRASENAS_GERENTE_POR_DEPARTAMENTO` (migración
+`d8f1b3c5a702`, con TIENDAS HOME OFFICE → Jose Miguel Garcia - VENTAS RETAIL y CANON PERIFERICOS Y DJI → Jorge
+Muralles - DIST. CANON). Tolera letras distintas (85 % de parecido, sin empates) y solo usa un gerente que sea de
+esa persona. Si la OC queda dudosa, al aceptarla se aprende «departamento → gerente elegido» (no cambia lo ya
+registrado). La pestaña «Departamentos» de Autorizadores los lista con su origen (registrado o aprendido) y permite
+registrar, cambiar y quitar. Pruebas: `TestPersonaConVariosGerentes`, `test_aceptar_aprende_el_gerente_del_departamento`
+y `test_departamentos_se_registran_cambian_y_quitan`.

@@ -288,6 +288,10 @@ def armar_contrasena_propuesta(registro, metadata, datos_comprobante, stod, line
             dudosos = {g for oc, gerentes in (metadata.get("GerentesPosiblesPorOC") or {}).items() if oc in ocs
                        for g in gerentes}
             if dudosos:
+                # Al aceptar, el gerente elegido queda para estos departamentos (Departamento → Gerente)
+                departamentos = sorted({d for oc, d in (metadata.get("DepartamentoPorOC") or {}).items() if oc in ocs})
+                if departamentos:
+                    encabezado["aprender_departamento"] = {"departamentos": departamentos, "gerentes": sorted(dudosos)}
                 alerta("revisar", f"Quien hizo la OC tiene {len(dudosos)} gerentes autorizadores en el panel "
                                   f"({'; '.join(sorted(dudosos))}) y la OC no indica cuál. Se propuso "
                                   f"{registro.get('autorizador')}: confírmelo o elija otro.", "autorizador")

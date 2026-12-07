@@ -18,7 +18,8 @@ from app.core.logs import buscar_logs
 from app.extensions import db
 from app.modulos.contrasenas import configuracion, consulta, documentos, reglas, views
 from app.modulos.contrasenas.stod import StodNoDisponible, StodPruebas
-from app.modulos.contrasenas.models import (AnulacionContrasena, Autorizador, CambioAutorizador, PersonaExcluida,
+from app.modulos.contrasenas.models import (AnulacionContrasena, Autorizador, CambioAutorizador, DepartamentoGerente,
+                                           PersonaExcluida,
                                            ProveedorTercero,
                                            Solicitud)
 from app.modulos.contrasenas.stod_escritura import EscrituraBloqueada
@@ -1166,6 +1167,32 @@ def test_al_asignar_un_gerente_las_solicitudes_que_lo_esperaban_lo_reciben(app, 
     assert json.loads(db.session.get(Solicitud, 5).validacion)["correcciones"]["autorizador_codigo"] == "20"
 
 
+def test_departamentos_se_registran_cambian_y_quitan(app, administra):
+    r = administra.post(f"{AUTORIZADORES}/departamentos/agregar", data={"departamento": " tiendas  home office ",
+                                                                        "gerente": "LUIS PAZ - VENTAS"},
+                        follow_redirects=True).get_data(as_text=True)
+    assert "irán a LUIS PAZ - VENTAS" in r
+    d = DepartamentoGerente.query.one()
+    assert (d.departamento, d.gerente, d.origen) == ("TIENDAS HOME OFFICE", "LUIS PAZ - VENTAS", "manual")
+    assert "ya está registrado" in administra.post(f"{AUTORIZADORES}/departamentos/agregar", data={
+        "departamento": "Tiendas Home Office", "gerente": "ANA LOPEZ - COMPRAS"}, follow_redirects=True).get_data(as_text=True)
+    assert "no es un autorizador activo" in administra.post(f"{AUTORIZADORES}/departamentos/agregar", data={
+        "departamento": "OTRO", "gerente": "NADIE"}, follow_redirects=True).get_data(as_text=True)
+    html = administra.get(f"{AUTORIZADORES}?pestana=departamentos").get_data(as_text=True)
+    assert "TIENDAS HOME OFFICE" in html and "Registrado" in html
+    administra.post(f"{AUTORIZADORES}/departamentos/{d.id}/editar", data={"gerente": "ANA LOPEZ - COMPRAS"})
+    db.session.expire_all()
+    assert DepartamentoGerente.query.one().gerente == "ANA LOPEZ - COMPRAS"
+    administra.post(f"{AUTORIZADORES}/departamentos/{d.id}/quitar")
+    assert DepartamentoGerente.query.count() == 0
+
+
+@pytest.mark.parametrize("ruta", ["departamentos/agregar", "departamentos/1/editar", "departamentos/1/quitar"])
+def test_departamentos_son_solo_para_quien_administra(app, entrar_como, ruta):
+    c = entrar_como(_con_nivel("opera"))
+    assert c.post(f"{AUTORIZADORES}/{ruta}", data={"departamento": "X", "gerente": "Y"}).status_code == 403
+
+
 def test_empleados_nuevos_agrupa_variantes_y_sugiere_gerente(app, administra):
     def pendiente(ident, realizado_por, sugerido=None):
         e = {"id_empresa": 1, "realizado_por": realizado_por}
@@ -1960,6 +1987,29 @@ def test_vista_previa_es_un_pdf_con_los_datos_corregidos(app, opera, validar):
     from pypdf import PdfReader
     texto = PdfReader(io.BytesIO(r.data)).pages[0].extract_text()
     assert "VISTA PREVIA" in texto and "A-928661614" in texto and "A-928661615" not in texto and "Q1,120.00" in texto
+
+
+_APRENDER = {"departamentos": ["TIENDAS HOME OFFICE"], "gerentes": ["ANA LOPEZ - COMPRAS", "LUIS PAZ - VENTAS"]}
+
+
+def test_aceptar_aprende_el_gerente_del_departamento(app, opera, validar):
+    url = _pendiente(propuesta=_propuesta(aprender_departamento=_APRENDER))
+    _accion(opera, url, "aceptar")
+    assert [(d.departamento, d.gerente, d.origen, d.usuario) for d in DepartamentoGerente.query.all()] == [
+        ("TIENDAS HOME OFFICE", "ANA LOPEZ - COMPRAS", "aprendido", "valida")]
+
+
+def test_aceptar_no_cambia_un_departamento_ya_registrado(app, opera, validar):
+    db.session.add(DepartamentoGerente(departamento="Tiendas Home Office", gerente="LUIS PAZ - VENTAS"))
+    db.session.commit()
+    _accion(opera, _pendiente(propuesta=_propuesta(aprender_departamento=_APRENDER)), "aceptar")
+    assert [(d.departamento, d.gerente) for d in DepartamentoGerente.query.all()] == [("Tiendas Home Office",
+                                                                                         "LUIS PAZ - VENTAS")]
+
+
+def test_aceptar_sin_varios_gerentes_no_aprende(app, opera, validar):
+    _accion(opera, _pendiente(), "aceptar")
+    assert DepartamentoGerente.query.count() == 0
 
 
 def test_rechazar_empleado_nuevo_rechaza_sus_pendientes(app, entrar_como, validar):

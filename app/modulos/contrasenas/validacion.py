@@ -26,7 +26,8 @@ from app.core.permisos import puede_operar, solo_quien_administra
 from app.extensions import db
 
 from . import configuracion, consulta, documentos, reglas, views
-from .models import Autorizador, FacturaAcumulada, PersonaExcluida, ProveedorTercero, Solicitud
+from .models import (Autorizador, DepartamentoGerente, FacturaAcumulada, PersonaExcluida, ProveedorTercero,
+                     Solicitud)
 from .configuracion import ConfiguracionIncompleta
 from .stod import StodNoDisponible
 from .stod_escritura import EscrituraBloqueada
@@ -137,6 +138,24 @@ def _corregir(s: Solicitud, stod) -> None:
         flash("Cambios aplicados. Revise la vista previa antes de aceptar.", "success")
 
 
+def _aprender_departamento(s: Solicitud, vigente: dict) -> None:
+    """Quien hizo la OC tiene varios gerentes y la OC no decía cuál: el gerente con que se acepta queda para el
+    departamento de esa OC (Departamento → Gerente), así la próxima vez el robot lo elige solo. No cambia lo que
+    ya estaba registrado. Sin commit: va con la aceptación."""
+    aprender = ((reglas.json_cargar(s.propuesta) or {}).get("encabezado") or {}).get("aprender_departamento") or {}
+    elegido = reglas.normal(((vigente or {}).get("encabezado") or {}).get("autorizador_nombre"))
+    gerente = next((g for g in aprender.get("gerentes") or [] if reglas.normal(g) == elegido), None)
+    if not gerente:
+        return
+    registrados = {reglas.normal(d.departamento) for d in DepartamentoGerente.query.all()}
+    nuevos = [d for d in aprender.get("departamentos") or [] if reglas.normal(d) not in registrados]
+    for departamento in nuevos:
+        db.session.add(DepartamentoGerente(departamento=departamento[:150], gerente=gerente, origen="aprendido",
+                                           usuario=current_user.usuario_stod))
+    if nuevos:
+        _evento("Gerente aprendido por departamento", "departamento_aprendido", s, gerente=gerente, departamentos=nuevos)
+
+
 def _aceptar(s: Solicitud, stod) -> None:
     _recordar_gerente(s, stod)
     validacion = reglas.json_cargar(s.validacion) or {}
@@ -163,6 +182,7 @@ def _aceptar(s: Solicitud, stod) -> None:
         db.session.rollback()
         flash("Esta solicitud ya la estaba validando otra persona.", "danger")
         return
+    _aprender_departamento(s, vigente)
     if not config.grabar:
         _guardar(s, validacion)
         db.session.commit()

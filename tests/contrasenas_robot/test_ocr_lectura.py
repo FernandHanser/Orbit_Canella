@@ -426,6 +426,36 @@ class TestPersonaConVariosGerentes:
         assert ocr.elegir_gerente(ocr.gerentes_de_persona(texto, "Ingrid Velasquez", self.MAPEO), texto) == \
             ("Jorge Muralles - DIST. CANON", True)
 
+    DEPARTAMENTOS = [SimpleNamespace(departamento="TIENDAS HOME OFFICE", gerente="Jose Miguel Garcia - VENTAS RETAIL"),
+                     SimpleNamespace(departamento="CANON PERIFERICOS Y DJI", gerente="Jorge Muralles - DIST. CANON"),
+                     SimpleNamespace(departamento="TALLER YAMAHA", gerente="OTRO GERENTE - TALLER")]
+
+    @pytest.mark.parametrize("departamento, gerente", [
+        ("TIENDAS HOME OFFICE", "Jose Miguel Garcia - VENTAS RETAIL"),
+        ("CANON PERIFERICOS Y DJI", "Jorge Muralles - DIST. CANON"),
+        ("TIENDAS HOME OFICE", "Jose Miguel Garcia - VENTAS RETAIL"),          # una letra de menos
+        ("CAN0N PERIFERCOS Y DJl", "Jorge Muralles - DIST. CANON"),            # letras mal leídas
+        ("tiendas home office", "Jose Miguel Garcia - VENTAS RETAIL"),
+    ])
+    def test_elige_por_la_tabla_de_departamentos(self, departamento, gerente):
+        texto = (f"Fecha:12/1/2026 Hora:10:45:35 Numero de Identificacion:1107- Departamento: {departamento} "
+                 "OC realizada por: CANON - DIS - Ingrid Velasquez")
+        gerentes = ocr.gerentes_de_persona(texto, "CANON - DIS - Ingrid Velasquez", self.MAPEO)
+        assert ocr.elegir_gerente(gerentes, texto, self.DEPARTAMENTOS) == (gerente, False)
+
+    def test_departamento_desconocido_o_de_otro_gerente_queda_dudoso(self):
+        for departamento in ("BODEGA CENTRAL", "TALLER YAMAHA"):   # el de TALLER no es gerente de Ingrid
+            texto = f"Departamento: {departamento} OC realizada por: Ingrid Velasquez"
+            gerentes = ocr.gerentes_de_persona(texto, "Ingrid Velasquez", self.MAPEO)
+            assert ocr.elegir_gerente(gerentes, texto, self.DEPARTAMENTOS)[1] is True
+
+    def test_lee_el_departamento_de_la_oc(self):
+        from app.modulos.contrasenas import reglas
+        assert reglas.departamento_de_oc("Numero de Identificacion:1105- Departamento: CANON PERIFERICOS Y DJI "
+                                         "OC realizada por: CANON - DIS") == "CANON PERIFERICOS Y DJI"
+        assert reglas.departamento_de_oc("Departamento : YAMAHA DISTRIBUIDORES ZONA 4 OC realizada por : X") ==             "YAMAHA DISTRIBUIDORES ZONA 4"
+        assert reglas.departamento_de_oc("sin ese campo") is None
+
     def test_un_solo_gerente_no_es_dudoso(self):
         assert ocr.elegir_gerente(["JUAN PEREZ - COMPRAS"], "") == ("JUAN PEREZ - COMPRAS", False)
 

@@ -8,13 +8,14 @@ pide el nivel *Administra* y cada cambio queda en el log.
 from __future__ import annotations
 
 from flask import flash, redirect, render_template, request, url_for
+from flask_login import current_user
 
 from app.core.logs import get_logger
 from app.core.permisos import solo_quien_administra
 from app.extensions import db
 
 from . import consulta, reglas, views
-from .models import Autorizador, PersonaExcluida, Solicitud
+from .models import Autorizador, DepartamentoGerente, PersonaExcluida, Solicitud
 from .views import bp
 
 log = get_logger("contrasenas")
@@ -72,6 +73,7 @@ def autorizadores():
         agrupados=agrupados, gerentes=gerentes, buscar=buscar, total_gerentes=total_gerentes,
         no_en_stod={g for g in agrupados if gerentes and not reglas.gerente_valido(g, gerentes)},
         nuevos=reglas.empleados_nuevos(pendientes, mapeo, [p.persona for p in excluidas]), excluidas=excluidas,
+        departamentos=DepartamentoGerente.query.order_by(DepartamentoGerente.departamento).all(),
         sin_stod=not gerentes)
 
 
@@ -189,3 +191,58 @@ def gerente_quitar():
                                            "datos": {"gerente": gerente, "personas": personas}})
         flash(f"Se quitó a {gerente} y a sus {len(personas)} persona(s).", "success")
     return _volver()
+
+
+@bp.route("/autorizadores/departamentos/agregar", methods=["POST"])
+@solo_quien_administra
+def departamento_agregar():
+    """Gerente de las OC de un departamento, para quien tiene varios gerentes (ver reglas.gerente_por_departamento)."""
+    stod = views.fuente_stod_o_nada()
+    gerentes = consulta.gerentes_stod(stod) if stod else []
+    departamento = " ".join((request.form.get("departamento") or "").split()).upper()[:150]
+    gerente = _gerente(request.form.get("gerente"), gerentes)
+    if not departamento or not gerente:
+        if not departamento:
+            flash("Escriba el departamento como aparece en la OC.", "danger")
+        return _volver("departamentos")
+    if any(reglas.normal(d.departamento) == reglas.normal(departamento) for d in DepartamentoGerente.query.all()):
+        flash(f"El departamento {departamento} ya está registrado: cambie su gerente en la lista.", "danger")
+        return _volver("departamentos")
+    db.session.add(DepartamentoGerente(departamento=departamento, gerente=gerente, origen="manual",
+                                       usuario=current_user.usuario_stod))
+    db.session.commit()
+    log.info("Departamento registrado", extra={"evento": "contrasenas.departamento.agregado",
+                                               "datos": {"departamento": departamento, "gerente": gerente}})
+    flash(f"Las OC de {departamento} irán a {gerente} cuando quien las hizo tenga varios gerentes.", "success")
+    return _volver("departamentos")
+
+
+@bp.route("/autorizadores/departamentos/<int:departamento_id>/editar", methods=["POST"])
+@solo_quien_administra
+def departamento_editar(departamento_id: int):
+    d = db.session.get(DepartamentoGerente, departamento_id)
+    if not d:
+        return _volver("departamentos")
+    stod = views.fuente_stod_o_nada()
+    gerente = _gerente(request.form.get("gerente"), consulta.gerentes_stod(stod) if stod else [], actual=d.gerente)
+    if gerente and gerente != d.gerente:
+        antes, d.gerente, d.origen, d.usuario = d.gerente, gerente, "manual", current_user.usuario_stod
+        db.session.commit()
+        log.info("Gerente de departamento cambiado", extra={"evento": "contrasenas.departamento.modificado",
+                                                            "datos": {"departamento": d.departamento, "antes": antes,
+                                                                      "despues": gerente}})
+        flash(f"{d.departamento}: ahora {gerente}.", "success")
+    return _volver("departamentos")
+
+
+@bp.route("/autorizadores/departamentos/<int:departamento_id>/quitar", methods=["POST"])
+@solo_quien_administra
+def departamento_quitar(departamento_id: int):
+    d = db.session.get(DepartamentoGerente, departamento_id)
+    if d:
+        datos = {"departamento": d.departamento, "gerente": d.gerente}
+        db.session.delete(d)
+        db.session.commit()
+        log.info("Departamento quitado", extra={"evento": "contrasenas.departamento.quitado", "datos": datos})
+        flash(f"Se quitó {datos['departamento']}: sus OC volverán a pedir que se confirme el gerente.", "success")
+    return _volver("departamentos")
