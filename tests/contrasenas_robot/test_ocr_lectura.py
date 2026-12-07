@@ -614,3 +614,23 @@ class TestCuidareFacturaConOtraOculta:
         f = m["FacturasIndividuales"][0]
         assert m["NIT"] == "11009303-8"
         assert (f["referencia"], f["serie"], f["nit_emisor"]) == ("2615232144", "AE4A7DC8", "COINCIDE")
+
+    def test_sin_que_la_oc_la_nombre_se_toma_la_certificada_mas_reciente(self, bd, monkeypatch):
+        oc = self.OC.replace("//FAC. 2615232144 ", "")
+        paginas = {"OC.pdf": [oc], "FAC.pdf": [self.FACTURA]}
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
+        f = ocr.extract_metadata_from_documents(["C:/t/OC.pdf", "C:/t/FAC.pdf"])["FacturasIndividuales"][0]
+        assert (f["referencia"], f["serie"]) == ("2615232144", "AE4A7DC8")
+
+    def test_fechas_de_cada_autorizacion(self):
+        from datetime import date
+        assert ocr._fechas_de_autorizaciones(self.FACTURA) == {"3732228655": date(2021, 9, 29),
+                                                                "2615232144": date(2026, 12, 3)}
+
+    def test_dos_facturas_de_fechas_cercanas_no_se_tocan(self):
+        texto = (self.FACTURA.replace("29/09/2021", "01/12/2026"))
+        assert ocr._fel_vigente_por_fecha(texto, ["3732228655", "2615232144"]) is None
+
+    def test_sin_fecha_en_alguna_no_se_elige(self):
+        texto = self.FACTURA.replace("29/09/2021", "")
+        assert ocr._fel_vigente_por_fecha(texto, ["3732228655", "2615232144"]) is None
