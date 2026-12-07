@@ -557,3 +557,23 @@ class TestRechazosPorLectura:
         assert ocr._total_estructurado(texto) == (3196.0, 3196.0)
         # Con el subtotal mal leído se reconoce por el IVA del 12 %
         assert ocr._total_estructurado('Sub Total Sin IVA GTQ 2,853"57 IVA TOTAL GTQ 3,196.00342.43') == (3196.0, 3196.0)
+
+
+class TestGuionesUnicode:
+    """#7185 (Intcomex): la autorización FEL viene con guiones suaves (U+00AD) y no se reconocía."""
+
+    TEXTO = ("FACTURA CAMBIARIA Serie: DEB2E32A No.: 3833282817 Fecha Certificación: 04/12/2026 "
+             "No. Autorización: DEB2E32A\u00adE47B\u00ad4101\u00ad99A1\u00adB0985822BC64 FEL Documento Tributario")
+
+    def test_la_autorizacion_con_guiones_suaves_da_el_numero(self):
+        assert ocr._numero_de_autorizacion(ocr._guiones_normales(self.TEXTO)) == "3833282817"
+
+    def test_sin_normalizar_no_se_reconocia(self):
+        assert ocr._numero_de_autorizacion(self.TEXTO) is None
+
+    def test_el_guion_suave_dentro_de_una_palabra_se_quita(self):
+        assert ocr._guiones_normales("Certi\u00adficación Autoriza\u00adción") == "Certificación Autorización"
+
+    def test_otros_guiones_unicode_pasan_a_guion(self):
+        texto = "No. Autorización: DEB2E32A\u2010E47B\u20134101\u201499A1\u2212B0985822BC64 No. 3833282817"
+        assert ocr._numero_de_autorizacion(ocr._guiones_normales(texto)) == "3833282817"
