@@ -522,6 +522,23 @@ def _leer_serie_dte(texto: str, numero: str | None = None) -> tuple:
     return serie, _es_serie_fel(serie) and numero_confirmado
 
 
+_CONFUSIONES_HEX = {"B": "8", "8": "B", "D": "0", "0": "D"}
+
+
+def _cuadra_con_confusiones(bloques: str, digitos: str) -> bool:
+    """True si los bloques 2 y 3 de la autorización dan ``digitos`` al corregir lo que el escaneo confunde entre
+    caracteres que sí son hexadecimales (B↔8, D↔0): #7239 leyó «BBD7-43FB» en una factura que dice «B8D7-43FB» =
+    3101115387, el número impreso. Las letras imposibles (G, I, O, S) ya las corrige _corregir_serie."""
+    from itertools import product
+    if not digitos or len(digitos) > 10:
+        return False
+    objetivo = int(digitos)
+    opciones = [(c, _CONFUSIONES_HEX[c]) if c in _CONFUSIONES_HEX else (c,) for c in bloques.upper()]
+    if sum(len(o) > 1 for o in opciones) > 8:
+        return False
+    return any(int("".join(v), 16) == objetivo for v in product(*opciones))
+
+
 def _numero_segun_autorizacion(texto: str, numero: str | None) -> int | None:
     """Número de factura que da el Número de Autorización FEL de la página (bloques 2 y 3 en hexadecimal), solo
     cuando NO coincide con `numero`; None si coincide o si no hay un Número de Autorización legible.
@@ -537,6 +554,8 @@ def _numero_segun_autorizacion(texto: str, numero: str | None) -> int | None:
         return None
     if any(n == int(digitos) or (len(digitos) > 10 and digitos.endswith(str(n))) for n in numeros):
         return None
+    if any(_cuadra_con_confusiones(f"{n:08X}", digitos) for n in numeros):
+        return None
     return numeros[0]
 
 
@@ -551,7 +570,8 @@ def _numero_verificado_fel(texto: str, numero: str | None) -> bool:
         bloques = _corregir_serie(a.group(2) + a.group(3))
         if re.fullmatch(r'[0-9A-F]{8}', bloques):
             n = int(bloques, 16)
-            if n == int(digitos) or (len(digitos) > 10 and digitos.endswith(str(n))):
+            if (n == int(digitos) or (len(digitos) > 10 and digitos.endswith(str(n)))
+                    or _cuadra_con_confusiones(bloques, digitos)):
                 return True
     return False
 
