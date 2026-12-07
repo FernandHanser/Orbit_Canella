@@ -356,6 +356,12 @@ class TestNitProveedorDeOc:
     def test_guion_leido_como_espacio(self):
         assert ocr._nit_proveedor_de_oc("Código de Proveedor: P1 Nombre: X NIT: 949026 4 Direccion") == "9490264"
 
+    def test_espacio_antes_del_guion(self):
+        # #7201: la OC digital trae "NIT: 11009303 -8"; se tomaba 11009303 y STOD no encontraba al proveedor
+        texto = "Código de Proveedor : P006261 NIT: 11009303 -8Nombre :INVERSIONES LEMORA, SOCIEDAD ANÓNIMA"
+        assert ocr._nit_proveedor_de_oc(texto) == "11009303-8"
+        assert ocr._nit_proveedor_de_oc("Código de Proveedor: P1 NIT: 11009303 - 8 Nombre") == "11009303-8"
+
     def test_solo_nit_de_canella(self):
         assert ocr._nit_proveedor_de_oc("Canella, S.A. NIT: 32561-9 PBX") is None
 
@@ -577,3 +583,34 @@ class TestGuionesUnicode:
     def test_otros_guiones_unicode_pasan_a_guion(self):
         texto = "No. Autorización: DEB2E32A\u2010E47B\u20134101\u201499A1\u2212B0985822BC64 No. 3833282817"
         assert ocr._numero_de_autorizacion(ocr._guiones_normales(texto)) == "3833282817"
+
+
+class TestCuidareFacturaConOtraOculta:
+    """#7201: la OC trae "NIT: 11009303 -8" y el PDF de la factura (CUIDARE, certificada por MEGAPRINT) trae en su
+    texto otra factura de 2021. Se leía NIT 11009303, la factura vieja y el NIT del certificador como emisor."""
+    OC = ("Canella, S.A. NIT: 32561-9 PBX: 2338-5900 OC realizada por : COMPRAS YAMAHA - Nicolle Orden de compra "
+          "número : 42017731 Código de Proveedor : P006261 NIT: 11009303 -8Nombre :INVERSIONES LEMORA, SOCIEDAD "
+          "ANÓNIMA Sub Total Sin IVA IVA TOTAL 10,000.00 1,200.00 11,200.00 Comentarios: SERVICIO DE AMBULANCIA "
+          "//FAC. 2615232144 Autorizado.")
+    FACTURA = ("Fecha : TOTAL: Serie: No.: CERTIFICADOR TOTAL EN LETRAS : NIT: Nombre: NIT: Servicio de Enfermería "
+               "1.00 400.00 0.00 400.00 42.86 INV 09175B22F4 3732228655 CF Paciente CUATROCIENTOS QUETZALES CON "
+               "00/100Q.400.00 175B22F4-DE75-4A2F-88F6-F122C9551258 MEGAPRINT, S.A. NIT: 50510231Inversiones Lemora "
+               "S.A. No. AUTORIZACIÓN: 29/09/2021 Sujeto a retención definitiva ISR110093038 Traslado de Ambulancia "
+               "1.00 11,200.00 0.00 11,200.00 1,200.00 INV 12AE4A7DC8 2615232144 325619 CANELLA, S.A. ONCE MIL "
+               "DOSCIENTOS QUETZALES CON 00/100Q.11,200.00 AE4A7DC8-9BE1-4690-8CF1-308274313192 MEGAPRINT, S.A. "
+               "NIT: 50510231INVERSIONES LEMORA, SOCIEDAD ANONIMA No. AUTORIZACIÓN: 03/12/2026 Sujeto a pagos "
+               "trimestrales ISR110093038FACTURA")
+
+    def test_todas_las_autorizaciones_confirmadas_de_la_hoja(self):
+        assert ocr._numeros_de_autorizacion(self.FACTURA) == ["3732228655", "2615232144"]
+
+    def test_megaprint_no_es_el_emisor(self):
+        assert ocr._verificar_nit_emisor(self.FACTURA, "11009303-8") == ("COINCIDE", "110093038")
+
+    def test_se_toma_la_factura_que_nombra_la_oc(self, bd, monkeypatch):
+        paginas = {"OC.pdf": [self.OC], "FAC.pdf": [self.FACTURA]}
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
+        m = ocr.extract_metadata_from_documents(["C:/t/OC.pdf", "C:/t/FAC.pdf"])
+        f = m["FacturasIndividuales"][0]
+        assert m["NIT"] == "11009303-8"
+        assert (f["referencia"], f["serie"], f["nit_emisor"]) == ("2615232144", "AE4A7DC8", "COINCIDE")
