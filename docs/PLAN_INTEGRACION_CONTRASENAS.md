@@ -393,3 +393,12 @@ gerente. El nombre se compara exacto, sin tildes ni mayúsculas: "Pedro Perez" n
 pestaña «Excluidos» de Autorizadores las lista con quién y cuándo, y «Quitar» la devuelve al flujo normal; lo ya
 rechazado no cambia. Pruebas: `test_robot_rechaza_las_solicitudes_nuevas_de_excluidos`,
 `test_persona_excluida_compara_el_nombre_exacto` y `test_excluidos_se_ven_y_se_quitan`.
+
+**Enviar al proveedor (07/12/2026).** STOD toma el correo del proveedor de su tabla «Mantenimiento de Proveedores»
+(`CPRO_ContrasenasProveedores*`, procedimiento `CPRO_ObtenerCorreoProveedor`), no de SAP; ORBIT hace lo mismo. Si al
+generar la contraseña el proveedor no estaba allí, queda «Pendiente de entrega». En el detalle de una contraseña
+GENERADA, la fila «Contraseña al proveedor» muestra el último envío y el botón «Enviar al proveedor» (o «Reenviar»
+si ya salió), para quien opera: vuelve a leer los correos de STOD en ese momento y envía el mismo correo con el PDF
+oficial de siempre, según `CONTRASENAS_NOTIFICACIONES_MODO`. Cada intento queda en `envios_proveedor` con
+`origen: manual:<usuario>`. Pruebas: `test_enviar_al_proveedor_busca_el_correo_en_stod_al_pulsar`,
+`test_enviar_al_proveedor_solo_con_la_contrasena_grabada` y `test_quien_supervisa_no_envia_al_proveedor`.

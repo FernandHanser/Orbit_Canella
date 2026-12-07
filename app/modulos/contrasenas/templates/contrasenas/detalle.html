@@ -48,6 +48,24 @@
           {% endif %}
           <dt class="col-5">Ubicación</dt><dd class="col-7 small text-break">{{ s.carpeta or "—" }}</dd>
           <dt class="col-5">Aviso al proveedor</dt><dd class="col-7">{{ s.notificacion or "—" }}</dd>
+          {% if s.estado_contrasena == "GENERADA" %}
+            {% set envio = (validacion or {}).get("envio_proveedor") or {} %}
+            <dt class="col-5">Contraseña al proveedor</dt>
+            <dd class="col-7">
+              <div class="small">{{ envio.resultado or "No se ha enviado" }}{% if envio.fecha %} · {{ envio.fecha|replace("T", " ") }}{% endif %}</div>
+              {% if puede_operar() %}
+              {% set ya_enviada = envio.resultado and not envio.resultado.startswith(("Error", "Pendiente", "Solo log")) %}
+              <form method="post" action="{{ url_for('contrasenas.enviar_al_proveedor', solicitud_id=s.id) }}" class="mt-1"
+                    data-confirmar-titulo="¿{{ 'Reenviar' if ya_enviada else 'Enviar' }} la contraseña al proveedor?"
+                    data-confirmar="Se busca el correo del proveedor en STOD y se envía la contraseña oficial con el formato de siempre.{{ ' Ya se le había enviado.' if ya_enviada }}"
+                    data-confirmar-boton="Sí, {{ 'reenviar' if ya_enviada else 'enviar' }}" data-cargando>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="volver" value="{{ volver }}">
+                <button type="submit" class="btn btn-sm"><i class="ti ti-send me-1"></i>{{ "Reenviar" if ya_enviada else "Enviar" }} al proveedor</button>
+              </form>
+              {% endif %}
+            </dd>
+          {% endif %}
           <dt class="col-5">Correo movido</dt><dd class="col-7">{{ s.correo_movido or "—" }}</dd>
         </dl>
       </div>

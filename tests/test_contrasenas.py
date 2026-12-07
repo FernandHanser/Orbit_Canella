@@ -2180,6 +2180,40 @@ def test_aceptar_con_grabacion_genera_el_pdf_oficial_en_la_carpeta(app, opera, v
     assert "Contraseña oficial" in opera.get(url).get_data(as_text=True)
 
 
+def test_enviar_al_proveedor_busca_el_correo_en_stod_al_pulsar(app, opera, validar, con_crystal, tmp_path, monkeypatch):
+    monkeypatch.setenv("CONTRASENAS_NOTIFICACIONES_MODO", "log")
+    monkeypatch.delenv("CONTRASENAS_ENVIAR_CONTRASENA_PROVEEDOR", raising=False)
+    validar.grabar = True
+    url = _pendiente()
+    db.session.get(Solicitud, 40).carpeta = str(tmp_path)
+    db.session.commit()
+    _accion(opera, url, "aceptar")
+    correos = []
+    validar.stod.datos_correo_proveedor = lambda *a: {"nombre": "PROVEEDOR", "correos": list(correos)}
+    validar.stod.correo_usuario_stod = lambda usuario: None
+    assert "Enviar al proveedor" in opera.get(url).get_data(as_text=True)
+    html = opera.post(f"{url}/enviar-proveedor", follow_redirects=True).get_data(as_text=True)
+    assert "Pendiente de entrega: el proveedor no tiene correo registrado en STOD" in html
+    correos.append("pagos@proveedor.test")      # se registró en STOD: el botón lo vuelve a buscar
+    html = opera.post(f"{url}/enviar-proveedor", follow_redirects=True).get_data(as_text=True)
+    assert "Solo log: no se envió" in html
+    envios = _recargar(40)[1]["envios_proveedor"]
+    assert [e["para"][:1] for e in envios] == [[], ["pagos@proveedor.test"]]
+    assert envios[-1]["origen"] == "manual:valida" and list(tmp_path.glob("Correo_Contrasena_STOD_*.eml"))
+
+
+def test_enviar_al_proveedor_solo_con_la_contrasena_grabada(app, opera, validar):
+    url = _pendiente()
+    assert "Solo se puede enviar" in opera.post(f"{url}/enviar-proveedor", follow_redirects=True).get_data(as_text=True)
+
+
+def test_quien_supervisa_no_envia_al_proveedor(app, entrar_como, validar):
+    c = entrar_como(_con_nivel("supervisa", "mira"))
+    url = _pendiente(estado_contrasena="GENERADA", validacion={"stod": {"contrasena": 1, "serie": "A", "numero": 1}})
+    assert "al proveedor</button>" not in c.get(url).get_data(as_text=True)
+    assert c.post(f"{url}/enviar-proveedor").status_code == 403
+
+
 def test_si_crystal_falla_la_contrasena_queda_generada_con_aviso(app, opera, validar, con_crystal):
     validar.grabar, con_crystal.error = True, "Falta el runtime de Crystal."
     html = _accion(opera, _pendiente(), "aceptar")
