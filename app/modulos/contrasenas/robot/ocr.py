@@ -639,6 +639,44 @@ def _numero_de_autorizacion(texto: str) -> str | None:
     return numeros[0] if numeros else None
 
 
+_RE_FECHA_FEL = re.compile(r'(?<![0-9])(?:([0-9]{2})/([0-9]{2})/([0-9]{4})|([0-9]{4})-([0-9]{2})-([0-9]{2}))(?![0-9])')
+
+
+def _fechas_de_autorizaciones(texto: str) -> dict:
+    """{número de factura: fecha de certificación} de las autorizaciones FEL confirmadas de la hoja. La fecha es la
+    más cercana a la autorización (antes o después, a menos de 250 caracteres), en dd/mm/aaaa o aaaa-mm-dd."""
+    from datetime import date
+    fechas = []
+    for f in _RE_FECHA_FEL.finditer(texto or ''):
+        try:
+            d = (date(int(f.group(3)), int(f.group(2)), int(f.group(1))) if f.group(1)
+                 else date(int(f.group(4)), int(f.group(5)), int(f.group(6))))
+        except ValueError:
+            continue
+        fechas.append((f.start(), d))
+    confirmados = set(_numeros_de_autorizacion(texto))
+    resultado = {}
+    for m in re.finditer(RE_AUTORIZACION_FEL, texto or '', re.IGNORECASE):
+        numero = str(int(m.group(1) + m.group(2), 16))
+        cercanas = [(min(abs(pos - m.start()), abs(pos - m.end())), d) for pos, d in fechas]
+        cercanas = [c for c in cercanas if c[0] <= 250]
+        if numero in confirmados and numero not in resultado and cercanas:
+            resultado[numero] = min(cercanas, key=lambda c: c[0])[1]
+    return resultado
+
+
+def _fel_vigente_por_fecha(texto: str, numeros: list[str]) -> str | None:
+    """De varias facturas FEL en la hoja, la única certificada a menos de 90 días de la más reciente; las demás son
+    viejas (#7201: un PDF de 2026 armado sobre uno de 2021 conservaba la factura vieja en su texto). None si falta
+    alguna fecha o si queda más de una: dos facturas legítimas de fechas cercanas no se tocan."""
+    fechas = _fechas_de_autorizaciones(texto)
+    if len(numeros) < 2 or any(n not in fechas for n in numeros):
+        return None
+    reciente = max(fechas[n] for n in numeros)
+    vigentes = [n for n in numeros if (reciente - fechas[n]).days <= 90]
+    return vigentes[0] if len(vigentes) == 1 else None
+
+
 def _numeros_de_autorizacion(texto: str) -> list[str]:
     """Todos los números de factura que dan las autorizaciones FEL de la página y que están escritos en ella, en
     orden y sin repetir (ver _numero_de_autorizacion)."""
@@ -1297,6 +1335,13 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
                 log.info(f"  Número de factura {nombradas[0]} (la que nombra la OC) en lugar de {ref}: la hoja trae "
                          f"{len(fel_de_la_hoja)} facturas FEL")
                 ref = nombradas[0]
+            elif not nombradas:
+                # Ninguna la nombra la OC: se descarta la factura certificada mucho antes que la otra
+                reciente = _fel_vigente_por_fecha(texto_fac, fel_de_la_hoja)
+                if reciente and reciente != ref:
+                    log.info(f"  Número de factura {reciente} (la certificada más reciente) en lugar de {ref}: la hoja "
+                             f"trae {len(fel_de_la_hoja)} facturas FEL")
+                    ref = reciente
         # NOTA: referencias_encontradas se actualiza DESPUÉS del Fix 1 (más abajo)
         
         # Extracción de Total Dinámica
