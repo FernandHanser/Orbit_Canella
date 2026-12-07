@@ -2061,6 +2061,17 @@ def test_asignar_en_autorizadores_marca_que_lo_puso_el_panel(app, administra):
     assert _recargar(40)[1]["correcciones"] == {"autorizador_codigo": "20", "gerente_de_autorizadores": True}
 
 
+def test_alerta_de_condicion_que_se_crea_con_aceptar(app, opera, validar):
+    p = _propuesta(condiciones_ocs=[["42017333", "8 días"]])
+    html = opera.get(_pendiente(40, propuesta=p)).get_data(as_text=True)
+    assert ("Condición de pago OC 42017333: 8 días: esta contraseña no se emite sola, se crea con Aceptar."
+            in " ".join(html.split()))
+    p30 = _propuesta(condiciones_ocs=[["42017333", "30 dias"]])
+    assert "no se emite sola" not in opera.get(_pendiente(41, propuesta=p30)).get_data(as_text=True)
+    generada = _pendiente(42, propuesta=p, estado_contrasena="GENERADA", validacion={"stod": {"contrasena": 1}})
+    assert "no se emite sola" not in opera.get(generada).get_data(as_text=True)
+
+
 def test_rechazar_empleado_nuevo_rechaza_sus_pendientes(app, entrar_como, validar):
     c = entrar_como(_con_nivel("administra", "jefa_teso"))
     p = _propuesta(autorizador_codigo=None, autorizador_nombre="", realizado_por="TALLER - Pedro Perez")

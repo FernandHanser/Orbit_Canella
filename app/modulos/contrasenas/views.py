@@ -84,6 +84,8 @@ def detalle(solicitud_id: int):
         gerente=consulta.gerente_del_detalle(s, fuente_stod),
         fecha=reglas.fecha_legible, v=consulta.datos_del_detalle(s, propuesta, validacion, fuente_stod_o_nada),
         archivos=archivos,
+        # CONTADO u 8 días: nunca se emite sola. Se calcula al mostrar, así lo ven también las ya guardadas
+        condicion_manual=reglas.condiciones_manuales(propuesta) if s.estado_contrasena in ("PENDIENTE", "ERROR") else [],
         volver=reglas.volver_seguro(request.args.get("volver"), inicio_modulo, inicio_modulo))
 
 @bp.route("/control-correos")
