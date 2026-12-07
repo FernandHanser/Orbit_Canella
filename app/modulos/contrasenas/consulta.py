@@ -276,6 +276,8 @@ def gerente_a_pendientes(stod: FuenteStod, mapeo) -> list[int]:
         if not codigo:
             continue
         correcciones["autorizador_codigo"] = str(codigo)
+        # Lo puso Autorizadores, no quien valida: el robot puede rearmar la propuesta y emitirla (correo.py)
+        correcciones["gerente_de_autorizadores"] = True
         validacion["correcciones"] = correcciones
         s.validacion = json.dumps(validacion, ensure_ascii=False, default=str)
         actualizadas.append(s.id)
