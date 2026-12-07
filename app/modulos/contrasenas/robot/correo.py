@@ -1249,54 +1249,6 @@ def _proveedor_segun_sap(metadata, facturas):
                        f"{nombre} (NIT {nit_sap}), confirmado con el NIT emisor de la factura."}
 
 
-_CORRECCIONES_DE_AUTORIZADORES = {"autorizador_codigo", "gerente_de_autorizadores", "revisado"}
-
-
-def revisar_gerente_asignado(stod, emitir=None) -> list[int]:
-    """Solicitudes pendientes que llegaron sin gerente en Autorizadores (lo tomó del historial de STOD, de su unidad
-    o falta elegirlo) cuando quien hizo la OC ya está registrado allí: se rearma la propuesta con el gerente del panel
-    y, con ``emitir``, se crea la contraseña si califica, igual que si el correo llegara ahora. No toca las que tienen
-    correcciones de quien valida (fecha, facturas quitadas, gerente elegido a mano): esas siguen con Aceptar. Un
-    rearmado que falla se anota y no se reintenta. Devuelve los ids rearmados (sin commit)."""
-    mapeo = Autorizador.query.all()
-    rearmadas = []
-    for s in Solicitud.query.filter(Solicitud.estado == "Aceptada", Solicitud.estado_contrasena == "PENDIENTE",
-                                    Solicitud.propuesta.like('%"realizado_por"%')).all():
-        p = reglas.json_cargar(s.propuesta) or {}
-        persona = (p.get("encabezado") or {}).get("realizado_por")
-        validacion = reglas.json_cargar(s.validacion) or {}
-        correcciones = validacion.get("correcciones") or {}
-        if (not persona or not reglas.asignaciones_de(persona, mapeo) or validacion.get("rearmado_automatico")
-                or set(correcciones) - _CORRECCIONES_DE_AUTORIZADORES
-                or (correcciones.get("autorizador_codigo") and not correcciones.get("gerente_de_autorizadores"))):
-            continue
-        try:
-            propuesta, nit = recalcular_propuesta(s, stod)
-        except Exception as e:
-            validacion["rearmado_automatico"] = {"fecha": _ahora_local().isoformat(timespec="seconds"), "error": str(e)[:300]}
-            s.validacion = json.dumps(validacion, ensure_ascii=False, default=str)
-            log.warning(f"#{s.id}: {persona} ya tiene gerente en Autorizadores, pero no se pudo rearmar la propuesta: {e}")
-            continue
-        if (propuesta.get("encabezado") or {}).get("realizado_por") or (nit and nit != s.nit):
-            # Sigue sin gerente del panel (varios gerentes sin pista) o cambió el NIT: lo resuelve quien valida
-            validacion["rearmado_automatico"] = {"fecha": _ahora_local().isoformat(timespec="seconds"),
-                                                 "error": "no se resolvió solo"}
-            s.validacion = json.dumps(validacion, ensure_ascii=False, default=str)
-            continue
-        validacion["correcciones"] = {}
-        validacion["rearmado_automatico"] = {"fecha": _ahora_local().isoformat(timespec="seconds"),
-                                             "motivo": f"{persona} ya tiene gerente en Autorizadores",
-                                             "estado_anterior": p.get("estado")}
-        s.propuesta = json.dumps(propuesta, ensure_ascii=False, default=str)
-        s.validacion = json.dumps(validacion, ensure_ascii=False, default=str)
-        db.session.flush()
-        rearmadas.append(s.id)
-        log.info(f"👤 #{s.id}: {persona} ya tiene gerente en Autorizadores; propuesta rearmada ({propuesta.get('estado')})")
-        if emitir:
-            log.info(f"⚙️ Emisión automática de #{s.id}: {emitir(s)}")
-    return rearmadas
-
-
 def recalcular_propuesta(log_entry, stod):
     """Vuelve a leer los PDF guardados (OC-* y FAC-*) de un registro aceptado y arma de nuevo su contraseña
     propuesta con las reglas actuales del robot (OCR, SAP y STOD, solo lectura). No toca el buzón ni el backlog:

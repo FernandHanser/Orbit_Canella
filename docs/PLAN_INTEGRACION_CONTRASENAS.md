@@ -412,12 +412,3 @@ esa persona. Si la OC queda dudosa, al aceptarla se aprende «departamento → g
 registrado). La pestaña «Departamentos» de Autorizadores los lista con su origen (registrado o aprendido) y permite
 registrar, cambiar y quitar. Pruebas: `TestPersonaConVariosGerentes`, `test_aceptar_aprende_el_gerente_del_departamento`
 y `test_departamentos_se_registran_cambian_y_quitan`.
-
-**Gerente asignado después de llegar el correo (07/12/2026).** Al asignar a una persona en Autorizadores, sus
-solicitudes pendientes reciben el gerente marcado `gerente_de_autorizadores` (no es una corrección de quien valida).
-En cada corrida de `revisar_buzon`, el robot busca las pendientes cuya persona («realizado_por») ya está en
-Autorizadores y sin correcciones de una persona, rearma la propuesta con el gerente del panel y, si califica para
-emisión automática, crea la contraseña como si el correo llegara entonces. Un rearmado que falla queda anotado en
-`rearmado_automatico` y no se reintenta. Las de CONTADO u 8 días siguen con Aceptar. Pruebas:
-`test_robot_rearma_y_emite_cuando_ya_tiene_gerente_en_autorizadores`, `test_robot_no_reintenta_un_rearmado_que_fallo`
-y `test_asignar_en_autorizadores_marca_que_lo_puso_el_panel`.

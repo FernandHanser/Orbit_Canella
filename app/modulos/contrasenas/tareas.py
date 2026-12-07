@@ -31,10 +31,7 @@ def revisar_buzon(ctx) -> dict:
     correo.configurar(config, configuracion.leer_avisos())
     lote = int(ctx.parametros.get("lote") or config.lote)
     conteo = correo.revisar_buzon(fuente_buzon(config), stod, _emitir(stod, config), lote)
-    # Quien ya tiene gerente en Autorizadores: sus pendientes se rearman y, si califican, se emiten solas
-    conteo["rearmadas"] = correo.revisar_gerente_asignado(stod, _emitir(stod, config))
-    if not (conteo["procesados"] or conteo["ignorados"] or conteo["con_error"] or conteo["movidos"]
-            or conteo["rearmadas"]):
+    if not (conteo["procesados"] or conteo["ignorados"] or conteo["con_error"] or conteo["movidos"]):
         ctx.estado = "sin_cambios"
     elif conteo["con_error"]:
         ctx.estado = "advertencia"
