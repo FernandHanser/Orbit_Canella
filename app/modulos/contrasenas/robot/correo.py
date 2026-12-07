@@ -27,7 +27,7 @@ from app.extensions import db
 
 from .. import reglas
 from ..configuracion import ConfiguracionAvisos, ConfiguracionRobot
-from ..models import Autorizador, CorreoProcesado, ProveedorTercero, Solicitud
+from ..models import Autorizador, CorreoProcesado, FacturaAcumulada, PersonaExcluida, ProveedorTercero, Solicitud
 from .ocr import extract_metadata_from_documents
 
 log = get_logger("contrasenas")
@@ -807,6 +807,7 @@ def _procesar_un_correo(msg, buzon, stod, emitir=None) -> bool:
         )
         db.session.add(r["log"])
     db.session.flush()
+    _rechazar_excluidas([r["log"] for r in registros])
 
     # Emisión automática: solo las solicitudes que se acaban de crear
     if emitir:
@@ -836,6 +837,30 @@ def _procesar_un_correo(msg, buzon, stod, emitir=None) -> bool:
     except OSError:
         pass
     return True
+
+
+def _rechazar_excluidas(solicitudes) -> list[int]:
+    """Las solicitudes nuevas de quien está en Excluidos (no es de Tesorería) quedan rechazadas y sus facturas
+    liberadas, igual que con el botón «Rechazar: no es de Tesorería». El proveedor no recibe aviso: el registro
+    sigue «Aceptada» para el aviso, que solo sale de los rechazos que el proveedor puede corregir."""
+    pendientes = [s for s in solicitudes if s.estado_contrasena == "PENDIENTE"]
+    excluidas = [p.persona for p in PersonaExcluida.query.all()] if pendientes else []
+    if not excluidas:
+        return []
+    mapeo, rechazadas = Autorizador.query.all(), []
+    for s in pendientes:
+        persona = reglas.persona_excluida(s.propuesta, mapeo, excluidas)
+        if not persona:
+            continue
+        refs = [l.get("referencia") for l in (reglas.json_cargar(s.propuesta) or {}).get("lineas", []) if l.get("referencia")]
+        if refs:
+            FacturaAcumulada.query.filter(FacturaAcumulada.nit_proveedor == s.nit,
+                                          FacturaAcumulada.numero_factura.in_(refs)).delete(synchronize_session=False)
+        s.estado, s.estado_contrasena = "Rechazada", "RECHAZADA"
+        s.motivo = f"No es de Tesorería: {persona} está en Excluidos (Autorizadores)."[:255]
+        rechazadas.append(s.id)
+        log.info(f"🚫 #{s.id} rechazada: {persona} está en Excluidos (no es de Tesorería).")
+    return rechazadas
 
 
 def _separar_por_proveedor(metadata, facturas):

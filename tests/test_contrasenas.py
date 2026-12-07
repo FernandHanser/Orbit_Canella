@@ -18,7 +18,8 @@ from app.core.logs import buscar_logs
 from app.extensions import db
 from app.modulos.contrasenas import configuracion, consulta, documentos, reglas, views
 from app.modulos.contrasenas.stod import StodNoDisponible, StodPruebas
-from app.modulos.contrasenas.models import (AnulacionContrasena, Autorizador, CambioAutorizador, ProveedorTercero,
+from app.modulos.contrasenas.models import (AnulacionContrasena, Autorizador, CambioAutorizador, PersonaExcluida,
+                                           ProveedorTercero,
                                            Solicitud)
 from app.modulos.contrasenas.stod_escritura import EscrituraBloqueada
 
@@ -1968,8 +1969,66 @@ def test_rechazar_empleado_nuevo_rechaza_sus_pendientes(app, entrar_como, valida
     _pendiente(41, propuesta=p, estado_contrasena="GENERADA")
     html = c.post(f"{INICIO}autorizadores/empleado/rechazar", data={"persona": "Pedro Perez", "registros": ["40", "41"]},
                   follow_redirects=True).get_data(as_text=True)
-    assert "Se rechazaron 1 solicitud(es) de Pedro Perez: #40" in html
+    assert "Se rechazaron 1 solicitud(es) de Pedro Perez: #40" in html and "Quedó en Excluidos" in html
     assert _recargar(40)[0].estado_contrasena == "RECHAZADA" and _recargar(41)[0].estado_contrasena == "GENERADA"
+    assert [(p.persona, p.usuario) for p in PersonaExcluida.query.all()] == [("Pedro Perez", "jefa_teso")]
+    # Rechazarla otra vez no la duplica
+    c.post(f"{INICIO}autorizadores/empleado/rechazar", data={"persona": "pedro  PÉREZ", "registros": []})
+    assert PersonaExcluida.query.count() == 1
+
+
+def test_excluidos_se_ven_y_se_quitan(app, entrar_como, validar):
+    c = entrar_como(_con_nivel("administra", "jefa_teso"))
+    _pendiente(40, propuesta=_propuesta(autorizador_codigo=None, autorizador_nombre="", realizado_por="TALLER - Pedro Perez"))
+    db.session.add(PersonaExcluida(persona="Pedro Perez", usuario="jefa_teso"))
+    db.session.commit()
+    assert "Pedro Perez" not in c.get(f"{INICIO}autorizadores?pestana=nuevos").get_data(as_text=True)
+    html = c.get(f"{INICIO}autorizadores?pestana=excluidos").get_data(as_text=True)
+    assert "Pedro Perez" in html and "jefa_teso" in html
+    p = PersonaExcluida.query.one()
+    html = c.post(f"{INICIO}autorizadores/excluidos/{p.id}/quitar", follow_redirects=True).get_data(as_text=True)
+    assert "ya no está en Excluidos" in html and PersonaExcluida.query.count() == 0
+    assert "Pedro Perez" in c.get(f"{INICIO}autorizadores?pestana=nuevos").get_data(as_text=True)
+
+
+def test_quitar_excluido_es_solo_para_quien_administra(app, opera, validar):
+    db.session.add(PersonaExcluida(persona="Pedro Perez"))
+    db.session.commit()
+    assert opera.post(f"{INICIO}autorizadores/excluidos/{PersonaExcluida.query.one().id}/quitar").status_code == 403
+    assert PersonaExcluida.query.count() == 1
+
+
+@pytest.mark.parametrize("realizado_por, excluida", [
+    ("TALLER - Pedro Perez", "Pedro Perez"),
+    ("ADMIN - Pedro Pérez - pperez @ejemplo .test", "Pedro Perez"),
+    ("PEDRO PEREZ", "Pedro Perez"),
+    ("TALLER - Pedro Perez Lopez", None),     # nombre parecido: no se excluye
+    ("TALLER - Juan Perez", None),
+])
+def test_persona_excluida_compara_el_nombre_exacto(realizado_por, excluida):
+    p = json.dumps({"encabezado": {"realizado_por": realizado_por}})
+    assert reglas.persona_excluida(p, [], ["Pedro Perez"]) == excluida
+
+
+def test_robot_rechaza_las_solicitudes_nuevas_de_excluidos(app):
+    from app.modulos.contrasenas.robot import correo
+    sin_gerente = dict(autorizador_codigo=None, autorizador_nombre="")
+    _pendiente(40, propuesta=_propuesta(realizado_por="TALLER - Pedro Perez", **sin_gerente))
+    _pendiente(41, propuesta=_propuesta(realizado_por="TALLER - Ana Ruiz", **sin_gerente))
+    refs = [l["referencia"] for l in PENDIENTE["lineas"]]
+    db.session.add_all([FacturaAcumulada(id_transaccion=f"5596357-9_{r}", nit_proveedor="5596357-9", numero_factura=r,
+                                         monto_esperado=1, monto_pendiente=0, estado="COMPLETA") for r in refs])
+    db.session.commit()
+    solicitudes = [db.session.get(Solicitud, 40), db.session.get(Solicitud, 41)]
+    assert correo._rechazar_excluidas(solicitudes) == []      # sin Excluidos no cambia nada
+    db.session.add(PersonaExcluida(persona="Pedro Perez"))
+    db.session.commit()
+    assert correo._rechazar_excluidas(solicitudes) == [40]
+    db.session.commit()
+    s40, s41 = _recargar(40)[0], _recargar(41)[0]
+    assert (s40.estado, s40.estado_contrasena) == ("Rechazada", "RECHAZADA") and "No es de Tesorería" in s40.motivo
+    assert (s41.estado, s41.estado_contrasena) == ("Aceptada", "PENDIENTE")
+    assert FacturaAcumulada.query.count() == 0   # sus facturas quedan libres para reenviarlas
 
 
 # ================================================================ PDF con los formatos Crystal de STOD

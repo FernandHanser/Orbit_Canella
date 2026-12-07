@@ -384,3 +384,12 @@ está activo se conserva y se marca «(no activo en STOD)». Sin respuesta de ST
 **Rechazar sin motivo (04/12/2026).** En «Validar», Rechazar es solo un botón con su confirmación: no pide motivo.
 La solicitud queda con «Rechazada al validar.» y en su validación quedan quién y cuándo. Prueba:
 `test_rechazar_sin_motivo_y_libera_solo_sus_facturas`.
+
+**Excluidos: no son de Tesorería (07/12/2026).** «Rechazar: no es de Tesorería» (Empleados nuevos por asignar), además
+de rechazar las solicitudes pendientes de la persona, la guarda en `CONTRASENAS_PERSONAS_EXCLUIDAS` (migración
+`c6d4e2a8f913`). El robot rechaza solas las solicitudes nuevas de las OC que esa persona hizo: libera sus facturas
+y no avisa al proveedor. Si el correo trae OC de otras personas, esas siguen normal, porque el robot ya separa por
+gerente. El nombre se compara exacto, sin tildes ni mayúsculas: "Pedro Perez" no excluye a "Pedro Perez Lopez". La
+pestaña «Excluidos» de Autorizadores las lista con quién y cuándo, y «Quitar» la devuelve al flujo normal; lo ya
+rechazado no cambia. Pruebas: `test_robot_rechaza_las_solicitudes_nuevas_de_excluidos`,
+`test_persona_excluida_compara_el_nombre_exacto` y `test_excluidos_se_ven_y_se_quitan`.

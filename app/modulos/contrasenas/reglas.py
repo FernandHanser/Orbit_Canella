@@ -393,7 +393,17 @@ def persona_sin_gerente(propuesta_texto, mapeo) -> str | None:
     return persona
 
 
-def empleados_nuevos(solicitudes, mapeo) -> list[dict]:
+def persona_excluida(propuesta_texto, mapeo, excluidas) -> str | None:
+    """El nombre en Excluidos de quien hizo la OC, o ``None``. Nombre exacto, sin tildes ni mayúsculas: "Ursula
+    Morales" excluye "ADMIN - Ursula Morales - umorales@…", pero no "Ursula Morales Pérez"."""
+    persona = persona_sin_gerente(propuesta_texto, mapeo)
+    if not persona:
+        return None
+    buscado = normal_nombre(nombre_empleado(persona))
+    return next((e for e in excluidas if normal_nombre(e) == buscado), None)
+
+
+def empleados_nuevos(solicitudes, mapeo, excluidas=()) -> list[dict]:
     """Quienes hicieron las OC de solicitudes pendientes y no están en Autorizadores, agrupados por nombre, con el
     gerente que sugirió el historial de STOD o su unidad. Junta las variantes de la misma persona."""
     from collections import Counter
@@ -401,7 +411,7 @@ def empleados_nuevos(solicitudes, mapeo) -> list[dict]:
     grupos: dict[str, dict] = {}
     for s in solicitudes:
         persona = persona_sin_gerente(s.propuesta, mapeo)
-        if not persona:
+        if not persona or persona_excluida(s.propuesta, mapeo, excluidas):
             continue
         e = (json_cargar(s.propuesta) or {}).get("encabezado") or {}
         nombre = nombre_empleado(persona)

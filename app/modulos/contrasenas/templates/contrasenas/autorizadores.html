@@ -37,14 +37,46 @@
 {% endif %}
 
 <ul class="nav nav-pills mb-3">
-  <li class="nav-item"><a class="nav-link{% if vista != 'nuevos' %} active{% endif %}" href="{{ url_for('contrasenas.autorizadores') }}"
-      {% if vista != 'nuevos' %}aria-current="page"{% endif %}>Personas por gerente</a></li>
+  <li class="nav-item"><a class="nav-link{% if vista not in ('nuevos', 'excluidos') %} active{% endif %}" href="{{ url_for('contrasenas.autorizadores') }}"
+      {% if vista not in ('nuevos', 'excluidos') %}aria-current="page"{% endif %}>Personas por gerente</a></li>
   <li class="nav-item"><a class="nav-link{% if vista == 'nuevos' %} active{% endif %}" href="{{ url_for('contrasenas.autorizadores', pestana='nuevos') }}"
       {% if vista == 'nuevos' %}aria-current="page"{% endif %}>Empleados nuevos por asignar
       {% if nuevos %}<span class="badge bg-yellow-lt ms-1">{{ nuevos|length }}</span>{% endif %}</a></li>
+  <li class="nav-item"><a class="nav-link{% if vista == 'excluidos' %} active{% endif %}" href="{{ url_for('contrasenas.autorizadores', pestana='excluidos') }}"
+      {% if vista == 'excluidos' %}aria-current="page"{% endif %}>Excluidos
+      {% if excluidas %}<span class="badge bg-secondary-lt ms-1">{{ excluidas|length }}</span>{% endif %}</a></li>
 </ul>
 
-{% if vista != "nuevos" %}
+{% if vista == "excluidos" %}
+<div class="card">
+  <div class="card-header"><h3 class="card-title">No son de Tesorería: sus OC se rechazan solas</h3></div>
+  <div class="table-responsive">
+    <table class="table table-vcenter card-table">
+      <thead><tr><th>Persona</th><th>Excluida por</th><th>Fecha</th><th></th></tr></thead>
+      <tbody>
+        {% for p in excluidas %}
+          <tr>
+            <td>{{ p.persona }}</td>
+            <td class="small">{{ p.usuario or "—" }}</td>
+            <td class="small">{{ p.fecha.strftime("%d/%m/%Y %H:%M") if p.fecha else "—" }}</td>
+            <td class="text-end">
+              <form method="post" action="{{ url_for('contrasenas.excluida_quitar', excluida_id=p.id) }}"
+                    data-confirmar-titulo="¿Quitar a {{ p.persona }} de Excluidos?"
+                    data-confirmar="Sus próximas OC entrarán normal y aparecerá en Empleados nuevos por asignar. Lo ya rechazado no cambia."
+                    data-confirmar-boton="Sí, quitar">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-sm btn-outline-danger" aria-label="Quitar a {{ p.persona }} de Excluidos">Quitar</button>
+              </form>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="4" class="text-center text-secondary py-4">No hay personas excluidas.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% elif vista != "nuevos" %}
 <div class="card mb-3">
   <div class="card-header"><h3 class="card-title">Asignar una persona a un gerente</h3></div>
   <form class="card-body row g-2 align-items-end" method="post" action="{{ url_for('contrasenas.autorizador_agregar') }}">
@@ -162,7 +194,7 @@
               </form>
               <form method="post" action="{{ url_for('contrasenas.empleado_rechazar') }}" class="mt-2"
                     data-confirmar-titulo="¿Rechazar las solicitudes de {{ n.nombre }}?"
-                    data-confirmar="Sus {{ n.registros|length }} solicitud(es) pendientes quedan rechazadas (no es de Tesorería). No se avisa al proveedor y no se registra en Autorizadores."
+                    data-confirmar="Sus {{ n.registros|length }} solicitud(es) pendientes quedan rechazadas y queda en Excluidos: sus próximas OC también se rechazarán solas. No se avisa al proveedor. Se puede quitar en Excluidos."
                     data-confirmar-boton="Sí, rechazar">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="persona" value="{{ n.nombre }}">
