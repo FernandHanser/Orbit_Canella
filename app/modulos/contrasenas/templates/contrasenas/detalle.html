@@ -217,12 +217,12 @@
           <div class="col-md-8">
             <label class="form-label" for="autorizador_codigo">Gerente autorizador</label>
             <select class="form-select" name="autorizador_codigo" id="autorizador_codigo">
-              <option value="">{{ (base_e.autorizador_codigo ~ " - " ~ base_e.autorizador_nombre) if base_e.autorizador_codigo
+              <option value="">{{ base_e.autorizador_nombre if base_e.autorizador_codigo
                                   else "Elija el gerente (" ~ (base_e.autorizador_nombre or "sin gerente") ~ ")" }}</option>
               {% for grupo, lista in (("Gerentes de Tesorería", v.cartera), ("Otros gerentes de STOD", v.autorizadores)) if lista %}
                 <optgroup label="{{ grupo }}">
                   {% for a in lista if a.Autorizador|string != base_e.autorizador_codigo|string %}
-                    <option value="{{ a.Autorizador }}" {{ "selected" if cv.autorizador_codigo and cv.autorizador_codigo|string == a.Autorizador|string }}>{{ a.Autorizador }} - {{ a.Nombre }}</option>
+                    <option value="{{ a.Autorizador }}" {{ "selected" if cv.autorizador_codigo and cv.autorizador_codigo|string == a.Autorizador|string }}>{{ a.Nombre }}</option>
                   {% endfor %}
                 </optgroup>
               {% endfor %}

@@ -858,6 +858,16 @@ def test_el_cambio_de_gerente_se_ve_con_su_nombre(app, tesoreria, monkeypatch):
     assert "En la propuesta: ANA LOPEZ - COMPRAS" in html
 
 
+def test_la_lista_de_gerentes_muestra_solo_el_nombre(app, tesoreria, monkeypatch):
+    stod = StodSimulado(autorizadores={1: [{"Autorizador": 30, "Nombre": "Marta Ruiz - Taller"}]})
+    monkeypatch.setattr(views, "fuente_stod", lambda: stod)
+    propuesta = dict(PROPUESTA_COMPLETA, encabezado=dict(PROPUESTA_COMPLETA["encabezado"], id_empresa=1))
+    html = tesoreria.get(_detallada(estado_contrasena="PENDIENTE", propuesta=json.dumps(propuesta))).get_data(as_text=True)
+    lista = html.split('id="autorizador_codigo"')[1].split("</select>")[0]
+    assert '<option value="30" >Marta Ruiz - Taller</option>' in lista and "30 - " not in lista
+    assert "15 - " not in lista and "ANA LOPEZ - COMPRAS" in lista
+
+
 def test_si_stod_no_responde_el_detalle_usa_el_gerente_de_la_propuesta_y_avisa(app, tesoreria, monkeypatch):
     monkeypatch.setattr(views, "fuente_stod", lambda: StodSimulado(caido=True))
     html = tesoreria.get(_detallada()).get_data(as_text=True)
@@ -1854,7 +1864,7 @@ def test_quien_supervisa_no_valida_ni_registra_terceros(app, entrar_como, valida
 def test_quien_opera_ve_el_formulario_de_validacion(app, opera, validar):
     html = opera.get(_pendiente()).get_data(as_text=True)
     assert 'id="validar"' in html and "Simulación: Aceptar no graba en STOD" in html
-    assert "20 - LUIS PAZ - VENTAS" in html and 'name="quitar"' in html and "Vista previa" in html
+    assert ">LUIS PAZ - VENTAS</option>" in html and "20 - LUIS PAZ" not in html and 'name="quitar"' in html and "Vista previa" in html
 
 
 def test_las_ya_resueltas_no_muestran_el_formulario(app, opera, validar):
