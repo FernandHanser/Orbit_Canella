@@ -142,12 +142,18 @@
 
   <div class="card-body">
     <div class="row row-cards mb-3">
+      {# Cada tarjeta filtra la tabla del día; al tocar la tarjeta activa se quita el filtro. #}
       {% for estado in ("recibido", "sin_movimiento", "no_recibido") %}
+        {% set activa = filtro == estado %}
         <div class="col-sm-4">
-          <div class="card card-sm"><div class="card-body">
-            <div class="subheader">{% if estado == "recibido" %}Cortes recibidos{% elif estado == "sin_movimiento" %}Sin movimiento{% else %}Faltantes / no recibidos{% endif %}</div>
-            <div class="h1 mb-0 text-{{ colores[estado] }}">{{ resumen[estado] if estados else "—" }}</div>
-          </div></div>
+          <a class="card card-sm card-link{% if activa %} border-primary border-2{% endif %}"
+             href="{{ url_for('corte_caja.inicio', pestana='cuadre', mes=mes, dia=dia.isoformat(), estado=None if activa else estado) }}"
+             {% if activa %}aria-current="true"{% endif %}>
+            <div class="card-body">
+              <div class="subheader">{% if estado == "recibido" %}Cortes recibidos{% elif estado == "sin_movimiento" %}Sin movimiento{% else %}Faltantes / no recibidos{% endif %}</div>
+              <div class="h1 mb-0 text-{{ colores[estado] }}">{{ resumen[estado] if estados else "—" }}</div>
+            </div>
+          </a>
         </div>
       {% endfor %}
     </div>
@@ -155,12 +161,15 @@
     <div class="row g-3">
       <div class="col-lg-8">
         <div class="card">
-          <div class="card-header"><h3 class="card-title">Estado de cortes del {{ dia.strftime("%d/%m/%Y") }}</h3></div>
+          <div class="card-header">
+            <h3 class="card-title">Estado de cortes del {{ dia.strftime("%d/%m/%Y") }}{% if filtro %} · {{ nombres[filtro] }}{% endif %}</h3>
+            {% if filtro %}<div class="card-actions"><a href="{{ url_for('corte_caja.inicio', pestana='cuadre', mes=mes, dia=dia.isoformat()) }}">Ver todas</a></div>{% endif %}
+          </div>
           <div class="table-responsive">
             <table class="table table-vcenter card-table">
               <thead><tr><th>Nombre de caja</th><th>Correo</th><th>Estatus</th></tr></thead>
               <tbody>
-                {% for caja, estado in estados %}
+                {% for caja, estado in visibles %}
                   <tr>
                     <td class="fw-medium">{{ caja.nombre_caja }}<div class="small text-secondary">{{ caja.categoria }}</div></td>
                     <td class="small text-secondary">{{ caja.correo or "Sin correo" }}</td>
@@ -168,7 +177,8 @@
                   </tr>
                 {% else %}
                   <tr><td colspan="3" class="text-center text-secondary py-4">
-                    No hay tiendas registradas en el directorio.{% if puede_administrar() %} <a href="{{ url_for('corte_caja.caja_nueva') }}">Agregar una</a>.{% endif %}
+                    {% if estados %}No hay cajas con «{{ nombres[filtro] }}» este día.
+                    {% else %}No hay tiendas registradas en el directorio.{% if puede_administrar() %} <a href="{{ url_for('corte_caja.caja_nueva') }}">Agregar una</a>.{% endif %}{% endif %}
                   </td></tr>
                 {% endfor %}
               </tbody>
@@ -192,7 +202,7 @@
                         {% set color = colores.get(estado) %}
                         <td class="p-1">
                           {% if color %}
-                            <a href="{{ url_for('corte_caja.inicio', pestana='cuadre', mes=mes, dia=d.isoformat()) }}"
+                            <a href="{{ url_for('corte_caja.inicio', pestana='cuadre', mes=mes, dia=d.isoformat(), estado=filtro) }}"
                                class="d-block rounded py-1 fw-bold text-decoration-none bg-{{ color }}-lt{% if d == dia %} border border-2 border-primary{% endif %}"
                                title="{{ nombres[estado] if estado != 'no_recibido' else 'Cero cortes recibidos' }}">{{ d.day }}</a>
                           {% else %}

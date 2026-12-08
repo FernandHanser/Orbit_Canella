@@ -61,7 +61,7 @@ plantilla del hub: el menú lateral del prototipo es una fila de pestañas.
 | Tarjetas Aceptadas, Rechazadas, Tiendas registradas | Las mismas tres, arriba del tablero |
 | Procesadas: fecha, archivo, estado, correo, asunto; buscar por archivo, correo o asunto y por fechas | Pestaña **Procesadas** (correos guardados y con error), con filtros y paginación del hub |
 | Rechazadas: caja, remitente, asunto, motivo, adjuntos; buscar por caja, remitente o asunto | Pestaña **Rechazadas**. Los adjuntos de cada correo se guardan ahora en `CORTE_CAJA_CORREOS.adjuntos` |
-| Cuadre mensual: mes, calendario por día, estado de cada caja, tarjetas recibidos / sin movimiento / faltantes | Pestaña **Cuadre mensual** (`cuadre.py`): mismos colores del calendario y mismas reglas para reconocer la caja |
+| Cuadre mensual: mes, calendario por día, estado de cada caja, tarjetas recibidos / sin movimiento / faltantes | Pestaña **Cuadre mensual** (`cuadre.py`): mismos colores del calendario y mismas reglas para reconocer la caja. Cada tarjeta filtra la tabla del día (al tocarla de nuevo, o con «Ver todas», se quita el filtro) |
 | Directorio de cajas y tiendas (`cajas.db`) | **Configuración → Directorio de tiendas** (`CORTE_CAJA_CAJAS`): alta, edición, baja y búsqueda para los usuarios del módulo, como en el prototipo. Carga inicial: `flask --app wsgi corte_caja cajas-importar <ruta de cajas.db>` |
 
 **Se quitó:** la pantalla de Empresas (las empresas se siguen usando para decidir la carpeta; se

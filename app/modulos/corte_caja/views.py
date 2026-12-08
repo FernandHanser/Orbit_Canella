@@ -162,11 +162,13 @@ def _cuadre() -> dict:
     del_dia = por_dia.get(dia, [])
     estados = [(c, cuadre.estado_de_la_caja(cuadre.CajaDirectorio(c.nombre_caja, c.correo), del_dia)) for c in filas]
     resumen = {e: sum(1 for _, x in estados if x == e) for e in (cuadre.RECIBIDO, cuadre.SIN_MOVIMIENTO, cuadre.NO_RECIBIDO)}
+    filtro = request.args.get("estado") if request.args.get("estado") in resumen else None
     anterior = (date(anio, mes, 1) - timedelta(days=1))
     siguiente = (date(anio, mes, 28) + timedelta(days=4)).replace(day=1)
     return {
         "mes": f"{anio:04d}-{mes:02d}", "titulo_mes": f"{MESES[mes - 1]} {anio}", "dia": dia,
-        "calendario": calendario, "estados": estados, "resumen": resumen,
+        "calendario": calendario, "estados": estados, "resumen": resumen, "filtro": filtro,
+        "visibles": [(c, e) for c, e in estados if filtro in (None, e)],
         "mes_anterior": f"{anterior:%Y-%m}", "mes_siguiente": f"{siguiente:%Y-%m}",
     }
 
