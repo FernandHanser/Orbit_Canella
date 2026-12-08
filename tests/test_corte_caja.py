@@ -476,6 +476,24 @@ def test_cuadre_mensual_por_caja(entorno, entrar_como):
     assert "Corte recibido</span>" not in vacio
 
 
+def test_cuadre_filtra_por_tarjeta(entorno, entrar_como):
+    _cajas_ejemplo()
+    _fila(1)
+    _fila(2, estado="sin_movimiento", remitente="otro@canella.com.gt", asunto="Taller Yamaha sin movimiento")
+    db.session.commit()
+    c = entrar_como(crear_usuario("cajas", modulos=["corte_caja"]))
+    base = "/m/corte_caja/?pestana=cuadre&mes=2026-09&dia=2026-09-24"
+    for estado, queda, no_quedan in (("recibido", "SALA DE VENTAS", ("TALLER YAMAHA", "CREDITOS COBRADORES")),
+                                     ("sin_movimiento", "TALLER YAMAHA", ("SALA DE VENTAS", "CREDITOS COBRADORES")),
+                                     ("no_recibido", "CREDITOS COBRADORES", ("SALA DE VENTAS", "TALLER YAMAHA"))):
+        html = c.get(f"{base}&estado={estado}").data.decode()
+        assert queda in html and not any(n in html for n in no_quedan), estado
+        assert 'aria-current="true"' in html and "Ver todas" in html
+    todas = c.get(f"{base}&estado=otro").data.decode()      # filtro desconocido: se muestran todas
+    assert all(n in todas for n in ("SALA DE VENTAS", "TALLER YAMAHA", "CREDITOS COBRADORES"))
+    assert "Ver todas" not in todas
+
+
 def test_reglas_del_cuadre():
     cajas = [cuadre.CajaDirectorio("SALA DE VENTAS", "caja.sala@canella.test, otro@canella.com.gt"),
              cuadre.CajaDirectorio("REPUESTOS # 3", "caja.repuestos3@canella.test"),
