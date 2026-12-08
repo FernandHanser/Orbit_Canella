@@ -51,15 +51,15 @@
               {% set rechazadas = correo.registros|length - aceptadas %}
               <tr>
                 <td class="text-nowrap">{{ correo.fecha.strftime("%H:%M") }}</td>
-                <td class="small">{{ correo.remitente }}<div class="text-secondary text-truncate" style="max-width: 24rem" title="{{ correo.asunto }}">{{ correo.asunto }}</div></td>
-                <td class="small text-nowrap">
+                <td class="small"><div class="text-truncate" style="max-width: 16rem" title="{{ correo.remitente }}">{{ correo.remitente }}</div><div class="text-secondary text-truncate" style="max-width: 16rem" title="{{ correo.asunto }}">{{ correo.asunto }}</div></td>
+                <td class="small">
                   {% if aceptadas %}{{ aceptadas }} aceptada{{ "s" if aceptadas > 1 }}{% endif %}{% if aceptadas and rechazadas %} · {% endif %}{% if rechazadas %}{{ rechazadas }} rechazada{{ "s" if rechazadas > 1 }}{% endif %}
                 </td>
                 <td>
                   {% set colorc = {"Aceptado": "green", "Rechazado": "red", "Mixto": "yellow"}[correo.estado] %}
                   <span class="badge bg-{{ colorc }}-lt">{{ "Aceptado y rechazado" if correo.estado == "Mixto" else correo.estado }}</span>
                 </td>
-                <td class="small">
+                <td class="small" style="min-width: 11rem">
                   {% for r in correo.registros %}
                     <a href="{{ url_for('contrasenas.detalle', solicitud_id=r.id, volver=request.full_path) }}" class="d-block">
                       {{ r.estado }}{% if r.oc %} · OC {{ r.oc }}{% endif %}
