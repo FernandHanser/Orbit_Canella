@@ -218,6 +218,26 @@ class TestRevalidarYParametros:
         p = armar(stod_falso(duplicados=dup))
         assert consulta.revalidar_en_stod(p, stod_falso())["estado"] == "LISTA"
 
+    # #7391 (Rosmo): la 2977579024 por 1,120.00 coincidía en número con la de A-58522, de 2022, de otro NIT y otro monto
+    OTRO_NIT = {"Contrasena": 39168, "Serie": "A", "Numero": 58522, "Proveedor": "8615538-5", "Referencia": "123456"}
+
+    def test_otro_proveedor_con_otro_monto_no_es_la_misma_factura(self, stod_falso):
+        dup = [{**self.OTRO_NIT, "Total": 17973.42}]
+        p = armar(stod_falso(duplicados=dup))
+        assert p["estado"] == "LISTA" and "duplicado" not in tipos(p)
+        assert consulta.revalidar_en_stod(p, stod_falso(duplicados=dup))["estado"] == "LISTA"
+
+    @pytest.mark.parametrize("total", [1120.0, 1120.04, None])
+    def test_otro_proveedor_con_el_mismo_monto_o_sin_monto_se_revisa(self, stod_falso, total):
+        dup = [{**self.OTRO_NIT, "Total": total}]
+        p = armar(stod_falso(duplicados=dup))
+        assert p["estado"] == "REVISAR" and tipos(p, "revisar") == ["duplicado"]
+        assert consulta.revalidar_en_stod(p, stod_falso(duplicados=dup))["estado"] == "REVISAR"
+
+    def test_el_mismo_proveedor_bloquea_aunque_el_monto_sea_otro(self, stod_falso):
+        dup = [{"Contrasena": 5, "Serie": "A", "Numero": 1, "Proveedor": "5596357-9", "Referencia": "123456", "Total": 1.0}]
+        assert armar(stod_falso(duplicados=dup))["estado"] == "BLOQUEADA"
+
     def test_parametros_de_p1_y_p2(self, stod_falso):
         p = armar(stod_falso(), facturas=[factura("1", "100.00"), factura("2", "50.00", oc="OC-X")], ocs=["42017333"])
         params = reglas.parametros_stod(p, "ROBOT_STOD")

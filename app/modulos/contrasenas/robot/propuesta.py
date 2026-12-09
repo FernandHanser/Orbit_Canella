@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta
 
 from app.core.logs import get_logger
 
+from .. import reglas
 from ..models import Autorizador
 # La alerta, la decisión de emisión y lo que se valida o graba son las de ORBIT (reglas.py, consulta.py)
 from ..reglas import ALERTA_SIN_FORMA_DE_PAGO
@@ -456,12 +457,13 @@ def _validar_en_stod(lineas, ocs, nit, id_empresa, stod):
     refs = {l["referencia"] for l in lineas if l.get("referencia")} | {l["referencia_stod"] for l in lineas if l.get("referencia_stod")}
     for fila in stod.contrasenas_de_facturas(list(refs)):
         contrasena = f"{fila['Serie']}-{fila['Numero']}" if fila.get("Serie") else f"ID {fila['Contrasena']}"
-        ref = next((l["referencia"] for l in lineas if fila["Referencia"] in (l.get("referencia"), l.get("referencia_stod"))
-                    or str(fila["Referencia"]).endswith("-" + str(l.get("referencia")))), fila["Referencia"])
+        linea = next((l for l in lineas if fila["Referencia"] in (l.get("referencia"), l.get("referencia_stod"))
+                      or str(fila["Referencia"]).endswith("-" + str(l.get("referencia")))), None)
+        ref = linea["referencia"] if linea else fila["Referencia"]
         if _nit(fila.get("Proveedor")) == _nit(nit):
             alertas.append({"nivel": "bloqueo", "tipo": "duplicado", "referencia": ref,
                             "mensaje": f"La factura {fila['Referencia']} ya tiene la contraseña {contrasena} (vigente)."})
-        else:
+        elif not reglas.es_otra_factura(fila, linea):
             alertas.append({"nivel": "revisar", "tipo": "duplicado", "referencia": ref,
                             "mensaje": f"La factura {fila['Referencia']} aparece en la contraseña {contrasena} de otro "
                                        f"proveedor (NIT {fila.get('Proveedor')}); confirme que no es la misma."})

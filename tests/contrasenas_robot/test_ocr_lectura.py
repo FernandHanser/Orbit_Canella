@@ -615,6 +615,36 @@ class TestGuionesUnicode:
         assert ocr._numero_de_autorizacion(ocr._guiones_normales(texto)) == "3833282817"
 
 
+class TestAutorizacionPartidaConEspacio:
+    """#7391 (Rosmo/DINSA): el texto del PDF parte la autorización FEL con un espacio dentro de un bloque y la
+    factura quedaba sin serie y con «FEL no legible». Textos tal como salen del PDF."""
+
+    CASOS = [
+        ("BE1A006A-6E95-45D0-BA 11-D28DE5EEDC7 D NIT: 44029101BE1A006A 1855276496SERIE", "BE1A006A", "1855276496"),
+        ("A8671ADC-10CD-4682-BEAB-65 FA9239486 0 NIT: 44029101A8671ADC 281888386SERIE", "A8671ADC", "281888386"),
+        ("54E8E7D7-2E 11-4F6C-AE22-CAB8C3F8202 1 NIT: 4402910154E8E7D7 772886380SERIE", "54E8E7D7", "772886380"),
+    ]
+
+    @pytest.mark.parametrize("texto, serie, numero", CASOS)
+    def test_se_junta_y_da_serie_y_numero(self, texto, serie, numero):
+        assert not ocr._numero_verificado_fel(texto, numero)
+        junto = ocr._juntar_autorizacion_partida(texto)
+        assert ocr._numero_verificado_fel(junto, numero)
+        assert ocr._leer_serie_dte(junto, numero) == (serie, True)
+
+    def test_el_ultimo_caracter_en_la_linea_siguiente_se_junta(self):
+        texto = "3D0C58D4-EDEA-42B8-A1CD-19E1A87A750 B NIT: 440291013D0C58D4"
+        assert ocr._juntar_autorizacion_partida(texto).startswith("3D0C58D4-EDEA-42B8-A1CD-19E1A87A750B NIT")
+
+    def test_texto_que_no_es_autorizacion_no_cambia(self):
+        texto = "Fecha 2026-12-09 SERIE A 1 NIT: 4402910-1 TOTAL Q 19,051.00 ABCD 1234"
+        assert ocr._juntar_autorizacion_partida(texto) == texto
+
+    def test_el_numero_sigue_exigiendo_estar_escrito(self):
+        junto = ocr._juntar_autorizacion_partida("BE1A006A-6E95-45D0-BA 11-D28DE5EEDC7 D NIT: 1111111111SERIE")
+        assert not ocr._numero_verificado_fel(junto, "1111111111")
+
+
 class TestCuidareFacturaConOtraOculta:
     """#7201: la OC trae "NIT: 11009303 -8" y el PDF de la factura (CUIDARE, certificada por MEGAPRINT) trae en su
     texto otra factura de 2021. Se leía NIT 11009303, la factura vieja y el NIT del certificador como emisor."""

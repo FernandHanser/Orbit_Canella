@@ -236,6 +236,20 @@ def _guiones_normales(texto: str) -> str:
     return texto.replace('­', '')
 
 
+_H = '[0-9A-F]'
+# Cada bloque admite un espacio entre sus caracteres; el bloque 5 se toma hasta sus 12 caracteres aunque el último
+# haya quedado en la línea siguiente ("…EEDC7\nD")
+_UUID_PARTIDO = re.compile(rf'(?<![0-9A-Z]){_H}{{8}}-(?:(?:{_H} ?){{3}}{_H}-){{3}}(?:{_H} ?){{7}}{_H}(?: ?{_H}){{0,4}}',
+                           re.IGNORECASE)
+
+
+def _juntar_autorizacion_partida(texto: str) -> str:
+    """El texto de algunos PDF parte el Número de Autorización FEL con un espacio dentro de un bloque (Rosmo/DINSA,
+    #7391: "BE1A006A-6E95-45D0-BA 11-…", "54E8E7D7-2E 11-4F6C-…") y la autorización no se reconoce: la factura
+    queda sin serie y con «FEL no legible». Se juntan; el número sigue aceptándose solo si está escrito en la hoja."""
+    return _UUID_PARTIDO.sub(lambda m: m.group(0).replace(' ', ''), texto or '')
+
+
 def _juntar_letras_espaciadas(texto: str) -> str:
     """Algunos PDF (DIGIFACT, #7059) traen cada carácter separado por un espacio: "N Ú M E R O : 2 0 2 9 ...".
     Las tiradas de 8 o más caracteres sueltos se juntan; las palabras normales no se tocan."""
@@ -267,7 +281,8 @@ def _extract_pages_from_pdf(pdf_path: str, ilegibles: list | None = None) -> lis
             extracted_text = page.extract_text()
             
             # Limpiar texto base
-            text_limpio = (_juntar_letras_espaciadas(_guiones_normales(" ".join(extracted_text.split())))
+            text_limpio = (_juntar_autorizacion_partida(_juntar_letras_espaciadas(
+                               _guiones_normales(" ".join(extracted_text.split()))))
                            if extracted_text else "")
             
             # Si el texto digital es válido y abundante, lo usamos al instante.
