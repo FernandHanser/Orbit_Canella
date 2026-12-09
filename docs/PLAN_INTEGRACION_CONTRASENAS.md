@@ -17,8 +17,13 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    hilo dentro del mismo proceso del panel web. No lee nada anterior a `CORREO_DESDE`.
 2. **Extrae los datos de los PDF:** texto directo con PyPDF2 y, si no hay texto, OCR con EasyOCR
    y Poppler. Obtiene NIT, empresa, OC, autorizador, facturas, totales, moneda y el número FEL.
+   El Número de Autorización FEL se reconoce aunque el texto del PDF lo parta con un espacio dentro de
+   un bloque (#7391).
 3. **Consulta STOD y SAP** (servidores vinculados), solo con `SELECT`. Valida el proveedor, la
    condición de pago, los anticipos y si las facturas ya tienen contraseña.
+   - Si la factura tiene una contraseña vigente del mismo proveedor, se bloquea.
+   - Si la contraseña es de otro proveedor, se pide revisar solo cuando el monto coincide o falta. Con otro monto
+     es otra factura: en FEL dos emisores pueden repetir el número (#7391).
 4. **Concilia cada OC** contra sus facturas (completa, parcial, sobremonto o duplicada) y arma
    una **contraseña propuesta** por gerente, moneda y proveedor, con sus alertas.
 5. **Archiva** los documentos en la carpeta de red, en el árbol de empresa, fecha, NIT,

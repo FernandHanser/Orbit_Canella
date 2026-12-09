@@ -515,6 +515,18 @@ def monto(valor) -> float:
     return float(str(valor or 0).replace(",", ""))
 
 
+def es_otra_factura(fila_stod: dict, linea: dict | None) -> bool:
+    """True si la factura de otro proveedor que STOD tiene con el mismo número es otra factura: su monto es distinto.
+    En FEL el número sale del Número de Autorización, así que dos emisores pueden repetirlo (#7391: la 2977579024 de
+    Rosmo, Q19,051.00, y la de 2022 de otro NIT por Q17,973.42 en A-58522). Sin alguno de los dos montos no se descarta."""
+    if not linea or fila_stod.get("Total") is None or linea.get("total") in (None, ""):
+        return False
+    try:
+        return abs(float(fila_stod["Total"]) - monto(linea["total"])) > 0.05
+    except (TypeError, ValueError):
+        return False
+
+
 def parametros_stod(propuesta: dict, usuario: str) -> dict:
     """Parámetros exactos de CPRO_InsertarContrasenasP1 y CPRO_InsertarContrasenasP2, en el orden y formato de la
     pantalla CPRO_Contrasenas.aspx de STOD. No ejecuta nada: es lo que se graba, o se grabaría en simulación."""
