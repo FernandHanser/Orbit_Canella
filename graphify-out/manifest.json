@@ -840,8 +840,8 @@
     "semantic_hash": ""
   },
   "docs/PLAN_INTEGRACION_CONTRASENAS.md": {
-    "mtime": 1796920806.1544263,
-    "seen": 1797005154.1735692,
+    "mtime": 1797005175.6181178,
+    "seen": 1797006153.548649,
     "ast_hash": "3805d8517ea03acf9fb836e9895adc08",
     "semantic_hash": ""
   },
@@ -1086,8 +1086,8 @@
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/consulta.py": {
-    "mtime": 1796913592.1595304,
-    "seen": 1797005154.1727397,
+    "mtime": 1797005175.6000044,
+    "seen": 1797006153.548367,
     "ast_hash": "0853b2c1020e999f737cb87b4185173e",
     "semantic_hash": ""
   },
@@ -1098,14 +1098,14 @@
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/reglas.py": {
-    "mtime": 1796913592.0032508,
-    "seen": 1797005154.172772,
+    "mtime": 1797005175.6020465,
+    "seen": 1797006153.548379,
     "ast_hash": "149ce13ceb3147b237434c7327c82eb2",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/stod.py": {
-    "mtime": 1796913565.9841013,
-    "seen": 1797005154.1728115,
+    "mtime": 1797005175.6139147,
+    "seen": 1797006153.548394,
     "ast_hash": "6262c146125b57deeb5f4cce1a4d326d",
     "semantic_hash": ""
   },
@@ -1122,8 +1122,8 @@
     "semantic_hash": ""
   },
   "tests/test_contrasenas.py": {
-    "mtime": 1796913671.1439536,
-    "seen": 1797005154.1731827,
+    "mtime": 1797005175.7235174,
+    "seen": 1797006153.5485184,
     "ast_hash": "d462551165c496b5333cd23eac7dbc52",
     "semantic_hash": ""
   },
@@ -1386,8 +1386,8 @@
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/robot/correo.py": {
-    "mtime": 1796916877.9438834,
-    "seen": 1797005154.172784,
+    "mtime": 1797005175.6062255,
+    "seen": 1797006153.5483832,
     "ast_hash": "8df14e54de9dae95656df2740277b29f",
     "semantic_hash": ""
   },
@@ -1404,15 +1404,15 @@
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/robot/ocr.py": {
-    "mtime": 1796920513.853177,
-    "seen": 1797005154.1727948,
+    "mtime": 1797005175.6098707,
+    "seen": 1797006153.5483873,
     "ast_hash": "a558b9dd377b7b23cffe70722e5821d0",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/robot/propuesta.py": {
-    "mtime": 1796913604.4565277,
-    "seen": 1797005154.1727982,
-    "ast_hash": "d2e1e2d1065d9998f085dc3176129131",
+    "mtime": 1797005754.0457413,
+    "seen": 1797006153.5483887,
+    "ast_hash": "7f43a6ab45cadc515a2183f248334218",
     "semantic_hash": ""
   },
   "app/modulos/contrasenas/static/contrasenas.css": {
@@ -1488,8 +1488,8 @@
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/conftest.py": {
-    "mtime": 1796913674.5595887,
-    "seen": 1797005154.173057,
+    "mtime": 1797005175.7024815,
+    "seen": 1797006153.548481,
     "ast_hash": "ee9ad9da1c9988b329434493c7d208cd",
     "semantic_hash": ""
   },
@@ -1506,14 +1506,14 @@
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_contrasena_propuesta.py": {
-    "mtime": 1796859692.8910234,
-    "seen": 1797005154.1730707,
-    "ast_hash": "248c18ac77320c88c60920911af6205d",
+    "mtime": 1797005773.80914,
+    "seen": 1797006153.548485,
+    "ast_hash": "f43a0e9c9f1b16d84a46955d5340a5bb",
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_emision_automatica.py": {
-    "mtime": 1796914094.266635,
-    "seen": 1797005154.1730738,
+    "mtime": 1797005175.7062082,
+    "seen": 1797006153.5484865,
     "ast_hash": "0ee172057a94099c6f5b72cb2ae65b9b",
     "semantic_hash": ""
   },
@@ -1530,14 +1530,14 @@
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_ocr_lectura.py": {
-    "mtime": 1796920549.655561,
-    "seen": 1797005154.1730893,
-    "ast_hash": "ab1a7f6d7247b5dc7ab3e17eb9f0125c",
+    "mtime": 1797005175.710774,
+    "seen": 1797006153.5484915,
+    "ast_hash": "e12fe587c220dc383baaf141b168c8d0",
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_proceso_correo.py": {
-    "mtime": 1796916878.0431914,
-    "seen": 1797005154.1730924,
+    "mtime": 1797005175.714058,
+    "seen": 1797006153.548493,
     "ast_hash": "43aeed3b962fec5ab15fc0992ce3e753",
     "semantic_hash": ""
   },
@@ -1710,9 +1710,9 @@
     "semantic_hash": ""
   },
   "tests/contrasenas_robot/test_oc_en_sap.py": {
-    "mtime": 1796914093.9073973,
-    "seen": 1797005154.1730855,
-    "ast_hash": "05d520d7ff5ff780369299d19fb32757",
+    "mtime": 1797005175.7083662,
+    "seen": 1797006153.5484903,
+    "ast_hash": "7ddb11c5ccdaa0348fbcc82efdbfff49",
     "semantic_hash": ""
   },
   "docs/PASE_PRODUCCION_CONTRASENAS.md": {

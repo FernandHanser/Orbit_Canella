@@ -166,6 +166,15 @@ class TestAutorizador:
         assert p["encabezado"]["autorizador_codigo"] == 22
         assert [a["nivel"] for a in p["alertas"] if a["tipo"] == "autorizador"] == [nivel]
 
+    @pytest.mark.parametrize("veces, cuantas", [(10, "sus 10"), (9, "9 de sus 10")])
+    def test_texto_del_gerente_sugerido_por_historial(self, bd, stod_falso, veces, cuantas):
+        sugerido = {"codigo": 22, "nombre": "ANA LOPEZ - REPUESTOS", "fuente": "historial", "realizador": "PEDRO",
+                    "veces": veces, "total": 10}
+        p = armar(stod_falso(sugerido=sugerido), autorizador="PEDRO SOLIS")
+        assert [a["mensaje"] for a in p["alertas"] if a["tipo"] == "autorizador"] == [
+            f"Gerente sugerido: PEDRO no está en el panel de Autorizadores; {cuantas} contraseñas anteriores "
+            "fueron a ANA LOPEZ - REPUESTOS."]
+
     def test_sugerido_por_unidad_se_revisa(self, bd, stod_falso):
         sugerido = {"codigo": 22, "nombre": "ANA LOPEZ - REPUESTOS", "fuente": "unidad", "realizador": "PEDRO",
                     "departamento": "BO-Repuestos", "unidad": "REPUESTOS"}

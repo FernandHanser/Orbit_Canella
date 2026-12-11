@@ -324,8 +324,10 @@ def armar_contrasena_propuesta(registro, metadata, datos_comprobante, stod, line
                     encabezado["autorizador_codigo"], encabezado["autorizador_nombre"] = sugerido["codigo"], sugerido["nombre"]
                     quien = sugerido["realizador"] or registro.get("autorizador")
                     if sugerido["fuente"] == "historial":
-                        mensaje = (f"Autorizador tomado del historial de STOD: {sugerido['veces']} de las {sugerido['total']} "
-                                   f"contraseñas anteriores de las OC de {quien} usaron a {sugerido['nombre']}.")
+                        cuantas = (f"sus {sugerido['total']}" if sugerido["veces"] == sugerido["total"]
+                                   else f"{sugerido['veces']} de sus {sugerido['total']}")
+                        mensaje = (f"Gerente sugerido: {quien} no está en el panel de Autorizadores; {cuantas} "
+                                   f"contraseñas anteriores fueron a {sugerido['nombre']}.")
                         # Si la persona ha usado varios autorizadores, que lo confirme quien valida
                         alerta("info" if sugerido["veces"] >= 0.8 * sugerido["total"] else "revisar", mensaje, "autorizador")
                     else:
