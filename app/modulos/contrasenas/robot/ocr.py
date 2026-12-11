@@ -18,9 +18,40 @@ from ..models import Autorizador, DepartamentoGerente, ReglaProveedor
 log = get_logger("contrasenas")
 
 
-def convert_from_path(*args, **kwargs):
+class PdfNoLeido(RuntimeError):
+    """No se pudieron dibujar las hojas de un PDF para el OCR. El correo no se procesa a medias: se reintenta."""
+
+
+def _convertir_con_poppler(pdf_path, **kwargs):
     from pdf2image import convert_from_path as convertir
-    return convertir(*args, **kwargs)
+    return convertir(pdf_path, **kwargs)
+
+
+def _convertir_con_pdfium(pdf_path, dpi=200, first_page=None, last_page=None, **_):
+    import pypdfium2 as pdfium
+    pdf = pdfium.PdfDocument(pdf_path)
+    try:
+        desde, hasta = (first_page or 1) - 1, min(last_page or len(pdf), len(pdf))
+        return [pdf[i].render(scale=dpi / 72).to_pil().convert("RGB") for i in range(desde, hasta)]
+    finally:
+        pdf.close()
+
+
+def convert_from_path(pdf_path, **kwargs):
+    """Imágenes de las hojas de un PDF. Poppler falla a veces de forma pasajera: el 10/12/2026, con el OCR pesado
+    corriendo, dio "Unable to get page count" en 16 de los 20 PDF del correo de Compro, que después abrían bien, y el
+    correo pasó con 4 facturas de 16. Se reintenta y luego se dibujan con pdfium; si nada funciona, PdfNoLeido."""
+    import time
+    errores = []
+    for intento, convertir in enumerate((_convertir_con_poppler, _convertir_con_poppler, _convertir_con_pdfium)):
+        try:
+            return convertir(pdf_path, **kwargs)
+        except Exception as e:
+            errores.append(str(e).strip() or type(e).__name__)
+            if intento == 0:
+                time.sleep(2)
+    log.warning(f"No se pudieron dibujar las hojas de {os.path.basename(pdf_path)}: {' | '.join(errores)}")
+    raise PdfNoLeido(f"No se pudo leer el PDF {os.path.basename(pdf_path)}: {errores[-1]}")
 
 
 class _LectorOcr:
@@ -323,6 +354,8 @@ def _extract_pages_from_pdf(pdf_path: str, ilegibles: list | None = None) -> lis
                     if ilegibles is not None and len(text_limpio) < OCR_MIN_CARACTERES:
                         ilegibles.append(i)
                     
+    except PdfNoLeido:
+        raise   # sin sus hojas el trámite queda incompleto: el correo se reintenta en la siguiente corrida
     except Exception as e:
         log.error(f"Error procesando extracción del PDF {pdf_path}: {e}")
 

@@ -510,6 +510,27 @@ def nit_limpio(texto) -> str:
     return re.sub(r"[^0-9K]", "", str(texto or "").upper())
 
 
+def alertas_oc_en_sap(ocs, estado_sap: dict, nit=None) -> list[dict]:
+    """Bloqueos de las OC con que no se puede crear una contraseña según SAP (``estado_ocs_sap``): la que no existe
+    (casi siempre un número mal leído: #7435 leyó 26414154 por 26014154), la anulada (#6954) y la de otro proveedor.
+    Sin ``nit`` no se compara el proveedor."""
+    alertas = []
+    for oc in ocs:
+        d = estado_sap.get(str(oc))
+        if d is None:
+            mensaje = (f"La OC {oc} no existe en SAP: puede ser un número mal leído. Compárelo con el documento; con "
+                       "ese número no se puede crear la contraseña.")
+        elif d.get("anulada"):
+            mensaje = f"La OC {oc} está anulada en SAP: no se le puede crear contraseña."
+        elif nit_limpio(nit) and nit_limpio(d.get("nit_proveedor")) and nit_limpio(nit) != nit_limpio(d["nit_proveedor"]):
+            mensaje = (f"La OC {oc} es de otro proveedor en SAP (NIT {d['nit_proveedor']}), no del NIT {nit}: no se "
+                       "puede crear la contraseña con esa OC.")
+        else:
+            continue
+        alertas.append({"nivel": "bloqueo", "tipo": "oc_sap", "referencia": None, "mensaje": mensaje})
+    return alertas
+
+
 def monto(valor) -> float:
     """Monto de una factura de la propuesta (número, o texto con comas de miles)."""
     return float(str(valor or 0).replace(",", ""))
