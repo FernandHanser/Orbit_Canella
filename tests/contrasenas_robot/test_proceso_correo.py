@@ -281,14 +281,18 @@ class TestGestionPropia:
         assert r["estado"] == "Rechazada" and r["tipo_notificacion"] is None and "GRAFIPRONTO" in r["missing_str"]
         assert es._avisos_del_registro(dict(r, ocs=["46003188"]), por_oc, md) == []
 
-    def test_oc_mezclada_no_se_rechaza_y_queda_para_revisar(self, bd):
+    @pytest.mark.parametrize("centros", [
+        {"1602": 80.0, "1605": 20.0},
+        # #32002031: Informática compró 4 impresoras y cargó 2 al 1603 (Taller Mecánica)
+        {"1915": 2559.82, "1921": 2559.82, "1603": 5119.65},
+    ])
+    def test_oc_mixta_es_de_otra_area_y_sigue_sin_alerta(self, bd, centros):
         md = {"Empresa": "CANELLA, S.A.", "NIT": "1", "OrdenCompra": "45000001", "OCTotales": {"45000001": 100.0}}
-        es._completar_con_sap(md, self._stod({"45000001": self._sap(100.0, {"1602": 80.0, "1605": 20.0})}))
+        es._completar_con_sap(md, self._stod({"45000001": self._sap(100.0, centros)}))
         fac = [{"referencia": "F1", "total": "100", "orden_compra": "45000001", "nit_emisor": "COINCIDE"}]
         salida = es._conciliar_por_oc(md, fac, "PROV", "Q", simular=True)["45000001"]
-        assert salida["resultado"].estado == "COMPLETO_ACEPTADO"
-        nota = salida["facturas"][0]["nota"]
-        assert "REVISAR" in nota and "TALLER ZONA 13" in nota and "80%" in nota
+        assert salida["resultado"].estado == "COMPLETO_ACEPTADO" and not salida["facturas"][0].get("nota")
+        assert md["GestionPropiaPorOC"] == {}
 
     def test_gasto_repartido_entre_muchas_areas_no_se_marca(self, bd):
         # OC 34015281 (Administración): reparte el gasto entre ~100 centros, entre ellos Grafipronto y los talleres

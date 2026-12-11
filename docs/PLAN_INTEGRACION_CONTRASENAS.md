@@ -19,11 +19,22 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    y Poppler. Obtiene NIT, empresa, OC, autorizador, facturas, totales, moneda y el número FEL.
    El Número de Autorización FEL se reconoce aunque el texto del PDF lo parta con un espacio dentro de
    un bloque (#7391).
+   Si Poppler no puede abrir un PDF escaneado, se reintenta y luego las hojas se dibujan con pdfium. Si nada lo
+   abre, el correo no se procesa a medias: se reintenta en la siguiente corrida. El 10/12/2026 el correo de Compro
+   pasó con 4 de sus 16 facturas por este error.
 3. **Consulta STOD y SAP** (servidores vinculados), solo con `SELECT`. Valida el proveedor, la
    condición de pago, los anticipos y si las facturas ya tienen contraseña.
    - Si la factura tiene una contraseña vigente del mismo proveedor, se bloquea.
    - Si la contraseña es de otro proveedor, se pide revisar solo cuando el monto coincide o falta. Con otro monto
      es otra factura: en FEL dos emisores pueden repetir el número (#7391).
+   - **El número de cada OC lo confirma SAP** (#7435: la capa de texto del escáner decía 26414154 y la OC es
+     la 26014154):
+     - Si la OC no existe en SAP, se busca una OC del mismo proveedor (NIT) que esté abierta, tenga el mismo total
+       y tenga un solo dígito distinto. Si hay exactamente una, se usa esa, con un aviso informativo.
+     - Si no hay una sola, la OC queda **bloqueada**, con el motivo: no existe, está anulada (#6954) o es de otro
+       proveedor.
+     - Justo antes de grabar, con Aceptar o con la emisión automática, se vuelve a comprobar en SAP que cada OC
+       exista, esté vigente y sea del proveedor.
 4. **Concilia cada OC** contra sus facturas (completa, parcial, sobremonto o duplicada) y arma
    una **contraseña propuesta** por gerente, moneda y proveedor, con sus alertas.
 5. **Archiva** los documentos en la carpeta de red, en el árbol de empresa, fecha, NIT,

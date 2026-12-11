@@ -719,3 +719,54 @@ class TestConfusionesDelEscaneoEnLaAutorizacion:
         texto = "FACTURA No. 3101115388 Autorización: O6FEIOFE-BBD7-43FB-89E1-5D48082757C2"
         assert ocr._numero_verificado_fel(texto, "3101115388") is False
         assert ocr._numero_segun_autorizacion(texto, "3101115388") == 3151447035
+
+
+class TestPdfQuePopplerNoAbre:
+    """10/12/2026, correo de Compro: Poppler dio "Unable to get page count" en 16 de 20 PDF (después abrían bien) y
+    el correo pasó con 4 facturas de 16. Se reintenta, se dibuja con pdfium y, si nada funciona, no se procesa a medias."""
+
+    @staticmethod
+    def _pdf_en_blanco(tmp_path):
+        from pypdf import PdfWriter
+        escritor = PdfWriter()
+        escritor.add_blank_page(width=612, height=792)
+        ruta = tmp_path / "136074.pdf"
+        with open(ruta, "wb") as f:
+            escritor.write(f)
+        return str(ruta)
+
+    def _poppler_falla(self, monkeypatch, veces):
+        llamadas = []
+
+        def poppler(pdf_path, **kwargs):
+            llamadas.append(pdf_path)
+            if len(llamadas) <= veces:
+                raise RuntimeError("Unable to get page count.")
+            return ["imagen de poppler"]
+        monkeypatch.setattr(ocr, "_convertir_con_poppler", poppler)
+        monkeypatch.setattr("time.sleep", lambda s: None)
+        return llamadas
+
+    def test_un_fallo_pasajero_se_reintenta(self, monkeypatch, tmp_path):
+        llamadas = self._poppler_falla(monkeypatch, 1)
+        assert ocr.convert_from_path(self._pdf_en_blanco(tmp_path), dpi=200) == ["imagen de poppler"]
+        assert len(llamadas) == 2
+
+    def test_si_poppler_sigue_fallando_dibuja_con_pdfium(self, monkeypatch, tmp_path):
+        self._poppler_falla(monkeypatch, 99)
+        imagenes = ocr.convert_from_path(self._pdf_en_blanco(tmp_path), dpi=100, first_page=1, last_page=1,
+                                         poppler_path=None)
+        assert len(imagenes) == 1 and imagenes[0].mode == "RGB" and imagenes[0].size[0] > 100
+
+    def test_si_nada_lo_abre_el_correo_no_se_procesa_a_medias(self, monkeypatch, tmp_path):
+        self._poppler_falla(monkeypatch, 99)
+        monkeypatch.setattr(ocr, "_convertir_con_pdfium", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("roto")))
+        monkeypatch.setattr(ocr, "reader", SimpleNamespace(readtext=lambda *a, **k: []))
+        with pytest.raises(ocr.PdfNoLeido):
+            ocr._extract_pages_from_pdf(self._pdf_en_blanco(tmp_path), [])
+
+    def test_otros_errores_de_un_adjunto_siguen_sin_detener_el_correo(self, tmp_path):
+        # Los XML de la factura FEL llegan con los PDF y PyPDF2 no los abre ("EOF marker not found"): se omiten
+        xml = tmp_path / "7E0B6FE0.xml"
+        xml.write_text("<dte/>")
+        assert ocr._extract_pages_from_pdf(str(xml), []) == []

@@ -252,8 +252,7 @@ def _conciliar_por_oc(metadata, facturas_individuales, nombre_proveedor, simbolo
 
     salida = {}
     for oc, facturas in grupos.items():
-        # OC de un área que gestiona sus propias contraseñas: se rechaza sin aviso al proveedor. Si la OC también
-        # tiene líneas de otras áreas, no se rechaza: queda una nota para que quien valida decida.
+        # OC de un área que gestiona sus propias contraseñas: se rechaza sin aviso al proveedor
         if oc in gestion and gestion[oc]["completa"]:
             log.info(f"  OC {oc}: GESTION_PROPIA ({gestion[oc]['area']})")
             salida[oc] = {"facturas": facturas, "total": oc_totales.get(oc), "resultado": resultado_gestion_propia(oc)}
@@ -262,11 +261,6 @@ def _conciliar_por_oc(metadata, facturas_individuales, nombre_proveedor, simbolo
             log.info(f"  OC {oc}: FUERA_DE_CARTERA ({fuera_cartera[oc]['gerente']})")
             salida[oc] = {"facturas": facturas, "total": oc_totales.get(oc), "resultado": resultado_fuera_de_cartera(oc)}
             continue
-        if oc in gestion:
-            nota = (f"REVISAR: la OC {oc} tiene líneas de {gestion[oc]['area']} (gestiona sus propias contraseñas) "
-                    f"y de otras áreas ({gestion[oc]['detalle']}). Confirme si esta contraseña la hace Tesorería.")
-            for f in facturas:
-                f["nota"] = " | ".join(x for x in (f.get("nota"), nota) if x)
         # La OC o una de sus facturas nombra a otra empresa del grupo (Mauto): no se genera la contraseña
         frase = otra_empresa.get(oc) or next((mencion_otra_empresa(f.get("texto")) for f in facturas
                                              if mencion_otra_empresa(f.get("texto"))), None)
@@ -1060,6 +1054,61 @@ def _normalizar_nombre(nombre):
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", texto.lower())).strip()
 
 
+def _un_digito_distinto(a, b) -> bool:
+    return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) == 1
+
+
+def _corregir_ocs_con_sap(metadata, no_existen, stod_db, id_empresa) -> dict:
+    """OC correcta de cada número que no existe en SAP: ``{correcta: leída}``. Una OC escaneada puede traer la capa de
+    texto del escáner con un dígito mal (#7435: 26414154 por 26014154) y el OCR también se equivoca. Solo se corrige
+    si en SAP hay exactamente una OC abierta del mismo proveedor (NIT), con el mismo total y un solo dígito distinto;
+    si no, la OC queda bloqueada para que se revise contra el documento."""
+    nit = metadata.get("NIT")
+    if not no_existen or not nit or nit == "NIT_DESCONOCIDO":
+        return {}
+    abiertas = stod_db.ocs_abiertas_de_proveedor_sap(nit, id_empresa)
+    totales = metadata.get("OCTotales") or {}
+    leidas = {str(oc) for oc in totales} | {str(metadata.get("OrdenCompra"))}
+    corregidas = {}
+    for oc in no_existen:
+        total = totales.get(oc) or sum(_monto_factura(f.get("total")) for f in metadata.get("FacturasIndividuales") or []
+                                       if str(f.get("orden_compra")) == oc)
+        if not total:
+            continue
+        candidatas = [a["oc"] for a in abiertas if _un_digito_distinto(oc, a["oc"]) and abs(a["total"] - float(total)) <= 0.01
+                      and a["oc"] not in leidas and a["oc"] not in corregidas]
+        if len(candidatas) == 1:
+            corregidas[candidatas[0]] = oc
+        else:
+            log.info(f"OC {oc} no existe en SAP y no se pudo corregir: {len(candidatas)} OC abiertas del proveedor "
+                     "con el mismo total y un dígito distinto")
+    return corregidas
+
+
+def _monto_factura(valor) -> float:
+    try:
+        return float(str(valor or 0).replace(",", ""))
+    except ValueError:
+        return 0.0
+
+
+def _renombrar_oc(metadata, leida, correcta):
+    """Cambia el número de una OC en todo lo leído del correo (totales, quién la hizo, páginas, facturas...)."""
+    for clave, valor in list(metadata.items()):
+        if clave == "OrdenCompra" and str(valor) == leida:
+            metadata[clave] = correcta
+        elif isinstance(valor, dict) and leida in valor:
+            items = [(correcta if k == leida else k, v) for k, v in valor.items()]
+            valor.clear()
+            valor.update(items)
+        elif isinstance(valor, list):
+            for i, x in enumerate(valor):
+                if x == leida:
+                    valor[i] = correcta
+                elif isinstance(x, dict) and str(x.get("orden_compra")) == leida:
+                    x["orden_compra"] = correcta
+
+
 def _completar_con_sap(metadata, stod_db):
     """Con el número de cada OC, toma de SAP quién la realizó y su total (solo lectura). El OCR de una OC
     escaneada puede mezclar en "OC realizada por" las anotaciones a mano de la hoja (y separar en varias
@@ -1077,6 +1126,24 @@ def _completar_con_sap(metadata, stod_db):
     except Exception as e:
         log.warning(f"No se pudieron consultar las OC en SAP; se usa lo leído por OCR: {e}")
         return
+    id_empresa = empresa["Id_Empresa"] if empresa else 1
+    faltantes, estado = ocs - set(datos), {}
+    if faltantes:
+        try:
+            estado = stod_db.estado_ocs_sap(faltantes, id_empresa)
+            corregidas = _corregir_ocs_con_sap(metadata, sorted(faltantes - set(estado)), stod_db, id_empresa)
+            datos.update(stod_db.datos_ocs_sap(set(corregidas), id_empresa) if corregidas else {})
+        except Exception as e:
+            log.warning(f"No se pudo buscar en SAP la OC correcta de {', '.join(sorted(faltantes))}: {e}")
+            corregidas = {}
+        for corregida, leida in corregidas.items():
+            if corregida in datos:
+                _renombrar_oc(metadata, leida, corregida)
+                metadata.setdefault("OCsCorregidasSAP", {})[corregida] = leida
+                ocs = (ocs - {leida}) | {corregida}
+                log.info(f"OC {leida} no existe en SAP: se usa la {corregida} (única OC abierta del proveedor con el "
+                         "mismo total y un dígito distinto)")
+        sin_total = set(metadata.get("OCsSinTotal") or [])
     from .ocr import gerentes_de_persona
     mapeo = Autorizador.query.all()
     realizados = metadata.setdefault("RealizadoPorOC", {})
@@ -1109,6 +1176,9 @@ def _completar_con_sap(metadata, stod_db):
     faltantes = ocs - set(datos)
     if faltantes:
         log.info(f"OC no encontradas en SAP (se usa el OCR): {', '.join(sorted(faltantes))}")
+    # Con estas no se puede crear la contraseña (bloqueo en la propuesta y otra vez justo antes de grabar)
+    metadata["OCsNoEnSAP"] = {oc: "anulada" if (estado.get(oc) or {}).get("anulada") else "no existe"
+                              for oc in sorted(faltantes)}
     metadata["DatosSAP"] = datos
     _marcar_fuera_de_cartera(metadata, datos, mapeo, stod_db, empresa["Id_Empresa"] if empresa else 1)
     # Áreas con gestión propia (Grafipronto, Taller zona 13, Taller Isuzu Periférico): por los centros de beneficio
@@ -1117,12 +1187,10 @@ def _completar_con_sap(metadata, stod_db):
     gestion = {}
     for oc, d in datos.items():
         encontrada = area_gestion_propia(d.get("centros"))
-        # Una OC que reparte un gasto entre muchas áreas (p. ej. de Administración) no es de estas áreas: solo
-        # se rechaza si toda la OC es suya y se deja para revisar si al menos la mitad del monto lo es
-        if encontrada and encontrada[1] >= 0.5:
-            area, parte = encontrada
-            gestion[oc] = {"area": area, "completa": parte >= 1.0,
-                           "detalle": "centro de beneficio en SAP" + ("" if parte >= 1.0 else f": {parte:.0%} del monto")}
+        # Solo es del área si toda la OC es suya. Una OC mixta es una compra de otra área que reparte el gasto
+        # (#32002031: Informática compró 4 impresoras, 2 cargadas al 1603) y la tramita Tesorería sin alerta
+        if encontrada and encontrada[1] >= 1.0:
+            gestion[oc] = {"area": encontrada[0], "completa": True, "detalle": "centro de beneficio en SAP"}
     for oc, area in (metadata.get("GestionPropiaTextoPorOC") or {}).items():
         if oc not in datos:
             gestion[oc] = {"area": area, "completa": True, "detalle": "según lo impreso en la OC (no se encontró en SAP)"}
@@ -1280,9 +1348,13 @@ def recalcular_propuesta(log_entry, stod):
                             f"{'no se leyó' if r not in leidas else format(leidas[r], ',.2f')})" for r in distintas)
         raise RuntimeError(f"Al leer de nuevo los documentos cambian las facturas: {detalle}. "
                            "Este registro se debe reprocesar desde el correo.")
-    for f in facturas:   # cada factura conserva la OC con la que se concilió
-        f["orden_compra"] = esperadas[str(f["referencia"])].get("orden_compra") or f.get("orden_compra")
-    ocs = list(dict.fromkeys(str(l['orden_compra']) for l in propias if l.get('orden_compra')))
+    # Cada factura conserva la OC con la que se concilió, salvo que SAP haya corregido ese número
+    corregida = {leida: correcta for correcta, leida in (metadata.get("OCsCorregidasSAP") or {}).items()}
+    for f in facturas:
+        oc = str(esperadas[str(f["referencia"])].get("orden_compra") or f.get("orden_compra") or "")
+        f["orden_compra"] = corregida.get(oc, oc) or None
+    ocs = list(dict.fromkeys(corregida.get(str(l['orden_compra']), str(l['orden_compra']))
+                             for l in propias if l.get('orden_compra')))
 
     nota_proveedor = _proveedor_segun_sap(metadata, facturas)
     datos_comprobante = {"nit": metadata.get("NIT", ""), "autorizador": metadata.get("Autorizador", ""),

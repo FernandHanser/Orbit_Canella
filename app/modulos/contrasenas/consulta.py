@@ -329,15 +329,18 @@ def validar_en_stod(lineas, ocs, nit, id_empresa, stod: FuenteStod) -> list[dict
 
 
 def revalidar_en_stod(propuesta: dict, stod: FuenteStod) -> dict:
-    """STOD pudo cambiar desde que se armó la propuesta: se vuelven a buscar duplicados y anticipos."""
+    """STOD pudo cambiar desde que se armó la propuesta: se vuelven a buscar duplicados y anticipos. Y, como candado
+    justo antes de grabar (con Aceptar o la emisión automática), cada OC debe existir en SAP, vigente y del proveedor."""
     import copy
     p = copy.deepcopy(propuesta)
     e = p["encabezado"]
     if not e.get("id_empresa"):
         return p
     ocs = sorted({str(l["orden_compra"]) for l in p["lineas"] if l.get("orden_compra")})
-    p["alertas"] = [a for a in p["alertas"] if a.get("tipo") not in ("duplicado", "anticipo")]
+    p["alertas"] = [a for a in p["alertas"] if a.get("tipo") not in ("duplicado", "anticipo", "oc_sap")]
     p["alertas"].extend(validar_en_stod(p["lineas"], ocs, e.get("proveedor_nit"), e["id_empresa"], stod))
+    if ocs:
+        p["alertas"].extend(reglas.alertas_oc_en_sap(ocs, stod.estado_ocs_sap(ocs, e["id_empresa"]), e.get("proveedor_nit")))
     p["estado"] = reglas.estado(p["alertas"])
     return p
 

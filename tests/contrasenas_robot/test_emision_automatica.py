@@ -83,6 +83,15 @@ def test_sin_grabacion_en_stod_no_emite(bd, encendida, monkeypatch):
     assert _emitir(_registro(bd), stod) == "apagada" and stod.grabadas == []
 
 
+def test_no_graba_una_oc_que_no_existe_en_sap(bd, encendida):
+    # Candado justo antes de grabar (#7435): la OC de la propuesta ya no está, o nunca estuvo, vigente en SAP
+    stod = StodGrabador()
+    stod.ocs_sap = {}
+    r = _registro(bd)
+    assert _emitir(r, stod).startswith("manual:") and stod.grabadas == []
+    assert r.estado_contrasena == "PENDIENTE"
+
+
 def test_sin_alertas_y_30_dias_se_emite_sola(bd, encendida):
     stod = StodGrabador()
     r = _registro(bd)

@@ -78,6 +78,8 @@ class FuenteStod(Protocol):
 
     def anticipos_de_ocs(self, ordenes_compra, id_empresa: int) -> dict[str, list[dict]]: ...
 
+    def estado_ocs_sap(self, ocs, id_empresa: int) -> dict[str, dict]: ...
+
 
 def _conectar_pyodbc(cadena: str, timeout: int):
     import pyodbc
@@ -243,6 +245,44 @@ class ConsultasRobot:
                 if str(f["DocNum"]) in datos and centro:
                     datos[str(f["DocNum"])]["centros"][centro] = float(f["Monto"] or 0)
         return datos
+
+    def estado_ocs_sap(self, ocs, id_empresa: int) -> dict[str, dict]:
+        """Si cada OC existe en SAP, aunque esté anulada: ``{oc: {"anulada", "nit_proveedor"}}``. Las que no existen
+        no aparecen. Es el candado antes de grabar: una contraseña solo se crea con OC vigentes de su proveedor."""
+        ocs = sorted({int(oc) for oc in ocs if re.fullmatch(r"[0-9]{1,9}", str(oc or ""))})
+        sap = self._sap_empresa(id_empresa) if ocs else None
+        if not sap:
+            return {}
+        datos: dict[str, dict] = {}
+        for inicio in range(0, len(ocs), LOTE):
+            bloque = ocs[inicio:inicio + LOTE]
+            for f in self._consultar(
+                    f"SELECT O.DocNum, O.CANCELED, C.AddID FROM {sap}.OPOR O WITH (NOLOCK) "
+                    f"LEFT JOIN {sap}.OCRD C WITH (NOLOCK) ON C.CardCode = O.CardCode "
+                    f"WHERE O.DocNum IN ({','.join('?' * len(bloque))})", bloque):
+                anulada = str(f["CANCELED"] or "").strip().upper() != "N"
+                previa = datos.get(str(f["DocNum"]))
+                # Con el mismo DocNum puede haber una anulada y otra vigente: cuenta la vigente
+                if previa is None or (previa["anulada"] and not anulada):
+                    datos[str(f["DocNum"])] = {"anulada": anulada, "nit_proveedor": str(f["AddID"] or "").strip()}
+        return datos
+
+    def ocs_abiertas_de_proveedor_sap(self, nit, id_empresa: int) -> list[dict]:
+        """OC abiertas y no anuladas en SAP del proveedor de ese NIT (OCRD.AddID): ``[{"oc", "total"}]``."""
+        nit = re.sub(r"[^0-9K]", "", str(nit or "").upper())
+        sap = self._sap_empresa(id_empresa) if nit else None
+        if not sap:
+            return []
+        salida = []
+        for f in self._consultar(
+                f"SELECT O.DocNum, O.DocCur, O.DocTotal, O.DocTotalFC FROM {sap}.OPOR O WITH (NOLOCK) "
+                f"JOIN {sap}.OCRD C WITH (NOLOCK) ON C.CardCode = O.CardCode "
+                f"WHERE O.CANCELED = 'N' AND O.DocStatus = 'O' "
+                f"AND REPLACE(REPLACE(UPPER(C.AddID), '-', ''), ' ', '') = ?", (nit,)):
+            local = str(f["DocCur"] or "").strip().upper() in ("GTQ", "QTZ", "Q", "")
+            total = f["DocTotal"] if local or not f["DocTotalFC"] else f["DocTotalFC"]
+            salida.append({"oc": str(f["DocNum"]), "total": float(total or 0)})
+        return salida
 
     def facturas_sap_de_ocs(self, ocs, id_empresa: int) -> dict[str, list[dict]]:
         """Facturas de proveedor ya registradas en SAP (OPCH no canceladas) que vienen de esas OC:

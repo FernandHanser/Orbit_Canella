@@ -127,7 +127,9 @@ def _fecha_segun_sap(encabezado, ocs, metadata, datos_comprobante, alerta):
     # Condición de cada OC: decide si la contraseña se revisa a mano o se crea automáticamente (tipo_emision)
     encabezado["condiciones_ocs"] = [list(c) for c in condiciones]
     if not condiciones or not recibido:
-        if datos_comprobante.get("origen_condiciones") == "stod":
+        # Una OC que no está vigente en SAP ya tiene su bloqueo (oc_sap): la condición de pago no es lo que falta
+        no_en_sap = metadata.get("OCsNoEnSAP") or {}
+        if datos_comprobante.get("origen_condiciones") == "stod" and any(str(oc) not in no_en_sap for oc in ocs):
             alerta("revisar", f"No se encontró la condición de pago de la OC en SAP; se usó la del proveedor en STOD "
                               f"({encabezado.get('condiciones_pago')}). Confirme la fecha de cheque.",
                    "fecha_cheque")
@@ -194,6 +196,15 @@ def armar_contrasena_propuesta(registro, metadata, datos_comprobante, stod, line
         alerta("bloqueo", ALERTA_SIN_FORMA_DE_PAGO, "forma_pago")
     if datos_comprobante.get("nota_proveedor"):   # NIT de la OC comparado con el proveedor de la OC en SAP
         alerta(datos_comprobante["nota_proveedor"]["nivel"], datos_comprobante["nota_proveedor"]["mensaje"], "proveedor_sap")
+    no_en_sap = metadata.get("OCsNoEnSAP")
+    if no_en_sap is not None:   # se consultó SAP al leer el correo
+        estado_sap = {str(oc): {"anulada": no_en_sap.get(str(oc)) == "anulada"} for oc in ocs
+                      if no_en_sap.get(str(oc)) != "no existe"}
+        alertas.extend(reglas.alertas_oc_en_sap(ocs, estado_sap))
+    for corregida, leida in (metadata.get("OCsCorregidasSAP") or {}).items():
+        if corregida in ocs:
+            alerta("info", f"En el documento se leyó la OC {leida}, que no existe en SAP; se usó la {corregida}: la "
+                           "única OC abierta del proveedor con el mismo total y un solo dígito distinto.", "oc_corregida")
     _fecha_segun_sap(encabezado, ocs, metadata, datos_comprobante, alerta)
     if not encabezado["fecha_cheque"]:
         alerta("revisar", "No se pudo calcular la fecha de cheque (faltan los días de crédito del proveedor).", "fecha_cheque")

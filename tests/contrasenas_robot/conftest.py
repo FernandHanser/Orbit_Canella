@@ -87,6 +87,20 @@ class StodFalso:
     def correos_proveedor(self, codigo, nit, id_empresa):
         return self.correos
 
+    # Estado de las OC en SAP ({oc: {'anulada', 'nit_proveedor'}}); None: toda OC existe y está vigente
+    ocs_sap = None
+
+    def estado_ocs_sap(self, ocs, id_empresa):
+        if self.ocs_sap is None:
+            return {str(oc): {"anulada": False, "nit_proveedor": ""} for oc in ocs}
+        return {str(oc): self.ocs_sap[str(oc)] for oc in ocs if str(oc) in self.ocs_sap}
+
+    # OC abiertas del proveedor en SAP ([{'oc', 'total'}]), para corregir una OC mal leída
+    abiertas_sap = []
+
+    def ocs_abiertas_de_proveedor_sap(self, nit, id_empresa):
+        return list(self.abiertas_sap)
+
     # Facturas ya registradas en SAP por OC ({oc: [{'numero', 'serie', 'total', 'texto'}]}); vacío por defecto
     facturas_sap = {}
 

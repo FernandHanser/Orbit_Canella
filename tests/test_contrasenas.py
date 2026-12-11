@@ -1602,9 +1602,15 @@ def _propuesta(**encabezado):
 class StodValidacion(StodGerentes):
     """STOD simulado con lo que se vuelve a consultar al aceptar: facturas ya en contraseñas y anticipos en SAP."""
 
-    def __init__(self, en_contrasenas=(), anticipos=None, **kw):
+    def __init__(self, en_contrasenas=(), anticipos=None, ocs_sap=None, **kw):
         super().__init__(**kw)
         self.en_contrasenas, self.anticipos = list(en_contrasenas), anticipos or {}
+        self.ocs_sap = ocs_sap   # {oc: {"anulada", "nit_proveedor"}}; None: toda OC existe y está vigente
+
+    def estado_ocs_sap(self, ocs, id_empresa):
+        if self.ocs_sap is None:
+            return {str(oc): {"anulada": False, "nit_proveedor": ""} for oc in ocs}
+        return {str(oc): self.ocs_sap[str(oc)] for oc in ocs if str(oc) in self.ocs_sap}
 
     def contrasenas_de_facturas(self, referencias):
         self.consultas.append(("facturas", sorted(referencias)))
