@@ -235,7 +235,7 @@ class ConsultasRobot:
                                            "abierta": str(f["DocStatus"] or "").strip().upper() == "O",
                                            "fecha": f["DocDate"], "comentario": str(f["Comentario"] or "").strip(),
                                            "condicion_pago": str(f["PymntGroup"] or "").strip() or None,
-                                           "centros": {}}
+                                           "centros": {}, "cuentas": {}}
             for f in self._consultar(
                     f"SELECT O.DocNum, L.OcrCode, SUM(ABS(L.LineTotal)) AS Monto FROM {sap}.POR1 L WITH (NOLOCK) "
                     f"JOIN {sap}.OPOR O WITH (NOLOCK) ON O.DocEntry = L.DocEntry "
@@ -244,6 +244,17 @@ class ConsultasRobot:
                 centro = str(f["OcrCode"] or "").strip()
                 if str(f["DocNum"]) in datos and centro:
                     datos[str(f["DocNum"])]["centros"][centro] = float(f["Monto"] or 0)
+            # Primer dígito de la cuenta contable de cada línea (el código que se ve en SAP es OACT.FormatCode):
+            # decide si la contraseña se crea sola, espera a Tesorería o se rechaza (reglas.motivo_por_cuenta)
+            cuenta = "LEFT(ISNULL(NULLIF(A.FormatCode, ''), L.AcctCode), 1)"
+            for f in self._consultar(
+                    f"SELECT O.DocNum, {cuenta} AS Cuenta, SUM(ABS(L.LineTotal)) AS Monto FROM {sap}.POR1 L WITH (NOLOCK) "
+                    f"JOIN {sap}.OPOR O WITH (NOLOCK) ON O.DocEntry = L.DocEntry "
+                    f"LEFT JOIN {sap}.OACT A WITH (NOLOCK) ON A.AcctCode = L.AcctCode "
+                    f"WHERE O.CANCELED = 'N' AND O.DocNum IN ({','.join('?' * len(bloque))}) "
+                    f"GROUP BY O.DocNum, {cuenta}", bloque):
+                if str(f["DocNum"]) in datos:
+                    datos[str(f["DocNum"])]["cuentas"][str(f["Cuenta"] or "").strip()] = float(f["Monto"] or 0)
         return datos
 
     def estado_ocs_sap(self, ocs, id_empresa: int) -> dict[str, dict]:

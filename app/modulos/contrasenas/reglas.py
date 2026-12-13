@@ -75,6 +75,59 @@ def condiciones_manuales(propuesta):
     return [f"OC {oc}: {texto}" for oc, texto in condiciones if normal(texto) in CONDICIONES_MANUALES]
 
 
+# Cuenta contable de las líneas de la OC (primer dígito), según Tesorería el 11/12/2026. En producción CPALACIOS
+# hace contraseñas de las cuatro: 1 y 5 se crean solas todo el mes, 2 las revisa siempre Tesorería y 6 se crea sola
+# hasta el último día de recepción de facturas. Cualquier otra (o una línea sin cuenta) no la tramita Tesorería.
+CUENTAS_ADMITIDAS = {"1", "2", "5", "6"}
+
+
+def ultimo_dia_automatico_cuenta_6(dia: date) -> date | None:
+    """Último día del mes de ``dia`` en que una OC con cuenta 6 se crea sola, o ``None`` si no hay límite (antes de
+    diciembre de 2026). Diciembre de 2026: el 18. Desde 2027: el 23, el último día de recepción de facturas impreso
+    en la OC; si cae sábado o domingo, el viernes anterior."""
+    if (dia.year, dia.month) < (2026, 12):
+        return None
+    if (dia.year, dia.month) == (2026, 12):
+        return date(2026, 12, 18)
+    limite = date(dia.year, dia.month, 23)
+    return limite - timedelta(days=max(0, limite.weekday() - 4))
+
+
+def cuentas_no_admitidas(cuentas) -> list[str]:
+    """Primeros dígitos de cuenta contable de una OC que Tesorería no tramita (``""``: línea sin cuenta en SAP)."""
+    return sorted(c for c in (cuentas or {}) if c not in CUENTAS_ADMITIDAS)
+
+
+def describir_cuentas(digitos) -> str:
+    return ", ".join("sin cuenta" if not d else f"que empieza con {d}" for d in digitos)
+
+
+def motivo_por_cuenta(cuentas_ocs, fecha_recepcion) -> str | None:
+    """Por qué la cuenta contable de las OC impide crear la contraseña sola, o ``None`` si lo permite. Manda la
+    más estricta: una OC trae líneas de varias cuentas (Telefacsimil: 1 IVA y 2 importación) y no se puede partir."""
+    por_oc = {str(oc): set(digitos) for oc, digitos in cuentas_ocs}
+    con_2 = sorted(oc for oc, d in por_oc.items() if "2" in d)
+    if con_2:
+        return f"La OC {', '.join(con_2)} tiene cuenta contable que empieza con 2: Tesorería la revisa todo el mes."
+    otras = sorted(oc for oc, d in por_oc.items() if not d or cuentas_no_admitidas(dict.fromkeys(d)))
+    if otras:
+        return f"La OC {', '.join(otras)} tiene una cuenta contable que no es 1, 2, 5 ni 6."
+    con_6 = sorted(oc for oc, d in por_oc.items() if "6" in d)
+    if not con_6:
+        return None
+    try:
+        dia = date.fromisoformat(str(fecha_recepcion or ""))
+    except ValueError:
+        return (f"La OC {', '.join(con_6)} tiene cuenta contable que empieza con 6 y no se sabe cuándo llegó el correo "
+                "para aplicar el último día de emisión automática.")
+    limite = ultimo_dia_automatico_cuenta_6(dia)
+    if limite and dia > limite:
+        return (f"La OC {', '.join(con_6)} tiene cuenta contable que empieza con 6 y el correo llegó el "
+                f"{dia:%d/%m/%Y}, después del último día de emisión automática del mes ({limite:%d/%m/%Y}): "
+                "Tesorería la revisa.")
+    return None
+
+
 # El parámetro se llama «estado», como en el prototipo, aunque tape a la función: aquí no se usa.
 def tipo_emision(propuesta, estado=None):
     """``("AUTOMATICA" | "MANUAL" | None, motivo)``. Ante cualquier duda es MANUAL: una contraseña creada
@@ -105,6 +158,16 @@ def tipo_emision(propuesta, estado=None):
     if sin_verificar:
         return "MANUAL", (f"No se pudo comprobar el número de la factura {', '.join(sin_verificar)}: no coincide con su "
                           "Número de Autorización FEL (o no se leyó) y SAP no la tiene registrada. Confírmelo en el documento.")
+    cuentas = e.get("cuentas_ocs")
+    if cuentas is None:
+        return "MANUAL", ("Esta propuesta se armó antes de que el sistema revisara la cuenta contable de las OC. "
+                          "Pulse Recalcular para revisarla.")
+    sin_cuenta = sorted(ocs - {str(oc) for oc, _ in cuentas})
+    if sin_cuenta:
+        return "MANUAL", f"No se encontró en SAP la cuenta contable de la OC {', '.join(sin_cuenta)}."
+    motivo = motivo_por_cuenta(cuentas, e.get("fecha_recepcion"))
+    if motivo:
+        return "MANUAL", motivo
     return "AUTOMATICA", f"Condición de pago {', '.join(sorted({t for _, t in condiciones}))}."
 
 

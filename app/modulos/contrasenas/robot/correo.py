@@ -250,6 +250,16 @@ def _conciliar_por_oc(metadata, facturas_individuales, nombre_proveedor, simbolo
             detalle_interno=f"FUERA DE CARTERA: {f['gerente']} no está en Autorizadores; no se genera la contraseña "
                             f"ni se avisa al proveedor ({f['detalle']}).")
 
+    cuenta_no_admitida = metadata.get("CuentaNoAdmitidaPorOC") or {}
+
+    def resultado_cuenta_no_admitida(oc):
+        cuentas = reglas.describir_cuentas(cuenta_no_admitida[oc])
+        return ResultadoConciliacion(
+            "CUENTA_NO_ADMITIDA", Decimal('0'), Decimal('0'),
+            f"La OC {oc} tiene una cuenta contable {cuentas}, que Tesorería no tramita.",
+            detalle_interno=f"CUENTA CONTABLE NO ADMITIDA ({cuentas}): Tesorería solo tramita cuentas que empiezan con "
+                            "1, 2, 5 y 6; no se genera la contraseña ni se avisa al proveedor.")
+
     salida = {}
     for oc, facturas in grupos.items():
         # OC de un área que gestiona sus propias contraseñas: se rechaza sin aviso al proveedor
@@ -260,6 +270,10 @@ def _conciliar_por_oc(metadata, facturas_individuales, nombre_proveedor, simbolo
         if oc in fuera_cartera:
             log.info(f"  OC {oc}: FUERA_DE_CARTERA ({fuera_cartera[oc]['gerente']})")
             salida[oc] = {"facturas": facturas, "total": oc_totales.get(oc), "resultado": resultado_fuera_de_cartera(oc)}
+            continue
+        if oc in cuenta_no_admitida:
+            log.info(f"  OC {oc}: CUENTA_NO_ADMITIDA ({cuenta_no_admitida[oc]})")
+            salida[oc] = {"facturas": facturas, "total": oc_totales.get(oc), "resultado": resultado_cuenta_no_admitida(oc)}
             continue
         # La OC o una de sus facturas nombra a otra empresa del grupo (Mauto): no se genera la contraseña
         frase = otra_empresa.get(oc) or next((mencion_otra_empresa(f.get("texto")) for f in facturas
@@ -1240,6 +1254,9 @@ def _completar_con_sap(metadata, stod_db):
     metadata["OCsNoEnSAP"] = {oc: "anulada" if (estado.get(oc) or {}).get("anulada") else "no existe"
                               for oc in sorted(faltantes)}
     metadata["DatosSAP"] = datos
+    # Cuentas que Tesorería no tramita (no empiezan con 1, 2, 5 ni 6, o la línea no tiene cuenta): se rechaza sin aviso
+    metadata["CuentaNoAdmitidaPorOC"] = {oc: reglas.cuentas_no_admitidas(d["cuentas"]) for oc, d in datos.items()
+                                         if reglas.cuentas_no_admitidas(d.get("cuentas"))}
     _marcar_fuera_de_cartera(metadata, datos, mapeo, stod_db, empresa["Id_Empresa"] if empresa else 1)
     # Áreas con gestión propia (Grafipronto, Taller zona 13, Taller Isuzu Periférico): por los centros de beneficio
     # de SAP; si la OC no está en SAP, por lo impreso en la OC
@@ -1475,7 +1492,7 @@ def _armar_registro_grupo(ocs, por_oc, simbolo):
         return dict(sub[ocs[0]], ocs=ocs, facturas=facturas)
 
     estados = {oc: por_oc[oc]["resultado"].estado for oc in ocs}
-    for estado_final in ("GESTION_PROPIA", "FUERA_DE_CARTERA", "OTRA_EMPRESA_GRUPO", "OC_EN_CERO", "NIT_NO_COINCIDE", "SIN_TOTAL_OC", "SIN_FACTURA", "SOBREMONTO", "DUPLICADO", "PENDIENTE_COMPLEMENTO"):
+    for estado_final in ("GESTION_PROPIA", "FUERA_DE_CARTERA", "CUENTA_NO_ADMITIDA", "OTRA_EMPRESA_GRUPO", "OC_EN_CERO", "NIT_NO_COINCIDE", "SIN_TOTAL_OC", "SIN_FACTURA", "SOBREMONTO", "DUPLICADO", "PENDIENTE_COMPLEMENTO"):
         afectadas = [oc for oc in ocs if estados[oc] == estado_final]
         if afectadas:
             break
@@ -1495,7 +1512,8 @@ def _armar_registro_grupo(ocs, por_oc, simbolo):
         problemas = [oc for oc in ocs if estados[oc] != "COMPLETO_ACEPTADO"]
         detalle = " | ".join(f"OC {oc}: {sub[oc]['missing_str']}" for oc in problemas if sub[oc]["missing_str"])
         mensaje = " ".join(sub[oc]["mensaje_notificacion"] for oc in problemas if sub[oc]["mensaje_notificacion"])
-        tipo = None if estado_final in ("SIN_TOTAL_OC", "OTRA_EMPRESA_GRUPO", "GESTION_PROPIA", "FUERA_DE_CARTERA") else (
+        tipo = None if estado_final in ("SIN_TOTAL_OC", "OTRA_EMPRESA_GRUPO", "GESTION_PROPIA", "FUERA_DE_CARTERA",
+                                       "CUENTA_NO_ADMITIDA") else (
             "RECHAZADA" if estado_final in ("SIN_FACTURA", "NIT_NO_COINCIDE", "PENDIENTE_COMPLEMENTO", "OC_EN_CERO")
             else estado_final)
         registro = {"estado": "Rechazada",
@@ -1541,10 +1559,10 @@ def _armar_registro(oc, estado_final, resultado, facturas, missing, simbolo):
         missing_str = f"NIT NO COINCIDE: factura(s) {', '.join(ajenas)} no son del proveedor de la OC {oc}."[:255]
         tipo_notificacion = "RECHAZADA"
         mensaje_notificacion = resultado.mensaje_alerta if resultado else missing_str
-    elif estado_final in ("OTRA_EMPRESA_GRUPO", "GESTION_PROPIA", "FUERA_DE_CARTERA"):
+    elif estado_final in ("OTRA_EMPRESA_GRUPO", "GESTION_PROPIA", "FUERA_DE_CARTERA", "CUENTA_NO_ADMITIDA"):
         # Decisión de Tesorería: no se genera ni se avisa al proveedor (Mauto: la gestiona Tesorería; Grafipronto y
         # los talleres de zona 13 e Isuzu Periférico: cada área hace sus propias contraseñas; gerentes que no están
-        # en Autorizadores: no son de la cartera de Tesorería)
+        # en Autorizadores: no son de la cartera de Tesorería; cuentas contables que no son 1, 2, 5 ni 6)
         estado = "Rechazada"
         missing_str = resultado.detalle_interno[:255]
         tipo_notificacion = None

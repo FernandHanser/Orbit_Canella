@@ -43,6 +43,7 @@ def _registro(bd, condicion="30 dias", estado_contrasena="PENDIENTE", fecha_cheq
              "fecha_cheque": fecha_cheque}
     propuesta = armar_contrasena_propuesta(registro_oc, {"Empresa": "CANELLA, S.A."}, datos, StodFalso())
     propuesta["encabezado"]["condiciones_ocs"] = [["42017333", condicion]]
+    propuesta["encabezado"]["cuentas_ocs"] = [["42017333", ["1"]]]
     r = Solicitud(msg_id=msg, remitente="proveedor@ejemplo.com", asunto="Factura 123456", recibido=datetime.now(),
                   estado="Aceptada", propuesta=json.dumps(propuesta), estado_contrasena=estado_contrasena,
                   validacion=json.dumps(validacion) if validacion else None)
@@ -194,6 +195,7 @@ class TestFormaDePago:
                  "forma_pago": None, "fecha_cheque": "2026-12-11"}
         p = armar_contrasena_propuesta(registro_oc, {"Empresa": "CANELLA, S.A."}, datos, StodGrabador())
         p["encabezado"]["condiciones_ocs"] = [["42017333", "30 dias"]]
+        p["encabezado"]["cuentas_ocs"] = [["42017333", ["1"]]]
         r = Solicitud(msg_id="FP-1", remitente="p@x.com", asunto="F", recibido=datetime.now(), estado="Aceptada",
                       propuesta=json.dumps(p), estado_contrasena="PENDIENTE", empresa="CANELLA, S.A.")
         bd.session.add(r)

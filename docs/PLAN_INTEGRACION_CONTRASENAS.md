@@ -53,6 +53,21 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    - Revisar el control de correos.
 7. **Emisión automática:** graba sola, sin Aceptar, la contraseña nueva que no tiene alertas y
    cuya condición de pago no es CONTADO ni 8 días. Tiene un tope diario.
+   - **Cuenta contable de la OC** (primer dígito de la cuenta de sus líneas en SAP; regla de Tesorería del
+     11/12/2026). Cuenta la fecha de llegada del correo, en hora de Guatemala:
+
+     | Cuenta | Qué pasa |
+     |---|---|
+     | 1 y 5 | Se crea sola todo el mes |
+     | 2 | Queda pendiente todo el mes: la revisa Tesorería |
+     | 6 | Se crea sola hasta el último día de emisión automática; después queda pendiente |
+     | Otra (3, 4, 7, 8…) o línea sin cuenta | Se rechaza en el panel, sin aviso al proveedor (`CUENTA_NO_ADMITIDA`) |
+
+   - Último día de emisión automática de la cuenta 6: en diciembre de 2026, el 18. Desde enero de 2027, el 23; si el
+     23 cae sábado o domingo, el viernes anterior.
+   - Una OC puede tener líneas de varias cuentas (Telefacsimil: 1 y 2; placas: 2 y 6). No se parte, como hace
+     Tesorería: manda la más estricta. Lo mismo entre las OC de una contraseña.
+   - Las propuestas armadas antes de esta regla quedan pendientes hasta que se pulse Recalcular.
 8. **PDF oficial** con los formatos Crystal de STOD (`.rpt`), mediante dos ejecutables .NET
    propios (`bin/crystal_pdf`).
 9. **Correos al proveedor:** avisos de rechazo y el correo de la contraseña. Están construidos y

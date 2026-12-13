@@ -261,7 +261,8 @@ class TestTipoEmision:
     """Minuta 27/11/2026: solo CONTADO y 8 días se revisan a mano; las demás se crean automáticamente."""
 
     def propuesta(self, condiciones, estado="LISTA", ocs=("42017333",)):
-        return {"estado": estado, "encabezado": {"condiciones_ocs": [list(c) for c in condiciones]},
+        return {"estado": estado, "encabezado": {"condiciones_ocs": [list(c) for c in condiciones],
+                                                 "cuentas_ocs": [[oc, ["1"]] for oc in ocs]},
                 "lineas": [{"orden_compra": oc, "referencia": f"F{oc}", "verificacion": "FEL"} for oc in ocs]}
 
     @pytest.mark.parametrize("condicion, tipo", [

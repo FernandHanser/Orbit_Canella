@@ -126,6 +126,10 @@ def _fecha_segun_sap(encabezado, ocs, metadata, datos_comprobante, alerta):
                    if (datos_sap.get(str(oc)) or {}).get("condicion_pago")]
     # Condición de cada OC: decide si la contraseña se revisa a mano o se crea automáticamente (tipo_emision)
     encabezado["condiciones_ocs"] = [list(c) for c in condiciones]
+    # Cuenta contable de cada OC y llegada del correo: también deciden la emisión (reglas.motivo_por_cuenta)
+    encabezado["cuentas_ocs"] = [[str(oc), sorted(datos_sap[str(oc)]["cuentas"])] for oc in ocs
+                                 if "cuentas" in (datos_sap.get(str(oc)) or {})]
+    encabezado["fecha_recepcion"] = recibido
     if not condiciones or not recibido:
         # Una OC que no está vigente en SAP ya tiene su bloqueo (oc_sap): la condición de pago no es lo que falta
         no_en_sap = metadata.get("OCsNoEnSAP") or {}
