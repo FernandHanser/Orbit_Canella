@@ -27,6 +27,11 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    - Si la factura tiene una contraseña vigente del mismo proveedor, se bloquea.
    - Si la contraseña es de otro proveedor, se pide revisar solo cuando el monto coincide o falta. Con otro monto
      es otra factura: en FEL dos emisores pueden repetir el número (#7391).
+   - Aun así, STOD no deja grabar un número que ya esté en cualquier contraseña (`CPRO_ConsultaPor_Factura` no
+     mira el proveedor). Esa factura va en una **contraseña aparte**, con un dígito al final del número (1, o el
+     siguiente libre), como lo hace Tesorería (#7422: la 2977579024 de Dual chocaba con A-58522 de INVEROC y
+     Tesorería la grabó como 29775790241 en A-96496). La propuesta lo avisa sin frenar la emisión. En las
+     empresas que graban SERIE-NÚMERO no aplica: la serie ya distingue el número.
    - **El número de cada OC lo confirma SAP** (#7435: la capa de texto del escáner decía 26414154 y la OC es
      la 26014154):
      - Si la OC no existe en SAP, se busca una OC del mismo proveedor (NIT) que esté abierta, tenga el mismo total

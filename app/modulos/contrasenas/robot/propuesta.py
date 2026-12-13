@@ -270,11 +270,20 @@ def armar_contrasena_propuesta(registro, metadata, datos_comprobante, stod, line
                               "falta la otra factura.", "documentos", f.get("referencia"))
     alertas.extend(_alertas_de_emparejamiento(facturas, metadata))
 
-    lineas = [{"referencia": f.get("referencia"), "referencia_stod": f.get("referencia"),
+    for f in facturas:
+        if f.get("referencia_stod") and f["referencia_stod"] != f.get("referencia"):
+            alerta("info", f"La factura {f.get('referencia')} se graba en STOD como {f['referencia_stod']}: su número ya "
+                           f"está en la contraseña {f.get('repetida_en')} de otro proveedor y STOD no acepta números "
+                           "repetidos. Va en una contraseña aparte, como lo hace Tesorería.", "duplicado",
+                   f.get("referencia"))
+    lineas = [{"referencia": f.get("referencia"), "referencia_stod": f.get("referencia_stod") or f.get("referencia"),
                "serie": f.get("serie"), "total": round(_monto(f.get("total")), 2),
                "orden_compra": f.get("orden_compra"), "de_entrega_previa": False,
                # Número comprobado: "FEL" (su Número de Autorización da el mismo número) o, más abajo, "SAP"
                "verificacion": "FEL" if f.get("numero_verificado") else None} for f in facturas]
+    for linea, f in zip(lineas, facturas):
+        if f.get("repetida_en"):
+            linea["repetida_en"] = f["repetida_en"]
     actuales = {l["referencia"] for l in lineas}
     for previa in (lineas_previas or []):
         if previa.get("referencia") not in actuales:

@@ -402,6 +402,60 @@ def _ocs_con_contrasena(por_oc, metadata, stod_db):
     return ya
 
 
+def _ocs_con_numero_de_otro_proveedor(por_oc, metadata, stod_db, omitir=()):
+    """OC con alguna factura cuyo número ya está en una contraseña de STOD de otro proveedor y por otro monto:
+    ``{oc: [(referencia, referencia para STOD, contraseña que la tiene)]}``. La pantalla de STOD no deja grabar un
+    número que ya esté en cualquier contraseña (CPRO_ConsultaPor_Factura no mira el proveedor), y Tesorería lo
+    resuelve con una contraseña aparte y un dígito al final del número (#7422: la 2977579024 de Dual chocaba con la
+    de INVEROC en A-58522 y se grabó como 29775790241 en A-96496). En las empresas que graban SERIE-NÚMERO la serie
+    ya distingue el número. Solo SELECT en STOD; si no responde, no se separa nada."""
+    refs = {f["referencia"] for oc, d in por_oc.items() if oc not in omitir for f in d["facturas"] if f.get("referencia")}
+    if not refs:
+        return {}
+    try:
+        empresa = stod_db.empresa_stod(metadata.get("Empresa"))
+        if empresa and stod_db.formato_referencia_empresa(empresa["Id_Empresa"]) == "SERIE-NUMERO":
+            return {}
+        filas = stod_db.contrasenas_de_facturas(sorted(refs))
+        ajenas = {}   # {referencia: fila de STOD de otro proveedor con el mismo número}
+        for fila in filas:
+            ref = str(fila["Referencia"]).strip()
+            if ref in refs and reglas.nit_limpio(fila.get("Proveedor")) != reglas.nit_limpio(metadata.get("NIT")):
+                ajenas.setdefault(ref, fila)
+        if not ajenas:
+            return {}
+        candidatos = {ref: [f"{ref}{n}" for n in range(1, 10)] for ref in ajenas}
+        ocupados = {str(f["Referencia"]).strip()
+                    for f in stod_db.contrasenas_de_facturas(sorted(c for cs in candidatos.values() for c in cs))}
+    except Exception as e:
+        log.warning(f"No se pudo revisar en STOD si los números de factura ya los usa otro proveedor: {e}")
+        return {}
+    repetidas = {}
+    for oc, d in por_oc.items():
+        if oc in omitir:
+            continue
+        for f in d["facturas"]:
+            fila = ajenas.get(f.get("referencia"))
+            if not fila or not reglas.es_otra_factura(fila, f):
+                continue
+            libre = next((c for c in candidatos[f["referencia"]] if c not in ocupados), None)
+            if libre:
+                contrasena = f"{fila['Serie']}-{fila['Numero']}" if fila.get("Serie") else f"ID {fila['Contrasena']}"
+                repetidas.setdefault(oc, []).append((f["referencia"], libre, contrasena))
+    if repetidas:
+        log.info(f"  Facturas con un número que ya usa otro proveedor en STOD: {repetidas}")
+    return repetidas
+
+
+def _marcar_numero_de_otro_proveedor(por_oc, repetidas):
+    """Deja en cada factura repetida el número con que se graba en STOD y la contraseña con la que chocó."""
+    for oc, lista in repetidas.items():
+        cambio = {ref: (stod, contrasena) for ref, stod, contrasena in lista}
+        for f in por_oc[oc]["facturas"]:
+            if f.get("referencia") in cambio:
+                f["referencia_stod"], f["repetida_en"] = cambio[f["referencia"]]
+
+
 def _anotar_ya_con_contrasena(registro, omitidas, ya_con_contrasena, por_oc):
     """Anota en el registro las OC que se dejaron fuera por tener ya contraseña. Si eran todas sus OC,
     no hay contraseña que generar: Rechazada (DUPLICADO)."""
@@ -960,7 +1014,13 @@ def _evaluar_registros(metadata, facturas_individuales, stod_db, fecha_correo):
         # 1. Evaluar cada OC SIN grabar nada, para decidir el estado de cada contraseña completa
         por_oc = _conciliar_por_oc(metadata, facturas_individuales, nombre_proveedor, simbolo, simular=True)
         ya_con_contrasena = _ocs_con_contrasena(por_oc, metadata, stod_db)
+        repetidas = _ocs_con_numero_de_otro_proveedor(por_oc, metadata, stod_db, omitir=ya_con_contrasena)
+        _marcar_numero_de_otro_proveedor(por_oc, repetidas)
+        grupos = []
         for ocs in _agrupar_por_realizador(metadata, list(por_oc)):
+            aparte = [oc for oc in ocs if oc in repetidas]
+            grupos += [g for g in ([oc for oc in ocs if oc not in repetidas], aparte) if g]
+        for ocs in grupos:
             # Las OC que ya tienen contraseña (del robot o hecha a mano en STOD) se dejan fuera y la contraseña
             # se arma con las nuevas; si todas la tienen, el registro se rechaza como DUPLICADO
             omitidas = [oc for oc in ocs if oc in ya_con_contrasena]
@@ -1353,6 +1413,10 @@ def recalcular_propuesta(log_entry, stod):
     for f in facturas:
         oc = str(esperadas[str(f["referencia"])].get("orden_compra") or f.get("orden_compra") or "")
         f["orden_compra"] = corregida.get(oc, oc) or None
+        antes = esperadas[str(f["referencia"])]
+        stod_antes = str(antes.get("referencia_stod") or "")
+        if stod_antes != str(f["referencia"]) and re.fullmatch(re.escape(str(f["referencia"])) + r"[1-9]", stod_antes):
+            f["referencia_stod"], f["repetida_en"] = stod_antes, antes.get("repetida_en") or "de STOD"
     ocs = list(dict.fromkeys(corregida.get(str(l['orden_compra']), str(l['orden_compra']))
                              for l in propias if l.get('orden_compra')))
 
