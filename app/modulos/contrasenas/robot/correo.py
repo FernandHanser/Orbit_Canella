@@ -150,6 +150,21 @@ def _ignorar_sin_pdf(msg_id, subject):
     no volver a descargar sus adjuntos)."""
     log.info(f"📧 Ignorado: '{subject}' (no trae ningún PDF)")
 
+
+def _es_de_otro_tramite(metadata, asunto) -> bool:
+    """El buzón de Tesorería recibe también liquidaciones, planillas del IGSS, altas de proveedores, estados de cuenta
+    y avisos (de 150 rechazos por documentos faltantes en pruebas, unos 140 eran de esto). Si ninguna página de sus PDF
+    es una OC o una factura, no es un trámite de contraseña: no se rechaza, no va al panel y no se avisa a nadie. Si
+    el asunto habla de una contraseña o de una factura se procesa igual, para que quien la mandó sepa qué faltó."""
+    paginas = [p for ps in (metadata.get("PaginasPorOC") or {}).values() for p in ps]
+    if any(p.get("tipo") in ("OC", "FAC") for p in paginas):
+        return False
+    if metadata.get("OrdenCompra") not in (None, "", "OC_DESCONOCIDA"):
+        return False
+    if metadata.get("FacturaReferencia") not in (None, "", "FACTURA_DESCONOCIDA") or metadata.get("FacturasSinNumero"):
+        return False
+    return not re.search(r"contrase|factur", asunto or "", re.IGNORECASE)
+
 def _conciliar_una_oc(metadata, oc, facturas, total_oc, nombre_proveedor, simbolo, simular):
     """Concilia las facturas de UNA OC contra su total (ConciliadorLogico)."""
     from decimal import Decimal
@@ -686,7 +701,7 @@ def revisar_forma_de_pago_pendiente(stod, emitir=None):
 
 def revisar_buzon(buzon, stod, emitir=None, lote: int = 1) -> dict:
     """Revisa los correos recientes de la bandeja (leídos o no) y procesa hasta ``lote`` trámites nuevos (los correos
-    sin PDF no cuentan: solo se anotan); lo ya reservado se omite. ``CONTRASENAS_CORREO_DESDE`` (hora de Guatemala) evita leer lo que llegó antes de usar este
+    sin PDF o de otros trámites no cuentan: solo se anotan); lo ya reservado se omite. ``CONTRASENAS_CORREO_DESDE`` (hora de Guatemala) evita leer lo que llegó antes de usar este
     buzón. Cada correo va en su propio punto de guardado: si falla, se deshace solo ese y se reintenta después.
     Devuelve el conteo de la corrida."""
     conteo = {"revisados": 0, "procesados": 0, "ignorados": 0, "con_error": 0, "movidos": 0}
@@ -726,7 +741,8 @@ def revisar_buzon(buzon, stod, emitir=None, lote: int = 1) -> dict:
 
 
 def _procesar_un_correo(msg, buzon, stod, emitir=None) -> bool:
-    """Procesa un correo ya reservado. Devuelve False si no es un trámite (no trae PDF)."""
+    """Procesa un correo ya reservado. Devuelve False si no es un trámite (no trae PDF, o sus PDF no tienen OC ni
+    factura)."""
 
     msg_id = msg["id"]
     subject = msg.get("subject") or "(Sin asunto)"   # OWA da None si el correo no trae asunto
@@ -767,7 +783,11 @@ def _procesar_un_correo(msg, buzon, stod, emitir=None) -> bool:
     
     # 2. Extraer datos con OCR
     metadata = extract_metadata_from_documents(rutas_pdfs)
-    
+    if _es_de_otro_tramite(metadata, subject):
+        log.info(f"📧 Ignorado: '{subject}' (sus PDF no traen ninguna OC ni factura: es de otro trámite)")
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        return False
+
     # 2.5 Consultar datos reales de STOD (SQL Server) usando el NIT
     stod_db = stod
     _completar_con_sap(metadata, stod_db)

@@ -216,3 +216,65 @@ def test_los_correos_sin_pdf_no_cuentan_para_el_lote(robot):
                              {"ID-9": [_adjunto("OC-9.pdf")]})
     r = _correr(lote="1")
     assert r.resultado["ignorados"] == 7 and r.resultado["procesados"] == 1
+
+
+def _sin_oc_ni_factura(pdfs):
+    """Lo que devuelve el OCR de una liquidación o una planilla: ninguna página es OC ni factura."""
+    return {"NIT": "NIT_DESCONOCIDO", "OrdenCompra": "OC_DESCONOCIDA", "FacturaReferencia": "FACTURA_DESCONOCIDA",
+            "Empresa": "EMPRESA_DESCONOCIDA", "Autorizador": "AUTORIZADOR_DESCONOCIDO", "OCTotales": {},
+            "FacturasIndividuales": [], "FacturasSinNumero": [], "PaginasIlegibles": [],
+            "PaginasPorOC": {None: [{"pdf": pdfs[0], "idx": 0, "tipo": "UNK"}]}}
+
+
+class TestCorreoDeOtroTramite:
+    """Tesorería, 13/12/2026: los correos de otros trámites (liquidaciones, IGSS, altas de proveedores) no se rechazan,
+    no van al panel y no reciben ningún correo."""
+
+    @pytest.fixture
+    def otro(self, robot, monkeypatch):
+        monkeypatch.setattr(correo, "extract_metadata_from_documents", _sin_oc_ni_factura)
+        avisos = []
+        monkeypatch.setattr(correo, "_avisar_proveedor", lambda *a, **k: avisos.append(a))
+        robot.avisos = avisos
+        return robot
+
+    @pytest.mark.parametrize("asunto", ["ENTREGA CHEQUE LIQUIDACIÓN JUAN PEREZ", "PAGO PLANILLA IGSS OCTUBRE 2026",
+                                        "RE: SOLICITUD DE CÓDIGO DE PROVEEDOR", None])
+    def test_se_ignora_sin_panel_ni_aviso(self, otro, asunto):
+        otro.buzon = BuzonFalso([dict(_mensaje(1), subject=asunto)], {"ID-1": [_adjunto("Voucher.pdf")]})
+        r = _correr()
+        assert r.resultado["ignorados"] == 1 and r.resultado["procesados"] == 0
+        assert Solicitud.query.count() == 0 and otro.avisos == []
+        assert [c.msg_id for c in CorreoProcesado.query.all()] == ["ID-1"]
+        assert _correr().estado == "sin_cambios"
+
+    @pytest.mark.parametrize("asunto", ["Trámite de contraseña", "FACTURAS", "Facturación noviembre"])
+    def test_si_el_asunto_habla_de_contrasena_o_factura_se_rechaza_como_antes(self, otro, asunto):
+        otro.buzon = BuzonFalso([dict(_mensaje(1), subject=asunto)], {"ID-1": [_adjunto("scan.pdf")]})
+        r = _correr()
+        assert r.resultado["procesados"] == 1
+        s = Solicitud.query.one()
+        assert s.estado == "Rechazada" and s.motivo.startswith("Faltan documentos base")
+
+    def test_no_cuenta_para_el_lote(self, otro, monkeypatch):
+        def leer(pdfs):
+            return _metadata(pdfs, "9") if "OC-9" in pdfs[0] else _sin_oc_ni_factura(pdfs)
+        monkeypatch.setattr(correo, "extract_metadata_from_documents", leer)
+        otro.buzon = BuzonFalso([dict(_mensaje(1), subject="Planilla IGSS"), _mensaje(9)], {"ID-1": [_adjunto("Voucher.pdf")], "ID-9": [_adjunto("OC-9.pdf")]})
+        r = _correr(lote="1")
+        assert r.resultado["ignorados"] == 1 and r.resultado["procesados"] == 1
+        assert [s.msg_id for s in Solicitud.query.all()] == ["ID-9"]
+
+
+@pytest.mark.parametrize("metadata, otro", [
+    ({"PaginasPorOC": {None: [{"tipo": "UNK"}]}}, True),
+    ({"PaginasPorOC": {None: [{"tipo": "UNK"}, {"tipo": "FAC"}]}}, False),
+    ({"PaginasPorOC": {"1": [{"tipo": "OC"}]}}, False),
+    ({"PaginasPorOC": {}, "OrdenCompra": "44021677"}, False),
+    ({"PaginasPorOC": {}, "FacturaReferencia": "2840610912"}, False),
+    ({"PaginasPorOC": {}, "FacturasSinNumero": ["fac.pdf (página 1)"]}, False),
+    ({"PaginasPorOC": {}, "PaginasIlegibles": ["1750_001.pdf (página 1)"]}, True),
+])
+def test_es_de_otro_tramite(metadata, otro):
+    base = {"OrdenCompra": "OC_DESCONOCIDA", "FacturaReferencia": "FACTURA_DESCONOCIDA"}
+    assert correo._es_de_otro_tramite({**base, **metadata}, "ENTREGA DE CHEQUE") is otro

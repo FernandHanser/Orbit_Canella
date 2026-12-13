@@ -15,6 +15,11 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
 
 1. **Lee el buzón de Tesorería por OWA** (Exchange Web Services, `exchangelib`) cada 60 s, en un
    hilo dentro del mismo proceso del panel web. No lee nada anterior a `CORREO_DESDE`.
+   - **Correos de otros trámites** (liquidaciones, planillas del IGSS, altas de proveedores, estados de cuenta,
+     avisos): si ninguna página de sus PDF es una OC o una factura, se ignoran. No se rechazan, no aparecen en
+     el panel y no reciben ningún correo; solo quedan anotados para no leerlos otra vez. Si el asunto habla
+     de una contraseña o de una factura se procesan como antes («Faltan documentos»), para que quien la mandó
+     sepa qué faltó. En pruebas, al 13/12/2026, eran unos 300 de los 830 rechazos por documentos faltantes.
 2. **Extrae los datos de los PDF:** texto directo con PyPDF2 y, si no hay texto, OCR con EasyOCR
    y Poppler. Obtiene NIT, empresa, OC, autorizador, facturas, totales, moneda y el número FEL.
    El Número de Autorización FEL se reconoce aunque el texto del PDF lo parta con un espacio dentro de
