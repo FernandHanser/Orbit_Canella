@@ -16,6 +16,9 @@ class ConfiguracionIncompleta(RuntimeError):
     pass
 
 
+SERVIDOR_STOD_PRUEBAS = "128.1.200.70"
+
+
 @dataclass(frozen=True)
 class ConfiguracionStod:
     servidor: str
@@ -28,6 +31,13 @@ class ConfiguracionStod:
     usuario_robot: str = "ROBOT_STOD"
     # Aceptar graba la contraseña en STOD de pruebas solo si se enciende; apagado, queda VALIDADA en simulación.
     grabar: bool = False
+    # Fecha y hora del pase a producción (hora de Guatemala): en STOD de producción solo se graban las solicitudes
+    # de correos que llegaron desde entonces. Producción arranca desde cero; sin esta fecha no se graba nada allí.
+    grabar_desde: str = ""
+
+    @property
+    def es_pruebas(self) -> bool:
+        return self.servidor == SERVIDOR_STOD_PRUEBAS
 
 
 def _valor(nombre: str) -> str:
@@ -49,6 +59,7 @@ def leer() -> ConfiguracionStod:
         timeout=int(_valor("CONTRASENAS_STOD_TIMEOUT") or "10"),
         usuario_robot=_valor("CONTRASENAS_STOD_USUARIO_ROBOT") or "ROBOT_STOD",
         grabar=_valor("CONTRASENAS_STOD_GRABAR").lower() in ("1", "true", "si", "sí"),
+        grabar_desde=_valor("CONTRASENAS_STOD_GRABAR_DESDE"),
     )
 
 

@@ -315,3 +315,19 @@ def test_si_no_se_pueden_leer_los_documentos_no_cambia_nada(bd, encendida, recal
     assert "No se pudo recalcular: La carpeta del registro no tiene los PDF" in recalcular.pulsar(r, StodGrabador())
     bd.session.refresh(r)
     assert r.propuesta == antes and r.validacion is None
+
+
+@pytest.mark.parametrize("desde, graba", [("", False), ("2026-12-02T10:00", False), ("2026-12-02T08:00", True)])
+def test_en_stod_de_produccion_solo_se_emiten_correos_desde_el_pase(bd, encendida, monkeypatch, desde, graba):
+    """Lo de antes del pase no se crea solo en producción, tampoco desde revisar_forma_pago (usa este mismo camino)."""
+    monkeypatch.setattr(configuracion, "leer", lambda: configuracion.ConfiguracionStod(
+        servidor="128.1.200.180", base="STOD_SAPBONE", usuario="u", contrasena="c", grabar=True, grabar_desde=desde))
+    stod = StodGrabador()
+    r = _registro(bd)
+    r.recibido = datetime(2026, 12, 2, 15)   # 09:00 en Guatemala
+    resultado = _emitir(r, stod)
+    if graba:
+        assert resultado.startswith("generada") and len(stod.grabadas) == 1
+    else:
+        assert resultado.startswith("manual:") and "STOD de producción" in resultado
+        assert r.estado_contrasena == "PENDIENTE" and stod.grabadas == []

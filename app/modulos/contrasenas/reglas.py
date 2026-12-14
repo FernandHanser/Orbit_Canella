@@ -241,6 +241,26 @@ def a_hora_local(utc: datetime) -> datetime:
     return utc.replace(tzinfo=timezone.utc).astimezone(ZONA_GUATEMALA).replace(tzinfo=None)
 
 
+def motivo_anterior_al_pase(recibido_utc: datetime | None, es_pruebas: bool, grabar_desde: str) -> str | None:
+    """Por qué una solicitud no se puede grabar en STOD de producción, o ``None`` si se puede. Producción arranca
+    desde cero: lo que llegó antes del pase (``grabar_desde``, hora de Guatemala) ya lo tramitó Tesorería a mano y
+    grabarlo sería un duplicado. Sin la fecha del pase no se graba nada en producción. En STOD de pruebas no aplica."""
+    if es_pruebas:
+        return None
+    try:
+        corte = datetime.fromisoformat(grabar_desde) if grabar_desde else None
+    except ValueError:
+        corte = None
+    if corte is None:
+        return ("No se graba en STOD de producción: falta la fecha y hora del pase (CONTRASENAS_STOD_GRABAR_DESDE) "
+                "o no es válida.")
+    if recibido_utc is None or a_hora_local(recibido_utc) < corte:
+        llegada = f"del {a_hora_local(recibido_utc):%d/%m/%Y %H:%M}" if recibido_utc else "sin fecha"
+        return (f"El correo es {llegada}, anterior al pase a producción ({corte:%d/%m/%Y %H:%M}): Tesorería ya lo "
+                "tramitó y no se graba en STOD de producción.")
+    return None
+
+
 def ordenar(solicitudes):
     """Por día de llegada, del más reciente al más antiguo; dentro de cada día las que ya tienen la
     contraseña generada van al final, porque ya están completas."""

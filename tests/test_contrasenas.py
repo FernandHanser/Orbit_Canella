@@ -1941,6 +1941,20 @@ def test_con_la_grabacion_encendida_aceptar_graba_en_stod_de_pruebas(app, opera,
     assert any(e["evento"] == "contrasenas.solicitud.generada" for e in _eventos(app))
 
 
+@pytest.mark.parametrize("desde, graba", [("", False), ("2026-12-02T10:00", False), ("2026-12-02T08:00", True)])
+def test_en_stod_de_produccion_solo_se_aceptan_correos_desde_el_pase(app, opera, validar, monkeypatch, desde, graba):
+    """Producción arranca desde cero: la solicitud llegó el 02/12 a las 09:00 de Guatemala."""
+    validar.grabar = True
+    monkeypatch.setattr(configuracion, "leer", lambda: configuracion.ConfiguracionStod(
+        servidor="128.1.200.180", base="STOD_SAPBONE", usuario="u", contrasena="c", grabar=True, grabar_desde=desde))
+    html = _accion(opera, _pendiente(), "aceptar")
+    if graba:
+        assert _recargar()[0].estado_contrasena == "GENERADA" and len(validar.grabador.llamadas) == 1
+    else:
+        assert "No se puede aceptar" in html and "STOD de producción" in html
+        assert _recargar()[0].estado_contrasena == "PENDIENTE" and validar.grabador.llamadas == []
+
+
 def test_si_stod_no_graba_queda_en_error_con_el_motivo(app, opera, validar):
     validar.grabar, validar.grabador.error = True, "P1 no creó la contraseña: proveedor inválido"
     html = _accion(opera, _pendiente(), "aceptar")

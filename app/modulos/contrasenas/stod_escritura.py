@@ -19,10 +19,10 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from .configuracion import ConfiguracionStod
+from .configuracion import SERVIDOR_STOD_PRUEBAS, ConfiguracionStod
 from .stod import _conectar_pyodbc
 
-SERVIDOR_PRUEBAS = "128.1.200.70"
+SERVIDOR_PRUEBAS = SERVIDOR_STOD_PRUEBAS
 CONEXION_PRUEBAS = ("SRV-DESAIT5", "STOD_SAPBONE")
 
 
