@@ -568,6 +568,41 @@ class TestRechazosPorLectura:
                  "Número de Autorización.TIPO DE CAMBIO: 0C4FDC2A-7488-4589-9830-2ABFF56B20DEDIECISEIS MIL")
         assert ocr._numero_de_autorizacion(texto) == "1955087753"
 
+    # El Ébano (INFILE), 14/12/2026: «No.» seguido del número y de su serie, que empieza con dígitos
+    FACTURA_EBANO = ("SEGURIDAD Y VIGILANCIA EL EBANO S.A. NIT: 1430599 FEL DOCUMENTO TRIBUTARIO ELECTRÓNICO FACTURA "
+                     "CAMBIARIA Serie: No.3031780333408B1841 FECHA DE EMISIÓN: 14-12-2026 CANELLA SOCIEDAD ANONIMA "
+                     "42 Uni SE-8001 EVENTOS ESPECIALES Q 450.00 Q 18,900.00 TOTALTOTAL Q 18,900.00 CERTIFICADOR: "
+                     "INFILE, S.A. 14-12-2026, 10:04:45Autorización: Fecha Certificación:"
+                     "408B1841-B4B5-4BED-97F2-AE9756E46789")
+
+    # Regla DEFAULT de CONTRASENAS_PROVEEDORES_CONFIG (pruebas, 14/12/2026): la del «No.» es la que tomó 3031780333408
+    REGLAS_DEFAULT = {"factura_regex": [
+        r"(?<!compra\s)(?<!\w)N[A-Za-z/\\\\]{0,6}(?:M)?ERO(?:[\s]*(?:DE\s+DTE))?[\s:]*([0-9]{5,20})",
+        r"(?:Factura\s+)?N[uú]mero\s+de\s+Factura[\s:]*([0-9]{5,20})",
+        r"\b([0-9]{8,15})(?:SERIE|N.?MERO)",
+        r"(?:Factura\s+Electr.?nica|Factura\s+No\.?|Factura\s*#|No\.\s*(?!\s*\d{1,3}\s*/)|N[oº]\.\s*)[\s:]*([0-9]{5,20})",
+        r"\bN.?MERO(?:[\s]*(?:DE\s+DTE))?[\s:]*([0-9]{5,20})"]}
+
+    def test_numero_pegado_al_inicio_numerico_de_su_serie(self, bd, monkeypatch):
+        import json
+        from app.modulos.contrasenas.models import ReglaProveedor
+        bd.session.add(ReglaProveedor(nit_proveedor="DEFAULT", nombre_proveedor="Regla Estandar",
+                                      reglas_json=json.dumps(self.REGLAS_DEFAULT)))
+        bd.session.commit()
+        oc = "Canella, S.A. Orden de compra número: 34015654 Código de Proveedor: P000001 TOTAL GTQ 18,900.00"
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: [oc, self.FACTURA_EBANO])
+        metadata = ocr.extract_metadata_from_documents(["C:/t/FACTURA.pdf"])
+        assert [f["referencia"] for f in metadata["FacturasIndividuales"]] == ["3031780333"]
+
+    @pytest.mark.parametrize("leido, numero, esperado", [
+        ("3031780333408", "3031780333", True),     # número + «408» de su serie 408B1841
+        ("3031780333", "3031780333", False),       # ya es el mismo
+        ("3031780333999", "3031780333", False),    # lo pegado no es el inicio de su serie
+        ("9931780333408", "3031780333", False),    # no empieza con el número FEL
+    ])
+    def test_solo_se_quita_el_inicio_de_su_propia_serie(self, leido, numero, esperado):
+        assert ocr._pegado_a_su_serie(self.FACTURA_EBANO, leido, numero) is esperado
+
     def test_texto_con_letras_espaciadas(self):
         # #7059 (DIGIFACT): el PDF trae cada carácter separado por un espacio
         espaciado = " ".join("UUID:7A401F7A-78F0-487F-A76A-8151C65F9BED") + " " + " ".join("SERIE:7A401F7A") + " " \
