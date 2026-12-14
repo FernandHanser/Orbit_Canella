@@ -465,6 +465,37 @@ class TestPersonaConVariosGerentes:
         assert ocr.gerente_de_persona(texto, "Ingrid Velasquez", self.MAPEO) == "Jorge Muralles - DIST. CANON"
 
 
+class TestPersonaEscritaDistintoEnElPanel:
+    """#7587 (Tezo y Asociados, OC 37001413): el panel tenía a «RRHH-Licet Esquivel» con Auditoría y a «RRHHLicet
+    Esquivel» con Recursos Humanos. Al no verse como la misma persona el robot emitió con un solo gerente, y
+    Tesorería usó el otro."""
+    MAPEO = [SimpleNamespace(persona="RRHH-Licet Esquivel", gerente="HENRI DAVID RUIZ AMBELIS - AUDITORIA"),
+             SimpleNamespace(persona="RRHHLicet Esquivel", gerente="NICOLLE MARTINEZ DE DARDON - RECURSOS HUMANOS"),
+             SimpleNamespace(persona="Laura Gomar", gerente="JUAN PEREZ - COMPRAS")]
+    AMBOS = ["HENRI DAVID RUIZ AMBELIS - AUDITORIA", "NICOLLE MARTINEZ DE DARDON - RECURSOS HUMANOS"]
+
+    @pytest.mark.parametrize("realizada_por", ["RRHH-Licet Esquivel", "RRHHLicet Esquivel", "RRHH - Licet Esquivel"])
+    def test_son_la_misma_persona_con_sus_dos_gerentes(self, realizada_por):
+        assert ocr.gerentes_de_persona(realizada_por, realizada_por, self.MAPEO) == self.AMBOS
+
+    def test_sin_pista_en_la_oc_queda_en_revision(self):
+        texto = "OC realizada por: RRHH-Licet Esquivel Solicitada por Lilian Díaz Autorizada por Nicolle Ardón."
+        assert ocr.elegir_gerente(ocr.gerentes_de_persona(texto, "RRHH-Licet Esquivel", self.MAPEO), texto)[1] is True
+
+    def test_panel_con_una_sola_forma_de_escribirla(self):
+        mapeo = [SimpleNamespace(persona="RRHH-Licet Esquivel", gerente="HENRI DAVID RUIZ AMBELIS - AUDITORIA")]
+        assert ocr.gerentes_de_persona("RRHHLicet Esquivel", "RRHHLicet Esquivel", mapeo) == \
+            ["HENRI DAVID RUIZ AMBELIS - AUDITORIA"]
+
+    @pytest.mark.parametrize("persona_panel, realizada_por", [
+        ("Ana Lopez", "Juana Lopez"),          # juntar letras no debe volver a nadie parte de otro nombre
+        ("Licet Esquivel", "RRHHLicet Esquivel"),
+    ])
+    def test_no_confunde_a_otra_persona(self, persona_panel, realizada_por):
+        mapeo = [SimpleNamespace(persona=persona_panel, gerente="OTRO - UNIDAD")]
+        assert ocr.gerentes_de_persona("sin coincidencia", realizada_por, mapeo) == []
+
+
 class TestNumeroPegado:
     """El número de la factura escrito pegado a otro dato: se confirma con su Número de Autorización FEL."""
 
@@ -593,6 +624,53 @@ class TestRechazosPorLectura:
         monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: [oc, self.FACTURA_EBANO])
         metadata = ocr.extract_metadata_from_documents(["C:/t/FACTURA.pdf"])
         assert [f["referencia"] for f in metadata["FacturasIndividuales"]] == ["3031780333"]
+
+    # Megaprint (Moto Importaciones Cofal, #7585, 14/12/2026): subtotal, descuento del 15 % y total en una línea
+    FACTURA_COFAL = ("FACTURA D628824B 1303267017 08/Dic/2,026 10:13:26MOTO IMPORTACIONES COFAL, SOCIEDAD ANONIMA "
+                     "NITDPI: 6446815-1 CANELLA, SOCIEDAD ANONIMA NITDPI : 32561-9 CANTIDAD CODIGO DESCRIPCION PRECIO "
+                     "UNIT. TOTAL 10.00 UN16542H33000H000 GEH TAPADERA FILTRO DE ACEITE 15.0% 19.00 190.00 "
+                     "*OCHOCIENTOS NOVENTA Y SEIS CON 67/100 QUETZALES* Observaciones: SOLICITADO POR HECTOR OC "
+                     "43004384 Cajero (a): Marlon Castrillo37AF 00347138Sub-total 1,054.93 Descuento 15.0% 158.26 "
+                     "TOTAL 896.67 Certificador: MEGAPRINT, S.A. NIT: 5051023-1 Número de Autorización: "
+                     "D628824B-4DAE-46C9-ABA9-2D2E5C7D9488")
+    # La misma plantilla escaneada (Autocom, #7580): el OCR mete «Observaciones» entre el descuento y el total
+    PIE_AUTOCOM_OCR = ("DEPOSITO AUXILIAR DE RADIADOR 25.09 66.66 66.66 \"CxñRWÑT7VÑUEVE CON99/1@0 QUETZALES? "
+                       "Sub-total 66.66 Descuento 16.67 Observaciones: FREZI TOTAL 49.99 00023465")
+
+    @pytest.mark.parametrize("texto, total", [
+        (FACTURA_COFAL, 896.67),
+        (PIE_AUTOCOM_OCR, 49.99),
+        ("Sub-total 1,805.89 Descuento 15.0% 270.62 TOTAL 1,535.27", 1535.27),
+        ("Sub-total 1,054.93 Descuento 15.0% 158.26 TOTAL 1,054.93", None),   # la resta no da el total
+        ("Sub Total Sin IVA GTQ 4,136.79 IVA 496.41 TOTAL GTQ 4,633.20", None),   # sin descuento
+    ])
+    def test_total_despues_del_descuento(self, texto, total):
+        assert ocr._total_con_descuento(texto) == total
+
+    # Las reglas de total de la DEFAULT de pruebas (14/12/2026)
+    REGLAS_TOTAL = {"total_regex": r"(?<!SUB-)(?<!SUB)(?<!SUB )\bTOTAL(?:ES)?\b",
+                    "total_valor_regex": r"(?<![0-9.,])([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2})\b"}
+
+    def _leer_factura(self, bd, monkeypatch, reglas, oc, factura):
+        import json
+        from app.modulos.contrasenas.models import ReglaProveedor
+        bd.session.add(ReglaProveedor(nit_proveedor="DEFAULT", nombre_proveedor="Regla Estandar",
+                                      reglas_json=json.dumps(reglas)))
+        bd.session.commit()
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: [oc, factura])
+        metadata = ocr.extract_metadata_from_documents(["C:/t/FACTURA.pdf"])
+        return [(f["referencia"], f["total"]) for f in metadata["FacturasIndividuales"]]
+
+    def test_factura_con_descuento_toma_el_total_y_no_el_subtotal(self, bd, monkeypatch):
+        oc = "Canella, S.A. Orden de compra número: 43004384 Código de Proveedor: P000001 TOTAL GTQ 896.67"
+        assert self._leer_factura(bd, monkeypatch, {**self.REGLAS_DEFAULT, **self.REGLAS_TOTAL}, oc,
+                                  self.FACTURA_COFAL) == [("1303267017", "896.67")]
+
+    def test_regla_sin_expresion_de_total_usa_la_de_respaldo(self, bd, monkeypatch):
+        # La de respaldo tenía caracteres de retroceso en lugar de \b y no encontraba ningún total
+        oc = "Canella, S.A. Orden de compra número: 34015654 Código de Proveedor: P000001 TOTAL GTQ 18,900.00"
+        factura = self.FACTURA_EBANO.replace("TOTALTOTAL", "TOTAL")
+        assert self._leer_factura(bd, monkeypatch, self.REGLAS_DEFAULT, oc, factura) == [("3031780333", "18,900.00")]
 
     @pytest.mark.parametrize("leido, numero, esperado", [
         ("3031780333408", "3031780333", True),     # número + «408» de su serie 408B1841
@@ -799,6 +877,27 @@ class TestPdfQuePopplerNoAbre:
         monkeypatch.setattr(ocr, "reader", SimpleNamespace(readtext=lambda *a, **k: []))
         with pytest.raises(ocr.PdfNoLeido):
             ocr._extract_pages_from_pdf(self._pdf_en_blanco(tmp_path), [])
+
+    def test_hoja_con_texto_de_glifos_ilegibles_se_lee_con_ocr(self, monkeypatch, tmp_path):
+        # Autoselect (#7590, 14/12/2026): la OC trae una capa de texto de 2,100 caracteres de uso privado
+        # (U+F020…), sin una sola letra. Contaba como texto digital, no se leía con OCR y la OC no aparecía.
+        import PyPDF2
+        glifos = "".join(chr(0xF020 + i % 60) for i in range(2100))
+        monkeypatch.setattr(PyPDF2, "PdfReader", lambda ruta: SimpleNamespace(
+            pages=[SimpleNamespace(extract_text=lambda: glifos)]))
+        monkeypatch.setattr(ocr, "convert_from_path", lambda *a, **k: [[[0]]])
+        leido = "Canella, S.A. Orden de compra número: 44022723 Código de Proveedor: P000089 TOTAL GTQ 4,633.20"
+        monkeypatch.setattr(ocr, "_ocr_de_imagen", lambda imagen: (leido, 0.9))
+        monkeypatch.setattr(ocr, "_necesita_relectura", lambda texto: False)
+        assert ocr._extract_pages_from_pdf(str(tmp_path / "23057684-chs.pdf"), []) == [leido]
+
+    def test_una_hoja_digital_con_algunos_glifos_sigue_siendo_digital(self, monkeypatch, tmp_path):
+        import PyPDF2
+        texto = "Canella, S.A. Orden de compra número: 44022723 " * 4 + ""
+        monkeypatch.setattr(PyPDF2, "PdfReader", lambda ruta: SimpleNamespace(
+            pages=[SimpleNamespace(extract_text=lambda: texto)]))
+        monkeypatch.setattr(ocr, "convert_from_path", lambda *a, **k: pytest.fail("no debía leerse con OCR"))
+        assert "44022723" in ocr._extract_pages_from_pdf(str(tmp_path / "oc.pdf"), [])[0]
 
     def test_otros_errores_de_un_adjunto_siguen_sin_detener_el_correo(self, tmp_path):
         # Los XML de la factura FEL llegan con los PDF y PyPDF2 no los abre ("EOF marker not found"): se omiten
