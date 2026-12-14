@@ -22,7 +22,7 @@
     {% set activa = p.estado == estado %}
     <div class="col-sm-6">
       <a class="card card-sm card-link tarjeta-filtro{% if activa %} border-primary border-2{% endif %}"
-         href="{{ url_for('contrasenas.inicio', desde=p.desde.isoformat(), hasta=p.hasta.isoformat(), estado=None if activa else estado) }}"
+         href="{{ url_for('contrasenas.inicio', desde=p.desde.isoformat(), hasta=p.hasta.isoformat(), estado="" if activa else estado) }}"
          {% if activa %}aria-current="true"{% endif %}>
         <div class="card-body">
           <div class="subheader">{{ titulo }} · {{ "hoy" if de_hoy else rango }}</div>
@@ -65,7 +65,7 @@
       </div>
       <div class="col-auto">
         <button type="submit" class="btn btn-primary"><i class="ti ti-filter me-1"></i>Filtrar</button>
-        <a href="{{ url_for('contrasenas.inicio', estado=p.estado) }}" class="btn btn-link">Hoy</a>
+        <a href="{{ url_for('contrasenas.inicio', estado=p.estado or "") }}" class="btn btn-link">Hoy</a>
       </div>
     </div>
     {% if p.gerente %}

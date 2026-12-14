@@ -63,7 +63,7 @@ Es el primer paso del traslado. **Esta entrega no cambia nada:**
   - Por día de llegada, del más reciente al más antiguo.
   - Dentro de cada día, primero las que no tienen contraseña generada y al final las generadas.
   - Dentro de cada grupo, de la llegada más reciente a la más antigua.
-- **RF-8:** CUANDO la persona filtre por estado (Aceptada o Rechazada), el sistema DEBERÁ mostrar solo las solicitudes de ese estado dentro del rango de fechas.
+- **RF-8:** CUANDO la persona filtre por estado (Aceptada o Rechazada), el sistema DEBERÁ mostrar solo las solicitudes de ese estado dentro del rango de fechas. MIENTRAS la persona no haya elegido estado, el sistema DEBERÁ abrir la lista con «Aceptadas» elegido; «Todas» sigue mostrando todas (14/12/2026).
 - **RF-9:** El sistema DEBERÁ ofrecer como opciones del filtro de gerente solo los gerentes autorizadores que tienen solicitudes en el rango. Junto a cada uno DEBERÁ mostrar dos números:
   - **Generadas:** cuántas contraseñas tiene vigentes en STOD.
   - **Pendientes:** cuántas solicitudes tiene que todavía no lo están, en cualquier otro estado.
@@ -163,3 +163,4 @@ conservando todas sus validaciones.
 - P (QA, T13): ¿Qué gerente muestra el detalle? → R: El mismo que la lista, con su nombre; si cambió, también el de la propuesta original. Un cambio de gerente en las correcciones se ve con su nombre (RF-14, RF-15).
 - P (QA, T13): ¿Tema oscuro? → R: ORBIT no lo tiene; se quita del requisito de consistencia.
 - P (T15): ¿Las tarjetas filtran y el gerente se aplica al elegirlo, como en el prototipo? → R: Sí, se agregan antes de publicar la spec 001 (RF-21, RF-22).
+- P (Tesorería, 14/12/2026): ¿Con qué estado abre la lista? → R: Con «Aceptadas» ya elegido; «Todas» y quitar el filtro de la tarjeta siguen mostrando todas (RF-8, RF-21).

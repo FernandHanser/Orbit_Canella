@@ -693,7 +693,7 @@ def test_rechazada_muestra_su_motivo_en_ubicacion(app, tesoreria, stod_vista):
     _guardar(1, estado="Rechazada")
     db.session.get(Solicitud, 1).motivo = "OC ya pagada"
     db.session.commit()
-    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&estado=").get_data(as_text=True)
     assert "Motivo:" in html and "OC ya pagada" in html
 
 
@@ -886,7 +886,7 @@ def _enlace_tarjeta(html, titulo):
 
 def test_las_tarjetas_filtran_por_estado_con_las_mismas_fechas_y_sin_gerente(app, tesoreria, stod_vista):
     _guardar(1, gerente=ANA)
-    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&gerente=15").get_data(as_text=True)
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&estado=&gerente=15").get_data(as_text=True)
     enlace, tarjeta = _enlace_tarjeta(html, "Correos aceptados")
     assert enlace == "/m/contrasenas/?desde=2026-12-01&hasta=2026-12-01&estado=Aceptada"
     assert 'aria-current' not in tarjeta
@@ -897,9 +897,34 @@ def test_las_tarjetas_filtran_por_estado_con_las_mismas_fechas_y_sin_gerente(app
 def test_la_tarjeta_activa_se_distingue_y_al_pulsarla_quita_el_filtro(app, tesoreria, stod_vista):
     html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&estado=Aceptada").get_data(as_text=True)
     enlace, tarjeta = _enlace_tarjeta(html, "Correos aceptados")
-    assert enlace == "/m/contrasenas/?desde=2026-12-01&hasta=2026-12-01"
+    assert enlace == "/m/contrasenas/?desde=2026-12-01&hasta=2026-12-01&estado="
     assert 'aria-current="true"' in tarjeta and "ver todas" in tarjeta
     assert 'aria-current' not in _enlace_tarjeta(html, "Correos rechazados")[1]
+
+
+def _estado_elegido(html):
+    """Opción marcada en «Estado»; sin marca el navegador muestra la primera, «Todas» ("")."""
+    lista = re.search(r'<select[^>]*id="f-estado".*?</select>', html, re.S).group(0)
+    marcada = re.search(r'<option value="([^"]*)" selected', lista)
+    return marcada.group(1) if marcada else ""
+
+
+def test_sin_elegir_estado_se_ven_las_aceptadas(app, tesoreria, stod_vista):
+    # Tesorería (14/12/2026): al entrar, la lista abre con «Aceptadas» ya elegido
+    _guardar(1), _guardar(2, estado="Rechazada")
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    assert _estado_elegido(html) == "Aceptada"
+    assert "Trámite 1" in html and "Trámite 2" not in html
+    assert 'aria-current="true"' in _enlace_tarjeta(html, "Correos aceptados")[1]
+    assert re.search(r'href="/m/contrasenas/\?estado=Aceptada"[^>]*>Hoy<', html)
+
+
+def test_todas_y_quitar_el_filtro_de_la_tarjeta_siguen_mostrando_todas(app, tesoreria, stod_vista):
+    _guardar(1), _guardar(2, estado="Rechazada")
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&estado=Aceptada").get_data(as_text=True)
+    html = tesoreria.get(_enlace_tarjeta(html, "Correos aceptados")[0]).get_data(as_text=True)
+    assert _estado_elegido(html) == "" and "Trámite 1" in html and "Trámite 2" in html
+    assert re.search(r'href="/m/contrasenas/\?estado="[^>]*>Hoy<', html)
 
 
 def test_el_filtro_de_gerente_se_aplica_al_elegirlo_y_filtrar_sigue_funcionando(app, tesoreria, stod_vista):
@@ -2574,7 +2599,7 @@ def test_la_lista_tiene_la_navegacion_del_prototipo(tramite, tesoreria, stod_vis
     _detallada(ident=22, estado="Rechazada", estado_contrasena=None, propuesta=None, validacion=None,
                motivo="Faltan documentos base: Orden de Compra", ordenes_compra="42017399", facturas="F-9",
                recibido=datetime(2026, 12, 1, 16, 0))
-    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&estado=").get_data(as_text=True)
     # Toda la fila abre el detalle con la pantalla de espera; la generada se distingue
     assert re.search(r'<tr data-fila-enlace="/m/contrasenas/solicitudes/20\?volver=[^"]*" tabindex="0"', html)
     assert 'data-cargando-pagina="Cargando el registro…"' in html and 'class="fila-generada"' in html

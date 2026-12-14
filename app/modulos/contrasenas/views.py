@@ -43,7 +43,10 @@ def fuente_stod() -> StodPruebas:
 @bp.route("/")
 def inicio():
     hoy = reglas.hoy_guatemala()
-    p = consulta.pantalla(request.args, hoy=hoy, obtener_stod=fuente_stod)
+    # Tesorería trabaja sobre las aceptadas: es lo que abre la lista si no se eligió estado. «Todas» llega como
+    # estado vacío, así que sigue mostrando todas.
+    args = request.args if "estado" in request.args else {**request.args.to_dict(), "estado": "Aceptada"}
+    p = consulta.pantalla(args, hoy=hoy, obtener_stod=fuente_stod)
     # Registro de quién consulta qué (spec 001, RF-18): con los valores que de verdad se aplicaron. La actualización
     # automática de la lista (cada 3 s, spec 006) no es una consulta nueva: no se anota.
     if request.headers.get("X-Contrasenas-Refresco") != "1":
