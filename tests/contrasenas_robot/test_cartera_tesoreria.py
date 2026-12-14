@@ -107,7 +107,8 @@ class TestEmisionAutomatica:
     def test_gerente_que_no_salio_del_panel_queda_manual(self):
         from app.modulos.contrasenas.reglas import tipo_emision
         propuesta = {"estado": "LISTA", "lineas": [{"orden_compra": "1", "referencia": "F1", "verificacion": "FEL"}],
-                     "encabezado": {"condiciones_ocs": [["1", "30 dias"]], "realizado_por": "Compras - Julissa Gomez"}}
+                     "encabezado": {"condiciones_ocs": [["1", "30 dias"]], "cuentas_ocs": [["1", ["1"]]],
+                                    "realizado_por": "Compras - Julissa Gomez"}}
         tipo, motivo = tipo_emision(propuesta)
         assert tipo == "MANUAL" and "Julissa Gomez" in motivo
         propuesta["encabezado"].pop("realizado_por")

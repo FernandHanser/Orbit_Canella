@@ -3,6 +3,8 @@ import logging
 from datetime import timedelta
 from pathlib import Path
 
+import pytest
+
 from app.core.ejecuciones import ejecutar_tarea
 from app.core.logs import buscar_logs, get_logger, sanear_datos, sanear_texto
 from app.core.models import Ejecucion, Usuario
@@ -261,6 +263,127 @@ def test_cli_tareas_interrumpidas(app):
     r = app.test_cli_runner().invoke(args=["tareas", "interrumpidas", "--horas", "4"])
     assert r.exit_code == 0 and "1" in r.output and vieja in r.output
     assert Ejecucion.query.filter_by(estado="interrumpida").count() == 1
+
+
+# ---------------------------------------------------------------- candado de proceso
+
+def _ruta_candado(app, modulo_id="ejemplo"):
+    return Path(app.config["EJECUCIONES_CANDADOS_DIR"]) / f"{modulo_id}.lock"
+
+
+def _proceso_muerto_dejo(app, ejecucion_id, modulo_id="ejemplo"):
+    """Así queda el archivo cuando el proceso que corría ``ejecucion_id`` muere: con su id y sin candado."""
+    from app.core import candados
+
+    candados.soltar(candados.tomar(_ruta_candado(app, modulo_id), ejecucion_id))
+
+
+def test_si_el_proceso_murio_el_robot_no_espera_las_horas(app):
+    from app.core.ejecuciones import MENSAJE_INTERRUMPIDA
+    from app.extensions import db
+
+    app.config["EJECUCIONES_INTERRUMPIDAS_HORAS"] = 2
+    colgada = _ejecucion_en_curso(horas_atras=0.1)
+    _proceso_muerto_dejo(app, colgada)
+
+    nueva = ejecutar_tarea("ejemplo", "demo", proceso="prueba", parametros={"pasos": 1})
+
+    assert nueva.estado == "exito"
+    c = db.session.get(Ejecucion, colgada)
+    assert (c.estado, c.error) == ("interrumpida", MENSAJE_INTERRUMPIDA) and c.fin is not None
+    eventos = [e for e in _eventos(app) if e.get("evento") == "ejecucion.interrumpida"]
+    assert eventos and colgada in str(eventos[0]) and "proceso_terminado" in str(eventos[0])
+
+
+def test_si_el_proceso_sigue_vivo_la_nueva_se_omite(app):
+    from app.core import candados
+    from app.core.ejecuciones import EjecucionEnCurso
+
+    vigente = _ejecucion_en_curso(horas_atras=0.1)
+    vivo = candados.tomar(_ruta_candado(app), vigente)
+    try:
+        with pytest.raises(EjecucionEnCurso):
+            ejecutar_tarea("ejemplo", "demo", proceso="prueba", parametros={"pasos": 1})
+    finally:
+        candados.soltar(vivo)
+    assert Ejecucion.query.filter_by(estado="en_curso").one().id == vigente
+
+
+@pytest.mark.parametrize("contenido", [None, "id-de-una-corrida-de-este-equipo"])
+def test_una_corrida_de_otro_equipo_espera_el_plazo(app, contenido):
+    """Una fila iniciada en otra máquina (la base es compartida) nunca coincide con el archivo local."""
+    from app.core.ejecuciones import EjecucionEnCurso
+
+    if contenido:
+        _proceso_muerto_dejo(app, contenido)
+    _ejecucion_en_curso(horas_atras=0.1)
+    with pytest.raises(EjecucionEnCurso):
+        ejecutar_tarea("ejemplo", "demo", proceso="prueba", parametros={"pasos": 1})
+
+
+def test_no_pisa_una_corrida_que_termino_mientras_se_revisaba(app):
+    from app.core.ejecuciones import _liberar_si_su_proceso_murio
+    from app.extensions import db
+
+    terminada = ejecutar_tarea("ejemplo", "demo", proceso="prueba", parametros={"pasos": 1}).id
+    assert _liberar_si_su_proceso_murio("ejemplo", terminada) is True
+    assert db.session.get(Ejecucion, terminada).estado == "exito"
+
+
+def test_la_ejecucion_sostiene_el_candado_y_lo_suelta_al_terminar(app):
+    from app.core import candados
+    from app.core.ejecuciones import ejecucion
+
+    with ejecucion("ejemplo", "demo", proceso="prueba") as ctx:
+        assert candados.duenio_terminado(_ruta_candado(app), ctx.ejecucion_id) is False
+        with pytest.raises(Exception):
+            with ejecucion("ejemplo", "demo", proceso="otra"):
+                pass
+    assert candados.duenio_terminado(_ruta_candado(app), ctx.ejecucion_id) is True
+    assert Ejecucion.query.filter_by(estado="exito").count() == 1
+
+
+def test_sin_candado_la_tarea_corre_igual(app, monkeypatch):
+    from app.core import candados
+
+    monkeypatch.setattr(candados, "tomar", lambda ruta, ejecucion_id, espera=2.0: None)
+    assert ejecutar_tarea("ejemplo", "demo", proceso="prueba", parametros={"pasos": 1}).estado == "exito"
+    assert any(e.get("evento") == "ejecucion.sin_candado" for e in _eventos(app))
+
+
+def test_el_sistema_operativo_suelta_el_candado_de_un_proceso_terminado(tmp_path):
+    """El caso real: Windows corta el proceso (ventana cerrada, tarea detenida) sin pasar por ``finally``."""
+    import subprocess
+    import sys
+    import time
+
+    from app.core import candados
+
+    ruta = tmp_path / "robot.lock"
+    modulo = Path(candados.__file__)
+    codigo = (
+        "import importlib.util, sys, time\n"
+        "spec = importlib.util.spec_from_file_location('candados', sys.argv[1])\n"
+        "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+        "candado = m.tomar(__import__('pathlib').Path(sys.argv[2]), 'corrida-del-hijo')\n"
+        "assert candado is not None\n"
+        "print('listo', flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    hijo = subprocess.Popen([sys.executable, "-I", "-c", codigo, str(modulo), str(ruta)],
+                            stdout=subprocess.PIPE, text=True)
+    try:
+        assert hijo.stdout.readline().strip() == "listo"
+        assert candados.duenio_terminado(ruta, "corrida-del-hijo") is False
+    finally:
+        hijo.kill()
+        hijo.wait(timeout=10)
+        hijo.stdout.close()
+
+    limite = time.monotonic() + 5
+    while not candados.duenio_terminado(ruta, "corrida-del-hijo") and time.monotonic() < limite:
+        time.sleep(0.1)
+    assert candados.duenio_terminado(ruta, "corrida-del-hijo") is True
 
 
 # ---------------------------------------------------------------- sin cambios

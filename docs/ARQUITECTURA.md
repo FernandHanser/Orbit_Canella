@@ -132,7 +132,7 @@ se aplica) y **de diseño** (un módulo se agrega o se quita como una unidad).
 | Sincronización del catálogo | ✅ | Un solo `commit`; si otro proceso sincroniza al mismo tiempo, rollback limpio |
 | Ejecución de una tarea | ✅ con reglas | La fila `en_curso` se confirma al iniciar (visibilidad). Lo que la tarea escribe se confirma **junto** con el estado final, o se revierte si falla (prueba `test_ejecucion_fallida_revierte_los_cambios_de_la_tarea`) |
 | Efectos fuera de la base (correo, archivos, SAP, STOD) | ⚠️ No transaccionales | Un rollback no los deshace. Ver reglas |
-| Ejecución interrumpida (servidor reiniciado o proceso terminado) | ✅ | Al arrancar se marcan `interrumpida` las que siguen `en_curso` tras `EJECUCIONES_INTERRUMPIDAS_HORAS`; también `flask tareas interrumpidas`. Ver [EJECUCIONES.md](EJECUCIONES.md#ejecuciones-interrumpidas) |
+| Ejecución interrumpida (servidor reiniciado o proceso terminado) | ✅ | Si el proceso murió en el mismo equipo, la siguiente corrida la marca `interrumpida` al momento (candado de archivo, `app/core/candados.py`); si no, al arrancar se marcan las que siguen `en_curso` tras `EJECUCIONES_INTERRUMPIDAS_HORAS`; también `flask tareas interrumpidas`. Ver [EJECUCIONES.md](EJECUCIONES.md#ejecuciones-interrumpidas) |
 | Dos corridas simultáneas del mismo módulo | ✅ | Mutex por módulo garantizado por la base (índice único filtrado). Ver [EJECUCIONES.md](EJECUCIONES.md#ejecución-exclusiva-por-módulo) |
 
 **Reglas para las tareas de un módulo:**

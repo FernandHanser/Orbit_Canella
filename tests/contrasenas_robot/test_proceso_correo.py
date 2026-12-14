@@ -513,6 +513,65 @@ class TestOcsYaConContrasena:
         assert r["estado"] == "Aceptada" and r["ocs"] == ["1", "2"]
 
 
+class TestNumeroDeFacturaDeOtroProveedor:
+    """#7422 (Dual Investments): la 2977579024 ya estaba en A-58522 de INVEROC (2022, otro monto). STOD no acepta un
+    número repetido, así que Tesorería la grabó en una contraseña aparte como 29775790241 (A-96496)."""
+    METADATA = {"NIT": "4402910-1", "OrdenCompra": "1", "FacturaReferencia": "F1 / F2 / F3", "Empresa": "CANELLA",
+                "Autorizador": "GERENTE", "OCTotales": {"1": 100.0, "2": 50.0, "3": 70.0}}
+    FACTURAS = [{"referencia": "F1", "total": "100.00", "orden_compra": "1", "nit_emisor": "COINCIDE"},
+                {"referencia": "F2", "total": "50.00", "orden_compra": "2", "nit_emisor": "COINCIDE"},
+                {"referencia": "F3", "total": "70.00", "orden_compra": "3", "nit_emisor": "COINCIDE"}]
+
+    def ajena(self, ref, total=17973.42, nit="8615538-5"):
+        return {"Contrasena": 39168, "Serie": "A", "Numero": 58522, "Proveedor": nit, "Referencia": ref, "Total": total}
+
+    def evaluar(self, stod):
+        return es._evaluar_registros(dict(self.METADATA), [dict(f) for f in self.FACTURAS], stod, datetime.now())
+
+    def test_va_en_una_contrasena_aparte_con_un_uno_al_final(self, bd, stod_falso):
+        normal, aparte = self.evaluar(stod_falso(duplicados=[self.ajena("F2")]))
+        assert normal["estado"] == aparte["estado"] == "Aceptada"
+        assert normal["ocs"] == ["1", "3"] and aparte["ocs"] == ["2"]
+        [f] = aparte["facturas"]
+        assert f["referencia"] == "F2" and f["referencia_stod"] == "F21" and f["repetida_en"] == "A-58522"
+        assert all("referencia_stod" not in f for f in normal["facturas"])
+
+    def test_si_el_numero_con_uno_tambien_existe_usa_el_siguiente(self, bd, stod_falso):
+        _, aparte = self.evaluar(stod_falso(duplicados=[self.ajena("F2"), self.ajena("F21")]))
+        assert aparte["facturas"][0]["referencia_stod"] == "F22"
+
+    def test_mismo_monto_no_se_separa(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(duplicados=[self.ajena("F2", total=50.0)]))
+        assert r["ocs"] == ["1", "2", "3"] and all("referencia_stod" not in f for f in r["facturas"])
+
+    def test_del_mismo_proveedor_no_es_este_caso(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(duplicados=[self.ajena("F2", nit="4402910-1")]))
+        assert r["ocs"] == ["1", "3"] and r["ocs_omitidas"] == ["2"]
+
+    def test_empresa_con_serie_numero_no_se_separa(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(formato="SERIE-NUMERO", duplicados=[self.ajena("F2")]))
+        assert r["ocs"] == ["1", "2", "3"]
+
+    def test_si_stod_no_responde_no_se_separa(self, bd, stod_falso):
+        class StodCaido(stod_falso):
+            def contrasenas_de_facturas(self, referencias):
+                raise ConnectionError("STOD no responde")
+        [r] = self.evaluar(StodCaido())
+        assert r["ocs"] == ["1", "2", "3"]
+
+    def test_la_propuesta_graba_el_numero_con_uno_y_lo_avisa(self, bd, stod_falso):
+        from app.modulos.contrasenas import reglas
+        from app.modulos.contrasenas.robot.propuesta import armar_contrasena_propuesta
+        stod = stod_falso(duplicados=[self.ajena("F2")])
+        _, aparte = self.evaluar(stod)
+        p = armar_contrasena_propuesta(aparte, aparte["metadata"], aparte["datos_comprobante"], stod)
+        [linea] = p["lineas"]
+        assert linea["referencia"] == "F2" and linea["referencia_stod"] == "F21"
+        assert reglas.parametros_stod(p, "ROBOT")["p2"][0]["@Referencia"] == "F21"
+        [aviso] = [a for a in p["alertas"] if a["tipo"] == "duplicado"]
+        assert aviso["nivel"] == "info" and "F21" in aviso["mensaje"] and "A-58522" in aviso["mensaje"]
+
+
 class TestNoResponderEnCiclo:
     """Protecciones para que los avisos al proveedor nunca formen un ciclo de correos."""
     class Buzon:

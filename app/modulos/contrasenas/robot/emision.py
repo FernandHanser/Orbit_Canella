@@ -52,6 +52,9 @@ def emitir_si_corresponde(s: Solicitud, stod, config_robot) -> str:
         return "apagada"
     if s.estado != "Aceptada" or s.estado_contrasena != "PENDIENTE" or not s.propuesta:
         return "manual: el registro no está pendiente"
+    anterior = reglas.motivo_anterior_al_pase(s.recibido, config_stod.es_pruebas, config_stod.grabar_desde)
+    if anterior:
+        return f"manual: {anterior}"
     # Se graba la propuesta tal como la armó el robot: si quien valida corrigió algo, la contraseña se crea con Aceptar
     correcciones = (reglas.json_cargar(s.validacion) or {}).get("correcciones") or {}
     if correcciones.get("lineas_quitadas") or correcciones.get("fecha_cheque") or correcciones.get("autorizador_codigo"):

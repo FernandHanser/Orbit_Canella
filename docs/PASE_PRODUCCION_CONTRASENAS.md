@@ -1,0 +1,243 @@
+# Pase a producción: Contraseñas de pago
+
+Hoja de ruta para que, con la orden «sale a producción», el módulo `contrasenas` pase de pruebas a
+producción en un solo recorrido. Detalle técnico de cada conexión: [PLAN_INTEGRACION_CONTRASENAS.md §7](PLAN_INTEGRACION_CONTRASENAS.md#7-lo-apagado-y-las-conexiones-pruebas-y-producción).
+Sin usuarios, contraseñas ni correos: viven en el `.env`, que no se versiona.
+
+Estado al 14/12/2026.
+
+**Resumen: lo que falta para salir (14/12/2026)**
+
+Antes de la orden:
+
+| # | Qué | Quién | ¿Frena el pase? |
+|---|---|---|---|
+| 1 | La **fecha** del pase y la orden «sale a producción», que trae la autorización para grabar en STOD de producción (E10) | Responsable | Sí |
+| 2 | ~~Emisión automática (D6)~~ **Decidido 14/12:** se enciende con la orden del pase; el tope por día se confirma ese día (hoy 30) | Responsable | — |
+| 3 | Commit, fusión en `dev` y push de lo pendiente: 5 commits de la rama más la protección del número repetido (E11), todavía sin commit | Desarrollo, cuando se pida | Sí, antes del pase |
+| 4 | Cambiar las contraseñas que quedaron escritas en el chat (D5) | TI | No, pero conviene |
+| 5 | ~~Series en otras empresas (E12)~~ **Decidido 14/12:** por ahora el robot solo hace Canella; las demás empresas siguen a mano | Responsable | — |
+| 6 | Correos (E7): **se encienden con la orden del pase.** El código está listo. Ese día: los 11 avisos en `CONTRASENAS_AVISOS_PROVEEDOR`, las 2 copias fijas que hoy pone STOD (`CPRO_ObtenerCorreoProveedor`) en `CONTRASENAS_CONTRASENA_COPIAS_*`, `CONTRASENAS_ENVIAR_CONTRASENA_PROVEEDOR=1` y el modo (`prueba` con una dirección de Tesorería, o directo `produccion`). La firma es opcional: sin ella sale «Departamento de Tesorería» | Responsable y Desarrollo | Solo para encender correos |
+| 7 | Probar que el .70 puede enviar por `srv-ex2010` (E8) | Desarrollo y TI | Solo para encender correos |
+
+**Revisión del 14/12/2026 (hallazgos nuevos, solo lectura):**
+
+| # | Hallazgo | Qué hacer | Quién | ¿Frena? |
+|---|---|---|---|---|
+| F1 | La base `AUTOMATE_CANELLA` (en el .70) **nunca se ha respaldado** (`msdb` sin registros) y está en recuperación `FULL`. Desde el pase guardará datos de producción (panel, correos procesados) | Programar respaldos (completo diario y de log, o pasarla a `SIMPLE`) | TI/DBA | Sí, recomendado |
+| F2 | El robot entra al buzón con la **cuenta personal** de quien atiende Tesorería. Si esa contraseña cambia o vence, el robot deja de leer correos | Cuenta de servicio con acceso al buzón, o anotar que al cambiar la contraseña se actualiza el `.env` del .70 | TI y responsable | No |
+| F3 | **No hay alerta si el robot falla**: solo se ve en Ejecuciones del panel | Aviso por correo a desarrollo tras varios errores seguidos (cambio pequeño en ORBIT) | Desarrollo | No |
+| F4 | **Revisado 14/12** (tarea de un solo uso autorizada, ya borrada): el `.env` del .70 tiene `AUTOMATE_ENV=production` y **solo** las variables de STOD (`CONTRASENAS_STOD_*`, apuntando a pruebas). Faltan todas las demás: buzón, carpeta, rutas de Crystal, Poppler y OCR, correos y emisión | El día del pase se agregan. Las no secretas pueden viajar en `despliegue.psd1`. Las secretas (contraseña del buzón y de STOD producción) las pega el responsable en `C:\ORBIT\.env` por escritorio remoto: no viajan por archivos ni por el chat | Responsable y Desarrollo | Sí, el día del pase |
+| F5 | ~~Red desde el .70~~ **Comprobado 14/12:** `owa.canella.com.gt:443` responde (EWS pide credenciales: 401), `srv-ex2010:25` responde y acepta el saludo desde el .70 (srv-ex2016-B) y STOD producción `128.1.200.180:1433` está abierto. En el .70 el código del robot (`correo`, `ocr`, `emision`) carga con Python 3.13; `pase` todavía no existe allí porque falta subir los commits | — | — | — |
+| F6 | Crear las tareas del robot en el .70 el día del pase necesita el mismo permiso (hoy bloqueado) | Autorizarlo ese día, o dejar un script para correr en el .70 | Responsable y Desarrollo | Sí, el día del pase |
+| F7 | El .70 tiene 60 GB de memoria y 2.7 GB libres; SQL Server usa 15 GB y puede llegar a 45 GB. El OCR usa 1 a 2 GB por corrida con documentos escaneados | Vigilar los primeros días; si falta, TI baja el máximo de SQL Server | TI | No |
+| F8 | Corte de correos: `CONTRASENAS_CORREO_DESDE` y `CONTRASENAS_STOD_GRABAR_DESDE` deben ser **el momento exacto en que se apaga el robot de la PC** (paso 1). Lo llegado antes lo termina Tesorería a mano, como hoy | Avisar a Tesorería de la hora de corte | Responsable | Sí, el día del pase |
+| F9 | Después del pase, **todo push a `dev` se despliega en producción** (el .70), también los de otras personas del equipo | Acordar con el equipo cómo se sube a `dev` desde ese día | Responsable | No |
+| F11 | Hoy las tareas de la PC y las del .70 registrarían el mismo nombre de proceso (`robot-contrasenas`): en Ejecuciones no se distinguiría cuál corrió. Si la PC siguiera corriendo, procesaría correos de producción con su `.env` de pruebas (STOD de pruebas) | En el .70, crear las tareas con `--proceso robot-contrasenas-70`; quitar las de la PC (paso 1) y comprobarlo con la lista del §4, paso 8 | Desarrollo | Sí, el día del pase |
+| F10 | En el panel solo `cpalacios` opera el módulo (nivel «administra») | Decidir si alguien la cubre en vacaciones y darle permiso | Responsable | No |
+
+Ya resuelto: servidor y carpeta (.70), STOD producción (usuario, permisos, SAP), herramientas del robot en el .70 (E9),
+formatos de Crystal, comando del pase, corte por fecha, robot que no queda trabado y número repetido (E11).
+
+Todo lo demás está listo o se hace el mismo día del pase (§4).
+
+**Decisiones del 13/12/2026:**
+- STOD (lectura y escritura) pasa a producción: 128.1.200.180, base `STOD_SAPBONE`.
+- La base `AUTOMATE_CANELLA` sigue en pruebas (.70) hasta nueva orden.
+- La carpeta de documentos es `E:\contabilidad\AUTOMATIZACION_CONTRASEÑAS`, en el .70, con el mismo árbol de hoy:
+  `Aceptadas|Rechazadas\<empresa>\<año>\<MM-Mes>\<día>\NIT-<nit>\<gerente>\OC-<número>` (o `SIN-OC <hora>`),
+  con `OC-*.pdf`, `FAC-*.pdf`, `_paginas_oc.json` y, al generarse, `Contrasena_STOD_<serie>-<número>.pdf`.
+- Los correos siguen apagados hasta la orden.
+- El panel arranca **limpio** (§5).
+
+## 1. Listo
+
+| Pieza | Estado |
+|---|---|
+| Las siete pestañas del módulo (bandeja, validación, emisión, anulación, autorizadores, proveedores, reportes) | Hechas y probadas: 1528 pruebas unitarias e integración, 46 de navegador |
+| Robot `revisar_buzon` y `revisar_forma_pago` | Funcionando en pruebas (tareas `\ORBIT\` de la PC de desarrollo) |
+| Escritura en STOD (P1/P2, anular, cambiar autorizador) | Funcionando en STOD de pruebas |
+| PDF de Crystal (contraseña y reporte por gerente) | Funcionando contra STOD de pruebas |
+| Despliegue automático de `dev` al 70 | Funcionando (GitHub Actions) |
+| Robot que no queda trabado | Hecho el 13/12: si Windows corta una corrida, la siguiente vuelta la libera al momento en vez de esperar 2 horas (`app/core/candados.py`, [EJECUCIONES.md](EJECUCIONES.md#ejecuciones-interrumpidas)) |
+| Avisos al proveedor (11 casos) y correo de la contraseña | Hechos y probados (117 pruebas): documentos_incompletos, duplicados, monto, facturas_repetidas, documentos_pendientes, nit, ilegible, falta_factura, oc_en_cero, oc_pagada, oc_otro_proveedor. Apagados hasta la orden |
+| Firma y copias de los correos | Salen del `.env` (`CONTRASENAS_AVISOS_CONTACTO_*`, `CONTRASENAS_CONTRASENA_COPIAS_*`) |
+
+## 2. Deshabilitado a propósito (interruptores)
+
+| Interruptor | Hoy | En producción |
+|---|---|---|
+| `CONTRASENAS_NOTIFICACIONES_MODO` | `log`: no sale ningún correo | `prueba` unos días, luego `produccion` |
+| `CONTRASENAS_AVISOS_PROVEEDOR` | Vacío: ningún aviso | Los que elija Tesorería |
+| `CONTRASENAS_ENVIAR_CONTRASENA_PROVEEDOR` | Apagado | Decide Tesorería |
+| `CONTRASENAS_CORREO_MARCAR_LEIDOS` / `_MOVER_GENERADOS` | `0`: el buzón no se toca | Decide Tesorería |
+| `CONTRASENAS_STOD_GRABAR` | `1`, solo STOD de pruebas | `1` tras quitar el candado (§3, punto C1) |
+| `CONTRASENAS_EMISION_AUTOMATICA` / `_MAX_POR_DIA` | `1`, 30 por día (pruebas) | Decide Tesorería (el prototipo la dejaba apagada) |
+
+## 3. Falta
+
+### Candados de código (los hace desarrollo cuando haya autorización)
+
+| # | Qué | Dónde |
+|---|---|---|
+| C1 | El candado doble solo deja grabar en `128.1.200.70` / `SRV-DESAIT5/STOD_SAPBONE` | `app/modulos/contrasenas/stod_escritura.py` |
+| C2 | Los generadores de PDF solo aceptan `SRV-DESAIT5`; hay que recompilarlos | `crystal_pdf/GenerarPdfContrasena.cs`, `GenerarReporteDiario.cs` |
+| C3 | El despliegue fija STOD de pruebas en cada actualización | `scripts/despliegue.psd1` (sección `Env`) |
+| C4 | ~~Despliegue de producción~~ **Resuelto 13/12:** producción es el mismo .70, que se actualiza con cada push a `dev` | `.github/workflows/despliegue-pruebas.yml` |
+| C5 | ~~Fecha de corte~~ **Hecho el 13/12/2026:** en STOD de producción solo se graban (Aceptar, emisión automática y `revisar_forma_pago`) las solicitudes de correos llegados desde `CONTRASENAS_STOD_GRABAR_DESDE`. Si esa variable está vacía o no es válida, no se graba nada en producción. En STOD de pruebas no aplica | `reglas.motivo_anterior_al_pase`, `validacion.py`, `robot/emision.py` |
+| C6 | ~~Comando del pase~~ **Hecho el 13/12/2026:** `flask --app wsgi contrasenas pase-produccion revisar\|respaldar\|limpiar` (§5) | `app/modulos/contrasenas/pase.py`, `cli.py` |
+
+### Lo que falta confirmar
+
+| # | Qué | Quién |
+|---|---|---|
+| D1 | ~~Servidor~~ **Confirmado 13/12:** el ORBIT de producción es el del .70 (`C:\ORBIT`), que se actualiza solo con cada push a `dev` | Responsable |
+| D2 | **Confirmado 13/12:** en producción el robot corre en el .70. Al 13/12 el .70 solo tiene la tarea «ORBIT - Corte de caja»; el robot de contraseñas corre en la PC de desarrollo (`\ORBIT\`). El día del pase se crean las dos tareas en el .70 y se quitan de la PC: un solo lector del buzón | Desarrollo |
+| D3 | ~~Permiso a los formatos de Crystal de STOD producción~~ **Ya no frena (14/12):** el .70 tiene su copia de los `.rpt`, igual a la de producción. El permiso solo serviría para traer solo un formato que STOD cambie | TI |
+| D4 | Carpeta de producción: `E:\contabilidad\AUTOMATIZACION_CONTRASEÑAS` en el .70 (decisión del 13/12), compartida el 13/12 como `\\128.1.200.70\AUTOMATIZACION_CONTRASEÑAS2` (visible y vacía). **Resuelto:** como el robot y el panel corren en el mismo .70, el `.env` usa la ruta local `E:\…`, no la compartida. Las tareas de ORBIT y el servicio del panel corren como SYSTEM, que tiene Control total en la carpeta, así que `itcanella` no hace falta. Recomendado: quitar «Todos» (hoy puede leer). El día del pase se confirma la primera escritura | TI |
+| D5 | Cambiar las contraseñas de `usrStod`, `usrSap` y `ROBOT_STOD`, que quedaron escritas en el chat | TI |
+| D6 | Si la emisión automática queda encendida en producción y con qué tope por día | Tesorería |
+
+### Insumos externos
+
+| # | Qué | Quién |
+|---|---|---|
+| E1 | ~~Login del robot en STOD de producción~~ **Confirmado 13/12:** `usrSTOD` entra a SRV-STOD2022/STOD_SAPBONE y tiene `EXECUTE` sobre P1, P2, anular y cambiar autorizador | TI/DBA |
+| E2 | ~~`CPRO_Empresa` de producción~~ **Confirmado 13/12:** apunta a los mismos SAP que pruebas | TI/DBA |
+| E3 | ~~Usuario que firma~~ **Confirmado 13/12:** `ROBOT_STOD` existe en STOD de producción, activo y con rol | TI/DBA y Tesorería |
+| E4 | ~~Servidor y base de producción~~ **Resuelto 13/12:** ORBIT de producción es el .70 y la base sigue siendo la de pruebas hasta nueva orden | TI/DBA |
+| E5 | ~~Carpeta en 128.1.200.171~~ **Reemplazado por D4** | TI |
+| E6 | Buzón: el mismo de Tesorería que se usa en pruebas. `CONTRASENAS_CORREO_DESDE` se pone en la fecha y hora del pase (§4, paso 4) | Desarrollo, el día del pase |
+| E7 | Dirección de desvío para el modo `prueba`, avisos a encender, copias y firma de los correos | Tesorería |
+| E8 | Envío por `srv-ex2010` desde el .70: el robot nunca ha enviado desde allí. Se prueba con un correo de prueba antes de encender los correos | Desarrollo y TI |
+| E9 | ~~Herramientas del robot en el .70~~ **Hecho el 14/12/2026**, ya con 72 GB libres en C:. Se instaló en `C:\ORBIT\instance\`, igual que en la PC: Poppler 24.07.0 (`contrasenas_poppler`), los `.rpt` y los dos generadores de Crystal compilados en el .70 contra su runtime 13.0.16 (`contrasenas_crystal`), la carpeta `contrasenas_ocr_cache` y los modelos del OCR en el perfil de SYSTEM (`C:\Windows\System32\config\systemprofile\.EasyOCR\model`). Comprobado en el .70: `pdftoppm` responde, compilación sin errores y el OCR carga los modelos sin descargar nada. Se hizo con una tarea de un solo uso con SYSTEM, que ya se borró, igual que la copia temporal. Falta: poner las tres rutas en el `.env` del .70 (§6) y recompilar los generadores después de C2 | Desarrollo |
+| E10 | ~~Autorización para grabar en STOD de producción~~ **14/12:** el responsable la da con la orden del pase; hasta entonces no se graba nada en producción. Encender correos: con su orden aparte | Responsable |
+| E11 | Revisado en STOD producción el 14/12 (solo consultas). `CPRO_InsertarContrasenasP1` toma el número de `CPRO_Parametros` (lee, suma 1, graba) **sin bloqueo de actualización**, y la base tiene `READ_COMMITTED_SNAPSHOT` encendido. `ROBOT_STOD` y CPALACIOS usan el mismo contador (Id_Parametro 15: Canella, serie A, en 96582). Si una grabación manual empieza mientras la del robot está abierta (P1, las P2 y las revisiones: menos de un segundo), STOD le da a la manual el mismo número. `CPRO_ContrasenasMaestro` no tiene índice único por empresa, serie y número, así que nada lo impide. En la serie A no hay repetidos desde 2023 (hubo en 2019, 2021 y 2022, solo con personas). ORBIT ya revisa antes y después de P1 que su número sea el esperado y, si no, deshace todo; pero el repetido lo recibiría la grabación manual. Opciones: (a) serie propia para el robot (decisión de Tesorería, la hace el DBA); (b) que el DBA lea el número con `UPDLOCK` o con `UPDATE … SET @Numero = Numero, Numero = Numero + 1` en P1; (c) ORBIT detecta un repetido justo después de grabar y avisa a Tesorería, sin borrar nada **Resuelto en ORBIT el 14/12/2026, sin cambiar STOD ni la serie (decisión del responsable):** justo antes de confirmar, `grabar_contrasena` revisa (1) que ninguna otra contraseña tenga su serie y número y (2) que ninguna sesión de STOD esté esperando a su transacción (`sys.dm_exec_requests`; `usrSTOD` tiene `VIEW SERVER STATE` en producción y en pruebas). Si pasa algo de eso, o si el contador avanzó antes de P1, deshace todo: la persona se queda con su número y el robot reintenta hasta 3 veces, con un segundo entre intentos. Queda una ventana de milésimas de segundo, la misma que hoy existe entre dos personas | Desarrollo |
+| E12 | `ROBOT_STOD` tiene serie solo en Canella (A). CPALACIOS además usa D (empresa 3), MQ (4), VE (5), I (6) e IP (2): en 2026 fueron 124 de 7,371. Para que el robot grabe en esas empresas, el DBA debe agregar `ROBOT_STOD` a esos parámetros. Mientras no esté, ORBIT bloquea la grabación (exige una sola serie) y la contraseña se hace a mano | TI/DBA y Tesorería |
+
+## 4. La orden: «sale a producción»
+
+Requisito: todo §3 resuelto. Entonces, en este orden:
+
+El orden importa: **nada de pruebas debe llegar a STOD de producción**. Producción arranca desde cero. Por eso
+se apaga el robot y se limpia el panel **antes** de apuntar a STOD .180.
+
+0. **Verificar E9:** Poppler, el OCR y Crystal ya están instalados en el .70 (14/12). Ese día, recompilar los generadores
+   tras C2 (`compilar.ps1 -Salida C:\ORBIT\instance\contrasenas_crystal`).
+1. **Apagar el robot de pruebas:** `Unregister-ScheduledTask -TaskPath "\ORBIT\"` en la PC de desarrollo.
+   Un solo lector del buzón.
+2. **Limpiar el panel** con el comando del pase: revisar → respaldar → limpiar (§5). La base sigue siendo
+   la de pruebas, pero queda sin ninguna solicitud.
+3. **Código** (rama `feature/contrasenas-produccion` → `dev` → pruebas → `main`): C1, C2 y C3 apuntando
+   al servidor de producción por `.env`, no fijo en el código.
+4. **`.env` de producción** (valores en §6), con `CONTRASENAS_STOD_GRABAR_DESDE` y `CONTRASENAS_CORREO_DESDE`
+   en la fecha y hora del pase.
+5. **Crear las tareas** `revisar_buzon` y `revisar_forma_pago` en el servidor de producción
+   ([PLAN §8.1](PLAN_INTEGRACION_CONTRASENAS.md#81-tareas-programadas)).
+6. **Prueba de humo:** una corrida a mano de `revisar_buzon` termina en `exito` o `sin_cambios`; una
+   contraseña emitida aparece en STOD de producción con su PDF.
+7. **Correos:** `prueba` → revisar el desvío → `produccion`.
+8. **Comprobar dónde corre el robot** (desde la PC, solo lectura):
+   - PC: `Get-ScheduledTask -TaskPath "\ORBIT\"` no devuelve tareas de contraseñas.
+   - .70: `schtasks /s 128.1.200.70 /query` muestra las dos tareas de contraseñas, con último resultado 0.
+   - Panel → Ejecuciones: las corridas nuevas dicen «proceso: robot-contrasenas-70», y después de la hora de corte no aparece ninguna «robot-contrasenas» (la de la PC).
+   - Base: `SELECT proceso, MAX(inicio) FROM HUB_EJECUCIONES WHERE modulo_id = 'contrasenas' GROUP BY proceso`.
+
+Vuelta atrás: apagar las dos tareas y poner `CONTRASENAS_STOD_GRABAR=0` y `CONTRASENAS_NOTIFICACIONES_MODO=log`.
+
+## 5. Limpieza del panel el día del pase
+
+Decisión del responsable (13/12/2026): el panel arranca sin ninguna solicitud aceptada, rechazada ni pendiente,
+para evitar duplicados en STOD de producción. Se hace solo con la orden «sale a producción», en tres pasos:
+
+1. **Revisar** (no toca nada): cuántos registros se borrarían de cada tabla.
+2. **Respaldar:** copia completa de lo que se va a borrar, en un archivo fuera del repositorio. Se informa
+   dónde quedó.
+3. **Limpiar:** borra solo las tablas de abajo.
+
+| Tabla | Qué se hace | Por qué |
+|---|---|---|
+| `CONTRASENAS_SOLICITUDES` (panel: aceptadas, rechazadas, pendientes y generadas) | Respaldar y borrar | Que nadie acepte algo viejo |
+| `CONTRASENAS_FACTURAS_BACKLOG` (facturas registradas por el robot) | Respaldar y borrar | Son de pruebas: marcarían como duplicada una factura real |
+| `CONTRASENAS_ANULACIONES` y `CONTRASENAS_CAMBIOS_AUTORIZADOR` | Respaldar y borrar | Son operaciones hechas en STOD de pruebas |
+| `CONTRASENAS_CORREOS_PROCESADOS` | **No se borra nunca** | Es la lista de correos ya leídos. Sin ella, el robot reprocesaría los más de 4,000 correos del buzón |
+| `CONTRASENAS_MAPEO_AUTORIZADOR`, `_GERENTE_POR_DEPARTAMENTO`, `_PERSONAS_EXCLUIDAS`, `_PROVEEDORES_CONFIG`, `_PROVEEDORES_TERCEROS` | Se conservan | Configuración de Tesorería |
+
+Además, como doble seguro:
+- La fecha de corte (C5, `CONTRASENAS_STOD_GRABAR_DESDE`) impide grabar en STOD de producción una solicitud de un
+  correo anterior al pase, aunque alguien se salte el orden. Sin esa fecha no se graba nada en producción.
+- `CONTRASENAS_CORREO_DESDE` se pone en la fecha y hora del pase.
+
+Los PDF de pruebas que están en la carpeta de documentos no se borran.
+
+### Comandos (en la carpeta de ORBIT, con su `.env`)
+
+```bash
+# 1. Revisar: solo cuenta, no cambia nada
+flask --app wsgi contrasenas pase-produccion revisar
+
+# 2. Respaldar: guarda un JSON en instance\respaldos_pase (o en --carpeta) y muestra la ruta
+flask --app wsgi contrasenas pase-produccion respaldar
+
+# 3. Limpiar: pide escribir «SALE A PRODUCCION»
+flask --app wsgi contrasenas pase-produccion limpiar --respaldo "<ruta que mostró el paso 2>"
+```
+
+**En producción está prohibido borrar.** La limpieza solo borra en la base de ORBIT de pruebas
+(`AUTOMATE_CANELLA` en 128.1.200.70). Nunca toca STOD ni SAP: en STOD el módulo solo crea, anula y cambia el
+autorizador con los procedimientos oficiales, y sus consultas rechazan cualquier `DELETE`.
+
+El comando no borra nada si:
+- la base no es la de pruebas (128.1.200.70), porque en producción está prohibido borrar;
+- falta la frase de confirmación;
+- el respaldo no existe o no es un respaldo del pase;
+- entró o se borró algún registro después del respaldo (hay que volver a respaldar).
+
+Si algo falla a medias, se deshace todo.
+
+Antes de limpiar, apagar las tareas del robot para que no entre un correo a mitad de la limpieza.
+
+Conteo del 13/12/2026 en la base de pruebas, para tener referencia:
+
+| Se borran | | Se conservan | |
+|---|---:|---|---:|
+| Solicitudes | 2,056 | Correos procesados | 2,826 |
+| Facturas del backlog | 1,408 | Autorizadores del panel | 84 |
+| Anulaciones | 3 | Gerente por departamento | 2 |
+| Cambios de autorizador | 4 | Personas excluidas | 5 |
+| | | Reglas de proveedores | 2 |
+
+## 6. `.env` de producción (plantilla)
+
+```ini
+CONTRASENAS_STOD_SERVIDOR=128.1.200.180
+CONTRASENAS_STOD_BASE=STOD_SAPBONE
+CONTRASENAS_STOD_USUARIO=            # E1
+CONTRASENAS_STOD_CONTRASENA=         # E1
+CONTRASENAS_STOD_USUARIO_ROBOT=      # E3
+CONTRASENAS_STOD_GRABAR=1
+CONTRASENAS_STOD_GRABAR_DESDE=       # el mismo momento que CORREO_DESDE (F8), hora de Guatemala, p. ej. 2027-01-04T08:00
+CONTRASENAS_CARPETA=E:\contabilidad\AUTOMATIZACION_CONTRASEÑAS
+CONTRASENAS_OWA_SERVIDOR=owa.canella.com.gt
+CONTRASENAS_OWA_USUARIO=             # E6
+CONTRASENAS_OWA_CONTRASENA=          # E6
+CONTRASENAS_OWA_CORREO=              # E6
+CONTRASENAS_CORREO_DESDE=            # momento exacto en que se apaga el robot de la PC (F8)
+CONTRASENAS_CORREO_MARCAR_LEIDOS=0     # por decidir
+CONTRASENAS_CORREO_MOVER_GENERADOS=1   # decidido: «Contraseñas generadas» se usa desde producción
+CONTRASENAS_NOTIFICACIONES_MODO=prueba
+CONTRASENAS_NOTIFICACIONES_CORREO_PRUEBA=   # E7
+CONTRASENAS_AVISOS_PROVEEDOR=duplicados,documentos_incompletos,monto,facturas_repetidas,documentos_pendientes,nit,ilegible,falta_factura,oc_en_cero,oc_pagada,oc_otro_proveedor
+CONTRASENAS_ENVIAR_CONTRASENA_PROVEEDOR=1
+CONTRASENAS_CONTRASENA_COPIAS_CANELLA=      # las 2 copias fijas de CPRO_ObtenerCorreoProveedor (STOD producción)
+CONTRASENAS_CONTRASENA_COPIAS_OTRAS_EMPRESAS=   # E7
+CONTRASENAS_AVISOS_CONTACTO_NOMBRE=         # E7
+CONTRASENAS_AVISOS_CONTACTO_TELEFONOS=      # E7
+CONTRASENAS_AVISOS_CONTACTO_CORREO=         # E7
+CONTRASENAS_EMISION_AUTOMATICA=1            # decidido 14/12: se enciende con la orden
+CONTRASENAS_EMISION_MAX_POR_DIA=30           # se confirma el día del pase
+CONTRASENAS_STOD_FORMATOS_DIR=               # vacío: SYSTEM del .70 no entra al .180; se usan los .rpt locales
+CONTRASENAS_CRYSTAL_DIR=C:\ORBIT\instance\contrasenas_crystal
+CONTRASENAS_POPPLER_DIR=C:\ORBIT\instance\contrasenas_poppler\poppler-24.07.0\Library\bin
+CONTRASENAS_OCR_CACHE=C:\ORBIT\instance\contrasenas_ocr_cache
+```

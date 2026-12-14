@@ -176,6 +176,10 @@ def _aceptar(s: Solicitud, stod) -> None:
         flash("Elija el gerente autorizador en la lista antes de aceptar.", "danger")
         return
     config = configuracion.leer()
+    anterior = reglas.motivo_anterior_al_pase(s.recibido, config.es_pruebas, config.grabar_desde) if config.grabar else None
+    if anterior:
+        flash(f"No se puede aceptar: {anterior}", "danger")
+        return
     validacion.update(_registro(s), modo="GRABACION" if config.grabar else "SIMULACION", propuesta_validada=vigente,
                       parametros=reglas.parametros_stod(vigente, config.usuario_robot))
     if not _pasar(s, "GRABANDO" if config.grabar else "VALIDADA"):

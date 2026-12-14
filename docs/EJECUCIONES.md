@@ -78,7 +78,9 @@ corridas contables del mismo módulo podrían procesar los mismos datos. Otros m
 Al iniciar una ejecución, el núcleo (`_iniciar` en `app/core/ejecuciones.py`):
 
 1. **Colgada (zombie):** si la `en_curso` del módulo empezó hace más de
-   `EJECUCIONES_INTERRUMPIDAS_HORAS`, la marca `interrumpida` y deja pasar la nueva.
+   `EJECUCIONES_INTERRUMPIDAS_HORAS`, la marca `interrumpida` y deja pasar la nueva. Si se inició en
+   este mismo equipo y su proceso ya no existe, la libera **al momento**: ver
+   [Ejecuciones interrumpidas](#ejecuciones-interrumpidas).
 2. **Vigente:** si hay una más reciente, rechaza la nueva **sin ejecutar ni registrar nada**
    (fail-fast): lanza `EjecucionEnCurso` y deja en el log el evento
    `ejecucion.omitida_por_concurrencia`, con quién la pidió y cuál está en curso.
@@ -133,6 +135,19 @@ registrar su resultado y quedaría `en_curso` para siempre. Por eso:
 - **Al arrancar**, el hub marca como `interrumpida` las ejecuciones que siguen `en_curso` después
   de `EJECUCIONES_INTERRUMPIDAS_HORAS` (2 por defecto), con fecha de fin y el motivo en `error`.
 - **A mano**: `flask --app wsgi tareas interrumpidas [--horas N]`.
+- **Al momento, si el proceso murió en este equipo:** cada ejecución deja su id en
+  `instance/ejecuciones/<modulo>.lock` (`EJECUCIONES_CANDADOS_DIR`) y mantiene el archivo bloqueado
+  hasta terminar. Cuando Windows corta el proceso (ventana cerrada, tarea detenida, reinicio), el
+  sistema operativo suelta el bloqueo. La siguiente corrida del módulo encuentra el archivo libre y
+  con el id de la fila `en_curso`, la marca `interrumpida` (evento `ejecucion.interrumpida`, motivo
+  `proceso_terminado`) y sigue. Así una tarea programada cada pocos minutos no se salta dos horas
+  de vueltas. Solo se marca si la fila sigue `en_curso`: si la corrida terminó mientras se revisaba,
+  se respeta su resultado.
+
+  Una fila iniciada en **otro equipo** (la base es compartida) nunca coincide con el archivo local:
+  para esa vale solo el plazo de horas. Ante cualquier duda (archivo bloqueado, ilegible o con otro
+  id) se supone que el proceso vive. Si una ejecución no puede tomar el candado (disco lleno, sin
+  permiso), corre igual y deja el aviso `ejecucion.sin_candado`.
 
 Solo se marcan las antiguas porque `create_app` también corre en cada comando `flask` (por ejemplo,
 una tarea programada) y dos veces con `--debug`. Marcar todas cortaría corridas reales de otro

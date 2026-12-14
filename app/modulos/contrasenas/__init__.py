@@ -7,6 +7,7 @@ proveedores en el buzón de Tesorería, arma la contraseña propuesta y la graba
 * ``views.py``, ``validacion.py``, ``acciones.py``… → pantallas (specs 001 y 004).
 * ``crystal.py`` y ``paquete_gerente.py`` → PDF con los formatos Crystal de STOD.
 * ``robot/`` y ``tareas.py`` → el robot del buzón (spec 005): tareas ``revisar_buzon`` y ``revisar_forma_pago``.
+* ``pase.py`` y ``cli.py`` → ``flask contrasenas pase-produccion revisar|respaldar|limpiar`` (día del pase).
 
 Plan del traslado: docs/PLAN_INTEGRACION_CONTRASENAS.md.
 """
@@ -15,6 +16,7 @@ from app.core.registro import DefinicionModulo
 from . import models  # noqa: F401  (registra las tablas para las migraciones)
 from .views import bp
 from . import acciones, autorizadores, paquete_gerente, tareas, terceros, validacion  # noqa: F401,E402  (registran sus pantallas en el Blueprint)
+from . import cli  # noqa: F401,E402  (registra los comandos del módulo en el Blueprint)
 
 MODULO = DefinicionModulo(
     id="contrasenas",

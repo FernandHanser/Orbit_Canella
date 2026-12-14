@@ -14,26 +14,40 @@ SRV-DESAIT5/STOD_SAPBONE. Contra cualquier otro servidor no se ejecuta ningún p
 """
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from .configuracion import ConfiguracionStod
+from app.core.logs import get_logger
+
+from .configuracion import SERVIDOR_STOD_PRUEBAS, ConfiguracionStod
 from .stod import _conectar_pyodbc
 
-SERVIDOR_PRUEBAS = "128.1.200.70"
+SERVIDOR_PRUEBAS = SERVIDOR_STOD_PRUEBAS
 CONEXION_PRUEBAS = ("SRV-DESAIT5", "STOD_SAPBONE")
+INTENTOS_POR_NUMERO = 3
+MENSAJE_NUMERO_EN_DISPUTA = ("Otra persona estaba creando una contraseña en la misma serie de STOD al mismo tiempo. "
+                             "No se grabó nada, para no repetir el número. Intente de nuevo.")
+
+log = get_logger("contrasenas")
 
 
 class EscrituraBloqueada(RuntimeError):
     """No se escribió nada en STOD. El mensaje se puede mostrar a la persona."""
 
 
+class _NumeroEnDisputa(EscrituraBloqueada):
+    """Otra grabación de la misma serie corría a la vez: se deshizo la del robot y se puede repetir enseguida."""
+
+
 class GrabadorStodPruebas:
-    def __init__(self, config: ConfiguracionStod, conectar: Callable[..., Any] | None = None):
+    def __init__(self, config: ConfiguracionStod, conectar: Callable[..., Any] | None = None,
+                 pausa_reintento: float = 1.0):
         self._config = config
         self._conectar = conectar or _conectar_pyodbc
+        self._pausa_reintento = pausa_reintento
 
     def _cadena(self) -> str:
         c = self._config
@@ -161,7 +175,43 @@ class GrabadorStodPruebas:
         """Crea la contraseña con CPRO_InsertarContrasenasP1 y una CPRO_InsertarContrasenasP2 por factura, en una
         transacción. Antes comprueba que el usuario del robot tenga una sola serie en la empresa; después, que el
         encabezado y cada factura grabada (número, monto y OC) sean exactamente los validados. Devuelve
-        ``{"contrasena", "serie", "numero", "total", "facturas"}``; lanza ``EscrituraBloqueada`` si no se grabó."""
+        ``{"contrasena", "serie", "numero", "total", "facturas"}``; lanza ``EscrituraBloqueada`` si no se grabó.
+
+        Si otra grabación de la misma serie corría a la vez (ver :meth:`_sin_disputa_por_el_numero`), deshace todo y
+        lo repite hasta ``INTENTOS_POR_NUMERO`` veces: la otra termina en milisegundos con su número correcto."""
+        for intento in range(1, INTENTOS_POR_NUMERO + 1):
+            try:
+                return self._grabar_una_vez(parametros)
+            except _NumeroEnDisputa as exc:
+                log.warning(f"Grabación en STOD deshecha (intento {intento} de {INTENTOS_POR_NUMERO}): {exc}",
+                            extra={"evento": "contrasenas.stod.numero_en_disputa"})
+                if intento < INTENTOS_POR_NUMERO:
+                    time.sleep(self._pausa_reintento)
+        raise EscrituraBloqueada(MENSAJE_NUMERO_EN_DISPUTA)
+
+    @staticmethod
+    def _sin_disputa_por_el_numero(cur, serie: str, numero: int) -> None:
+        """Última revisión antes de confirmar, porque STOD no impide números repetidos.
+
+        ``CPRO_InsertarContrasenasP1`` lee el contador de ``CPRO_Parametros`` sin bloquearlo, y STOD tiene
+        ``READ_COMMITTED_SNAPSHOT``: mientras la transacción del robot está abierta, una grabación manual de la misma
+        serie lee el contador de antes y recibiría el mismo número (su UPDATE queda esperando al robot). Y si la
+        manual confirmó justo antes de que el robot tomara el número, el robot lo repetiría. En los dos casos se
+        deshace la del robot: la persona se queda con su número y el robot toma el siguiente al reintentar."""
+        cur.execute("SELECT COUNT(*) AS mismo_numero FROM CPRO_ContrasenasMaestro WHERE Serie = ? AND Numero = ?",
+                    (serie, numero))
+        if int(cur.fetchone()[0]) > 1:
+            raise _NumeroEnDisputa(f"el número {serie}-{numero} ya lo tiene otra contraseña")
+        cur.execute("SELECT HAS_PERMS_BY_NAME(NULL, NULL, 'VIEW SERVER STATE'), "
+                    "(SELECT COUNT(*) FROM sys.dm_exec_requests WHERE blocking_session_id = @@SPID)")
+        permiso, esperando = cur.fetchone()
+        if not permiso:
+            log.warning("El usuario de STOD no tiene VIEW SERVER STATE: no se puede ver si otra grabación espera",
+                        extra={"evento": "contrasenas.stod.sin_permiso_sesiones"})
+        if int(esperando or 0) > 0:
+            raise _NumeroEnDisputa(f"{esperando} sesión(es) de STOD esperaban a esta grabación")
+
+    def _grabar_una_vez(self, parametros: dict) -> dict:
         p1, p2 = parametros["p1"], parametros["p2"]
         usuario = p1["@usuario"]
         if not p2:
@@ -189,9 +239,11 @@ class GrabadorStodPruebas:
             cur.execute("SELECT Serie, Numero, IdEmpresa, Proveedor, Usuario FROM CPRO_ContrasenasMaestro WHERE Contrasena = ?",
                         (contrasena,))
             maestro = cur.fetchone()
-            if (not maestro or str(maestro[0]).strip() != serie or int(maestro[1]) != numero
+            if (not maestro or str(maestro[0]).strip() != serie
                     or int(maestro[2]) != int(p1["@IdEmpresa"]) or str(maestro[4]).upper() != usuario.upper()):
                 raise EscrituraBloqueada(f"El encabezado grabado no coincide con lo esperado ({serie}-{numero}).")
+            if int(maestro[1]) != numero:
+                raise _NumeroEnDisputa(f"el contador de la serie {serie} avanzó de {numero} a {maestro[1]} antes de P1")
             total = Decimal("0")
             for linea in p2:
                 monto = Decimal(str(linea["@Total"])).quantize(Decimal("0.01"))
@@ -214,6 +266,7 @@ class GrabadorStodPruebas:
             esperado = sorted(_linea_comparable(l["@Referencia"], l["@Total"], l["@OrdenCompra"]) for l in p2)
             if grabado != esperado:
                 raise EscrituraBloqueada(f"El detalle grabado no coincide con lo validado: {sorted(set(grabado) ^ set(esperado))[:3]}")
+            self._sin_disputa_por_el_numero(cur, serie, numero)
             conn.commit()
             return {"contrasena": contrasena, "serie": serie, "numero": numero, "total": float(total), "facturas": cantidad}
         except Exception:

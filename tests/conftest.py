@@ -58,7 +58,7 @@ def aislar_peticiones(app):
 
 @pytest.fixture
 def app(tmp_path):
-    app = create_app("testing", LOG_DIR=str(tmp_path / "logs"))
+    app = create_app("testing", LOG_DIR=str(tmp_path / "logs"), EJECUCIONES_CANDADOS_DIR=str(tmp_path / "candados"))
     aislar_peticiones(app)
     with app.app_context():
         db.create_all()

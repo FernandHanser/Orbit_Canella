@@ -15,6 +15,11 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
 
 1. **Lee el buzón de Tesorería por OWA** (Exchange Web Services, `exchangelib`) cada 60 s, en un
    hilo dentro del mismo proceso del panel web. No lee nada anterior a `CORREO_DESDE`.
+   - **Correos de otros trámites** (liquidaciones, planillas del IGSS, altas de proveedores, estados de cuenta,
+     avisos): si ninguna página de sus PDF es una OC o una factura, se ignoran. No se rechazan, no aparecen en
+     el panel y no reciben ningún correo; solo quedan anotados para no leerlos otra vez. Si el asunto habla
+     de una contraseña o de una factura se procesan como antes («Faltan documentos»), para que quien la mandó
+     sepa qué faltó. En pruebas, al 13/12/2026, eran unos 300 de los 830 rechazos por documentos faltantes.
 2. **Extrae los datos de los PDF:** texto directo con PyPDF2 y, si no hay texto, OCR con EasyOCR
    y Poppler. Obtiene NIT, empresa, OC, autorizador, facturas, totales, moneda y el número FEL.
    El Número de Autorización FEL se reconoce aunque el texto del PDF lo parta con un espacio dentro de
@@ -27,6 +32,11 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    - Si la factura tiene una contraseña vigente del mismo proveedor, se bloquea.
    - Si la contraseña es de otro proveedor, se pide revisar solo cuando el monto coincide o falta. Con otro monto
      es otra factura: en FEL dos emisores pueden repetir el número (#7391).
+   - Aun así, STOD no deja grabar un número que ya esté en cualquier contraseña (`CPRO_ConsultaPor_Factura` no
+     mira el proveedor). Esa factura va en una **contraseña aparte**, con un dígito al final del número (1, o el
+     siguiente libre), como lo hace Tesorería (#7422: la 2977579024 de Dual chocaba con A-58522 de INVEROC y
+     Tesorería la grabó como 29775790241 en A-96496). La propuesta lo avisa sin frenar la emisión. En las
+     empresas que graban SERIE-NÚMERO no aplica: la serie ya distingue el número.
    - **El número de cada OC lo confirma SAP** (#7435: la capa de texto del escáner decía 26414154 y la OC es
      la 26014154):
      - Si la OC no existe en SAP, se busca una OC del mismo proveedor (NIT) que esté abierta, tenga el mismo total
@@ -48,6 +58,21 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    - Revisar el control de correos.
 7. **Emisión automática:** graba sola, sin Aceptar, la contraseña nueva que no tiene alertas y
    cuya condición de pago no es CONTADO ni 8 días. Tiene un tope diario.
+   - **Cuenta contable de la OC** (primer dígito de la cuenta de sus líneas en SAP; regla de Tesorería del
+     11/12/2026). Cuenta la fecha de llegada del correo, en hora de Guatemala:
+
+     | Cuenta | Qué pasa |
+     |---|---|
+     | 1 y 5 | Se crea sola todo el mes |
+     | 2 | Queda pendiente todo el mes: la revisa Tesorería |
+     | 6 | Se crea sola hasta el último día de emisión automática; después queda pendiente |
+     | Otra (3, 4, 7, 8…) o línea sin cuenta | Se rechaza en el panel, sin aviso al proveedor (`CUENTA_NO_ADMITIDA`) |
+
+   - Último día de emisión automática de la cuenta 6: en diciembre de 2026, el 18. Desde enero de 2027, el 23; si el
+     23 cae sábado o domingo, el viernes anterior.
+   - Una OC puede tener líneas de varias cuentas (Telefacsimil: 1 y 2; placas: 2 y 6). No se parte, como hace
+     Tesorería: manda la más estricta. Lo mismo entre las OC de una contraseña.
+   - Las propuestas armadas antes de esta regla quedan pendientes hasta que se pulse Recalcular.
 8. **PDF oficial** con los formatos Crystal de STOD (`.rpt`), mediante dos ejecutables .NET
    propios (`bin/crystal_pdf`).
 9. **Correos al proveedor:** avisos de rechazo y el correo de la contraseña. Están construidos y
@@ -82,6 +107,7 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
 - **El candado de STOD.**
   - `_consultar()` solo acepta `SELECT` y rechaza palabras de escritura.
   - La única escritura son los SP oficiales (`CPRO_InsertarContrasenasP1/P2`, `CPRO_CambiarAutorizador` y la anulación), dentro de una transacción.
+  - Número de contraseña sin repetir (14/12/2026): STOD no lo impide (P1 lee el contador sin bloquearlo y la base usa `READ_COMMITTED_SNAPSHOT`), y el robot comparte la serie A con Tesorería. Justo antes de confirmar, `grabar_contrasena` revisa que ninguna otra contraseña tenga su número y que ninguna sesión de STOD esté esperando su grabación. Si pasa algo de eso, deshace todo y reintenta hasta 3 veces, con un segundo entre intentos; si sigue, no graba y avisa «Intente de nuevo».
   - Después de grabar, verifica la serie, el número, la cantidad de líneas y el total.
   - Además comprueba que la conexión real sea `SRV-DESAIT5/STOD_SAPBONE`.
 - **Contra la doble grabación:**
