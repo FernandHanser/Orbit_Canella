@@ -34,8 +34,10 @@ import logging
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Iterator
 
+from app.core import candados
 from app.core.logs import (
     establecer_ejecucion,
     establecer_usuario,
@@ -168,12 +170,18 @@ def ejecucion(
     ya tiene una ejecución vigente. Ver :func:`_iniciar`.
     """
     ejecucion_id = _iniciar(modulo_id, tarea, usuario_id, proceso)
+    candado = candados.tomar(_ruta_candado(modulo_id), ejecucion_id)
 
     token_ej = establecer_ejecucion(ejecucion_id)
     token_us = establecer_usuario(None if usuario_id else (f"proceso:{proceso}" if proceso else None))
     log = get_logger(modulo_id)
     ctx = ContextoEjecucion(ejecucion_id, modulo_id, tarea, log, dict(parametros or {}))
     log.info("Ejecución iniciada: %s", tarea or "(sin nombre)", extra={"evento": "ejecucion.inicio"})
+    if candado is None:
+        log.warning(
+            "Ejecución sin candado de proceso: si el proceso muere, el módulo se libera tras %s horas",
+            current_app.config["EJECUCIONES_INTERRUMPIDAS_HORAS"], extra={"evento": "ejecucion.sin_candado"},
+        )
     try:
         yield ctx
     except Exception as exc:
@@ -194,6 +202,7 @@ def ejecucion(
         nivel = {"advertencia": logging.WARNING, "sin_cambios": logging.DEBUG}.get(fila.estado, logging.INFO)
         log.log(nivel, "Ejecución finalizada: %s", fila.estado, extra={"evento": "ejecucion.fin"})
     finally:
+        candados.soltar(candado)
         restablecer_usuario(token_us)
         restablecer_ejecucion(token_ej)
 
@@ -201,6 +210,32 @@ def ejecucion(
 def _en_curso(modulo_id: str) -> ResumenEjecucion | None:
     fila = Ejecucion.query.filter_by(modulo_id=modulo_id, estado="en_curso").first()
     return ResumenEjecucion.desde_fila(fila) if fila else None
+
+
+def _ruta_candado(modulo_id: str) -> Path:
+    return Path(current_app.config["EJECUCIONES_CANDADOS_DIR"]) / f"{modulo_id}.lock"
+
+
+def _liberar_si_su_proceso_murio(modulo_id: str, ejecucion_id: str) -> bool:
+    """Marca ``interrumpida`` la ejecución en curso si su proceso, en este equipo, ya no existe.
+
+    El UPDATE solo toca la fila si sigue ``en_curso``: entre la consulta y la revisión del candado
+    la corrida pudo terminar bien y soltarlo, y su resultado real no se debe pisar.
+    """
+    if not candados.duenio_terminado(_ruta_candado(modulo_id), ejecucion_id):
+        return False
+    marcadas = Ejecucion.query.filter(Ejecucion.id == ejecucion_id, Ejecucion.estado == "en_curso").update(
+        {"estado": "interrumpida", "fin": ahora_utc(), "error": MENSAJE_INTERRUMPIDA}, synchronize_session=False,
+    )
+    db.session.commit()
+    if marcadas:
+        get_logger("core").warning(
+            "Ejecución marcada como interrumpida: su proceso ya no existe",
+            extra={"evento": "ejecucion.interrumpida", "datos": {
+                "ejecuciones": [ejecucion_id], "modulo": modulo_id, "motivo": "proceso_terminado",
+            }},
+        )
+    return True
 
 
 def _rechazar(modulo_id: str, tarea: str, usuario_id: int | None, proceso: str | None) -> None:
@@ -220,7 +255,8 @@ def _iniciar(modulo_id: str, tarea: str, usuario_id: int | None, proceso: str | 
     """Toma el mutex del módulo y registra la ejecución ``en_curso``. Devuelve su id.
 
     1. Una ejecución ``en_curso`` más antigua que ``EJECUCIONES_INTERRUMPIDAS_HORAS`` es un
-       proceso muerto: se marca ``interrumpida`` y libera el paso (caso zombie).
+       proceso muerto: se marca ``interrumpida`` y libera el paso (caso zombie). Si es de este
+       equipo y su candado de proceso quedó libre, se libera al momento (:mod:`app.core.candados`).
     2. Si queda una vigente, se rechaza sin insertar (caso normal, sin tocar la base).
     3. La inserción es la que decide: el índice único filtrado
        ``ux_HUB_EJECUCIONES_modulo_en_curso`` hace fallar el segundo INSERT si dos procesos
@@ -229,7 +265,8 @@ def _iniciar(modulo_id: str, tarea: str, usuario_id: int | None, proceso: str | 
     """
     horas = current_app.config["EJECUCIONES_INTERRUMPIDAS_HORAS"]
     marcar_interrumpidas(horas, modulo_id=modulo_id)
-    if _en_curso(modulo_id) is not None:
+    vigente = _en_curso(modulo_id)
+    if vigente is not None and not _liberar_si_su_proceso_murio(modulo_id, vigente.id):
         _rechazar(modulo_id, tarea, usuario_id, proceso)
     fila = Ejecucion(modulo_id=modulo_id, tarea=tarea, usuario_id=usuario_id, proceso=proceso, estado="en_curso")
     db.session.add(fila)

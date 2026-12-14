@@ -57,7 +57,7 @@ Archivo: `app/__init__.py`. Se ejecuta con `flask --app wsgi run` (desarrollo) o
 | 7 | Proveedor de identidad: STOD (o el simulado en pruebas) | `integraciones/stod.py` |
 | 8 | **Descubre los módulos**: importa cada `app/modulos/<id>/` y registra su `MODULO`; monta su Blueprint en `/m/<id>` | `core/registro.py` |
 | 9 | Sincroniza el catálogo (tabla `HUB_MODULOS`) con los módulos del código | `core/catalogo.py` |
-| 10 | Marca como `interrumpida` lo que quedó `en_curso` de un arranque anterior | `core/ejecuciones.py` |
+| 10 | Marca como `interrumpida` lo que quedó `en_curso` de un arranque anterior (o al momento, si su proceso murió en el mismo equipo) | `core/ejecuciones.py`, `core/candados.py` |
 
 Si un módulo falla al importarse, queda en el log (`modulo.error_carga`) y el hub arranca igual.
 

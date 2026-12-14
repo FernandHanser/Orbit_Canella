@@ -5,6 +5,7 @@ Todos los valores sensibles se leen de variables de entorno o del archivo ``.env
 (no versionado). Ver ``.env.example``.
 """
 import os
+import tempfile
 from datetime import timedelta
 from pathlib import Path
 
@@ -109,6 +110,9 @@ class Config:
     # Ejecuciones: al arrancar, las que siguen "en_curso" tras estas horas se marcan "interrumpida".
     # Debe ser mayor que la duración de la tarea más larga.
     EJECUCIONES_INTERRUMPIDAS_HORAS = float(_env("EJECUCIONES_INTERRUMPIDAS_HORAS", "2"))
+    # Candados de archivo de las ejecuciones en curso: si su proceso muere, la siguiente corrida del
+    # mismo equipo lo nota al momento en vez de esperar las horas de arriba (app/core/candados.py).
+    EJECUCIONES_CANDADOS_DIR = str(BASE_DIR / "instance" / "ejecuciones")
     # Días que se conservan las ejecuciones "sin_cambios" (corridas sin nada que procesar).
     EJECUCIONES_SIN_CAMBIOS_DIAS = float(_env("EJECUCIONES_SIN_CAMBIOS_DIAS", "7"))
 
@@ -141,6 +145,7 @@ class TestingConfig(Config):
     LOG_CONSOLA = False
     LOG_LEVEL = "DEBUG"
     LOG_RETENCION_DIAS = 1
+    EJECUCIONES_CANDADOS_DIR = str(Path(tempfile.gettempdir()) / "orbit_pruebas_candados")
 
 
 class ProductionConfig(Config):
