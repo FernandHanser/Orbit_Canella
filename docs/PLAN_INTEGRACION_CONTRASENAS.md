@@ -465,3 +465,18 @@ el robot veía una sola fila y emitía con ese gerente: #7587 (Tezo y Asociados)
 Tesorería la hizo con Nicolle Martínez - Recursos Humanos. Ahora, si nada en la OC decide entre los dos, queda en
 revisión. Para no confundir a otra persona («Ana Lopez» dentro de «Juana Lopez»), el nombre sin separadores se
 compara completo, nunca como parte de un texto. Pruebas: `TestPersonaEscritaDistintoEnElPanel`.
+
+**Rechazos por lectura revisados el 14/12/2026.** Tres errores de lectura rechazaban trámites que Tesorería sí grabó:
+- *Factura con descuento al pie* (plantilla Megaprint: «Sub-total 1,054.93 Descuento 15.0% 158.26 TOTAL 896.67»):
+  el subtotal queda en la misma línea que el TOTAL y se tomaba el mayor. Ahora, si la resta subtotal − descuento
+  da el total, vale el total. Casos: Autocom #7580 (Q49.99) y Moto Importaciones Cofal #7585/#7604, rechazados por
+  un sobremonto que no existía. Pruebas: `test_total_despues_del_descuento` y
+  `test_factura_con_descuento_toma_el_total_y_no_el_subtotal`.
+- *Hoja con texto de glifos ilegibles*: algunos PDF traen una capa de texto de caracteres de uso privado (U+F020…)
+  sin una letra. Contaba como texto digital y no se leía con OCR. Así llegan las OC de Autoselect («23057684-chs.pdf»):
+  sus 20 correos desde el 05/11 se rechazaron por «falta la Orden de Compra». Ahora esos caracteres se quitan
+  antes de decidir si la hoja necesita OCR. Pruebas: `test_hoja_con_texto_de_glifos_ilegibles_se_lee_con_ocr` y
+  `test_una_hoja_digital_con_algunos_glifos_sigue_siendo_digital`.
+- *Expresiones de respaldo del total*: tenían caracteres de retroceso donde iba `\b` y no encontraban ningún total.
+  Solo se usan si la regla del proveedor no trae las suyas (la DEFAULT sí las trae). Prueba:
+  `test_regla_sin_expresion_de_total_usa_la_de_respaldo`.

@@ -287,6 +287,16 @@ def _juntar_letras_espaciadas(texto: str) -> str:
     return re.sub(r'(?<!\S)(?:\S ){7,}\S(?!\S)', lambda m: m.group(0).replace(' ', ''), texto or '')
 
 
+def _sin_glifos_ilegibles(texto: str | None) -> str | None:
+    """Quita los caracteres de uso privado y de control que algunos PDF dan como texto (la fuente no dice qué letra
+    es cada glifo). Sin esto una hoja así cuenta como texto digital y no se lee con OCR: la OC de Autoselect
+    (#7590) era 2,100 caracteres U+F020… sin una letra, y el trámite se rechazó por «falta la Orden de Compra»."""
+    import unicodedata
+    if not texto:
+        return texto
+    return "".join(c for c in texto if c in "\n\r\t" or unicodedata.category(c) not in ("Co", "Cc"))
+
+
 def _extract_pages_from_pdf(pdf_path: str, ilegibles: list | None = None) -> list:
     """
     Intenta extraer el texto digitalmente primero (1 milisegundo por página).
@@ -309,8 +319,8 @@ def _extract_pages_from_pdf(pdf_path: str, ilegibles: list | None = None) -> lis
         
         for i in range(total_pages):
             page = reader_pdf.pages[i]
-            extracted_text = page.extract_text()
-            
+            extracted_text = _sin_glifos_ilegibles(page.extract_text())
+
             # Limpiar texto base
             text_limpio = (_juntar_autorizacion_partida(_juntar_letras_espaciadas(
                                _guiones_normales(" ".join(extracted_text.split()))))
@@ -856,6 +866,24 @@ def _total_fila_totales(texto: str) -> float | None:
     return mayor if mayor > 0 else None
 
 
+_MONTO_PIE = r'(?:Q\.?\s*)?([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2})(?![0-9])'
+_RE_PIE_CON_DESCUENTO = re.compile(
+    r'(?<![A-Z])SUB\s*-?\s*TOTAL\s*:?\s*' + _MONTO_PIE   # "00347138Sub-total": pegado al número de caja
+    + r'\s*DESCUENTO\b\s*:?\s*(?:[0-9]{1,2}(?:\.[0-9]+)?\s*%\s*)?' + _MONTO_PIE
+    + r'.{0,60}?(?<![A-Z-])TOTAL\s*:?\s*' + _MONTO_PIE, re.IGNORECASE)
+
+
+def _total_con_descuento(texto: str) -> float | None:
+    """Total de una factura con descuento al pie (Megaprint: 'Sub-total 1,054.93 Descuento 15.0% 158.26 TOTAL
+    896.67'). Solo si la resta cuadra; si no, None. Hace falta porque el subtotal, mayor, queda en la misma línea
+    que el TOTAL y se tomaba como total (#7580, #7585: rechazadas por un sobremonto que no existía)."""
+    for m in _RE_PIE_CON_DESCUENTO.finditer(texto or ''):
+        subtotal, descuento, total = (float(v.replace(',', '')) for v in m.groups())
+        if descuento > 0 and abs(subtotal - descuento - total) <= 0.02:
+            return total
+    return None
+
+
 def _normal_nombre(t):
     import unicodedata
     t = unicodedata.normalize("NFKD", str(t or "")).encode("ascii", "ignore").decode().lower()
@@ -1366,8 +1394,8 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
         log.error("Fallback de emergencia: No se encontro ni la regla DEFAULT.")
         reglas_json = {
             'factura_regex': [r'(?<!\w)N[A-Za-z/\\]{0,6}(?:M)?ERO(?:[\s]*(?:DE\s+DTE))?[\s:]*([0-9]{5,20})'],
-            'total_regex': r'(?<!SUB-)(?<!SUB)(?<!SUB )TOTAL(?:ES)?',
-            'total_valor_regex': r'(?<![0-9.,])([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2})'
+            'total_regex': r'(?<!SUB-)(?<!SUB)(?<!SUB )\bTOTAL(?:ES)?\b',
+            'total_valor_regex': r'(?<![0-9.,])([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2})\b'
         }
     # ----------------------------------------------------
 
@@ -1460,8 +1488,8 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
         
         # Extracción de Total Dinámica
         max_monto_encontrado = 0.0
-        total_regex = reglas_json.get('total_regex', r'(?<!SUB-)(?<!SUB)(?<!SUB )TOTAL(?:ES)?')
-        valor_regex = reglas_json.get('total_valor_regex', r'(?<![0-9.,])([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2})')
+        total_regex = reglas_json.get('total_regex', r'(?<!SUB-)(?<!SUB)(?<!SUB )\bTOTAL(?:ES)?\b')
+        valor_regex = reglas_json.get('total_valor_regex', r'(?<![0-9.,])([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2})\b')
         
         for line in texto_fac.split('\n'):
             if re.search(total_regex, line, re.IGNORECASE):
@@ -1479,6 +1507,11 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
         if total_fila and abs(total_fila - max_monto_encontrado) >= 0.005:
             log.warning(f"  Total de factura: se usa {total_fila:,.2f} de la fila TOTALES en lugar de {max_monto_encontrado:,.2f}")
             max_monto_encontrado = total_fila
+        con_descuento = _total_con_descuento(texto_fac)
+        if con_descuento and abs(con_descuento - max_monto_encontrado) >= 0.005:
+            log.warning(f"  Total de factura: se usa {con_descuento:,.2f} (después del descuento) en lugar de "
+                        f"{max_monto_encontrado:,.2f}")
+            max_monto_encontrado = con_descuento
 
         total_fac = f"{max_monto_encontrado:,.2f}" if max_monto_encontrado > 0 else None
 
