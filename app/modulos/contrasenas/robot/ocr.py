@@ -686,6 +686,23 @@ def _escrito_en(texto: str, numero: str) -> bool:
             re.search(r'(?<![0-9])' + n + r'(?=[0-9]{1,2}/[0-9]{1,2}/[0-9]{2,4})', texto or '') is not None)
 
 
+def _pegado_a_su_serie(texto: str, leido: str | None, numero: str) -> bool:
+    """True si `leido` es `numero` con el inicio de su propia serie pegado detrás. El Ébano (INFILE, 14/12/2026)
+    escribe «No.3031780333408B1841»: la serie 408B1841 empieza con dígitos y la regla del «No.» toma hasta la primera
+    letra (3031780333408). Solo cuenta si el texto trae el número seguido de esa serie completa y la serie es la de
+    la autorización que da ese número: dos lecturas del mismo dato."""
+    digitos = re.sub(r'\D', '', leido or '')
+    if not numero or digitos == numero or not digitos.startswith(numero):
+        return False
+    resto = digitos[len(numero):]
+    for m in re.finditer(RE_AUTORIZACION_FEL, texto or '', re.IGNORECASE):
+        serie = m.group(0).split('-')[0][-8:]
+        if (str(int(m.group(1) + m.group(2), 16)) == numero and serie.upper().startswith(resto)
+                and re.search(re.escape(numero) + re.escape(serie), texto, re.IGNORECASE)):
+            return True
+    return False
+
+
 def _tiene_autorizacion_fel(texto: str) -> bool:
     """True si el texto trae algo con forma de Número de Autorización (UUID) FEL."""
     return re.search(RE_AUTORIZACION_FEL, texto, re.IGNORECASE) is not None
@@ -1402,6 +1419,9 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
             # El número FEL aparece escrito en la factura ("Número de DTE: 180242607"): ese es el número y no
             # otro que una regla tomó antes (Polaris: "Número de referencia 32610151003" pegado a "Número")
             log.info(f"  Número de factura {numero_fel} (Número de Autorización FEL, escrito en la factura) en lugar de {ref}")
+            ref = numero_fel
+        elif numero_fel and _pegado_a_su_serie(texto_fac, ref, numero_fel):
+            log.info(f"  Número de factura {numero_fel} en lugar de {ref}: se había tomado el inicio de su serie")
             ref = numero_fel
         # Hoja con varias facturas FEL (#7201: el PDF de CUIDARE trae en su texto otra factura de 2021): si la OC
         # adjunta nombra solo a una de ellas ("FAC. 2615232144" en Comentarios), esa es la factura del trámite

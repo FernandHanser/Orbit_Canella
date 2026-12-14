@@ -18,6 +18,7 @@ from app.core.logs import get_logger
 
 from .. import reglas
 from ..configuracion import ConfiguracionAvisos
+from ..documentos import ubicar_carpeta
 from . import avisos as correos
 
 log = get_logger("contrasenas")
@@ -46,7 +47,8 @@ def enviar_si_corresponde(s, stod, origen: str) -> None:
 
 def _guardar_eml(mensaje, carpeta, stod_info):
     """Copia del correo (tal como iría al proveedor) en la carpeta del trámite. Devuelve la ruta o None."""
-    if not carpeta or not os.path.isdir(carpeta):
+    carpeta = ubicar_carpeta(carpeta)
+    if carpeta is None:
         return None
     ruta = os.path.join(carpeta, f"Correo_Contrasena_STOD_{stod_info['serie']}-{stod_info['numero']}.eml")
     try:

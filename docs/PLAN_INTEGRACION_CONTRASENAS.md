@@ -24,6 +24,10 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    y Poppler. Obtiene NIT, empresa, OC, autorizador, facturas, totales, moneda y el número FEL.
    El Número de Autorización FEL se reconoce aunque el texto del PDF lo parta con un espacio dentro de
    un bloque (#7391).
+   Si el número de factura sale pegado a su serie y la serie empieza con dígitos («No.3031780333408B1841», El Ébano
+   con INFILE, 14/12/2026), la lectura se quedaba con los dígitos del inicio de la serie (3031780333408) y la
+   solicitud se bloqueaba. Ahora se usa el número que da la autorización, solo si ese número está escrito seguido de
+   su serie completa.
    Si Poppler no puede abrir un PDF escaneado, se reintenta y luego las hojas se dibujan con pdfium. Si nada lo
    abre, el correo no se procesa a medias: se reintenta en la siguiente corrida. El 10/12/2026 el correo de Compro
    pasó con 4 de sus 16 facturas por este error.
@@ -334,7 +338,7 @@ pruebas; producción exige cambios de `.env` **y**, donde se indica, de código.
 | **Lectura del buzón** | `CONTRASENAS_CORREO_DESDE`, `_MOVER_GENERADOS`, `_CARPETA_GENERADOS`, `_MARCAR_LEIDOS` | Desde 05/11/2026 08:12; mover y marcar apagados | Fecha de salida; mover y marcar por decidir | Fecha de salida y si se mueve o marca en el buzón | Tesorería |
 | **Correos hacia afuera** | `CONTRASENAS_NOTIFICACIONES_MODO`, `_CORREO_PRUEBA`, `AVISOS_PROVEEDOR`, `ENVIAR_CONTRASENA_PROVEEDOR`, `AVISOS_MAX_POR_DIA` | Ausente = `log`; nada sale | `prueba` primero, luego `produccion` | Dirección de desvío (no existe en pruebas), qué avisos de los 11 se encienden y si se envía la contraseña | Tesorería |
 | **SMTP** | `CONTRASENAS_CORREO_SMTP_SERVIDOR`, `_REMITENTE`, `_ENVIO_MEDIO`, `CONTRASENA_REMITENTE`, `_COPIAS_CANELLA`, `_COPIAS_OTRAS_EMPRESAS` | `srv-ex2010`, remitente de STOD (sin uso por `log`) | Los mismos | Permitir el envío desde el servidor de ORBIT y confirmar remitente y copias | TI y Tesorería |
-| **Carpeta de documentos** | `CONTRASENAS_CARPETA` (en ORBIT no existe `STORAGE_PRODUCCION_ACTIVA`: se cambia la ruta) | `\\128.1.200.70\AUTOMATIZACION_CONTRASEÑAS` | `\\128.1.200.171\F$\Contraseñas` | Un recurso compartido propio (`F$` es administrativo) con lectura y escritura de la cuenta del servicio | TI |
+| **Carpeta de documentos** | `CONTRASENAS_CARPETA` (en ORBIT no existe `STORAGE_PRODUCCION_ACTIVA`: se cambia la ruta) | En el .70 `E:\AUTOMATIZACION_CONTRASEÑAS`; en la PC `\\128.1.200.70\AUTOMATIZACION_CONTRASEÑAS` (la misma carpeta) | `E:\contabilidad\AUTOMATIZACION_CONTRASEÑAS` en el .70 (decisión del 13/12) | Ninguno. Cada solicitud guarda la ruta del equipo donde corrió el robot; si en otro equipo esa ruta no existe, el panel busca el mismo trámite (desde `Aceptadas\` o `Rechazadas\`) dentro del `CONTRASENAS_CARPETA` de ese equipo (`documentos.ubicar_carpeta`, 14/12/2026). Para ver desde la PC los documentos de producción, su `CONTRASENAS_CARPETA` debe apuntar a `\\128.1.200.70\AUTOMATIZACION_CONTRASEÑAS2` | — |
 | **Emisión automática** | `CONTRASENAS_EMISION_AUTOMATICA`, `_MAX_POR_DIA` | `1`, 30 por día | El prototipo la dejaba apagada | Decidir si se enciende y el tope | Tesorería |
 | **Base de ORBIT** | `DATABASE_URL` (del hub, no del módulo) | `AUTOMATE_CANELLA` en el .70 | Servidor pendiente | Servidor, las migraciones del módulo y **qué datos pasan** (ver abajo) | TI/DBA |
 | **Servidor y tareas** | Tareas `revisar_buzon` y `revisar_forma_pago` (§8.1); `CONTRASENAS_POPPLER_DIR`, `_OCR_CACHE` | La PC de desarrollo | ORBIT de producción (`main`) | Instalar Poppler, OCR y Crystal, crear las tareas y quitar las de pruebas: un solo lector del buzón | TI |

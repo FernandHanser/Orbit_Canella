@@ -27,6 +27,7 @@ from app.extensions import db
 
 from .. import reglas
 from ..configuracion import ConfiguracionAvisos, ConfiguracionRobot
+from ..documentos import ubicar_carpeta
 from ..models import Autorizador, CorreoProcesado, FacturaAcumulada, PersonaExcluida, ProveedorTercero, Solicitud
 from .ocr import extract_metadata_from_documents
 
@@ -1425,8 +1426,8 @@ def recalcular_propuesta(log_entry, stod):
     previas = [l for l in anterior.get('lineas') or [] if l.get('de_entrega_previa')]
     if not propias:
         raise RuntimeError("El registro no tiene facturas en su propuesta.")
-    carpeta = log_entry.carpeta
-    if not carpeta or not os.path.isdir(carpeta):
+    carpeta = ubicar_carpeta(log_entry.carpeta)
+    if carpeta is None:
         raise RuntimeError("No se encontró la carpeta con los documentos del registro.")
     pdfs = sorted(os.path.join(carpeta, f) for f in os.listdir(carpeta)
                   if f.lower().endswith('.pdf') and f.upper().startswith(('OC-', 'FAC-')))
