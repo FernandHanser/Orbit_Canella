@@ -7,6 +7,7 @@ import json
 import logging
 import re
 from datetime import date, datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -1559,6 +1560,50 @@ def test_carpeta_inexistente_se_avisa_sin_la_ruta(app, tesoreria):
     html = tesoreria.get("/m/contrasenas/solicitudes/21/documentos").get_data(as_text=True)
     assert "No se encontraron los archivos de esta solicitud." in html and "no-existe" not in html
     assert tesoreria.get("/m/contrasenas/solicitudes/21/paquete.pdf").status_code == 404
+
+
+def _tramite_de_otro_equipo(tmp_path, monkeypatch, guardada_en):
+    """El robot corrió en otro equipo: guardó su propia ruta, que aquí no existe; aquí la raíz es otra."""
+    relativa = Path("Aceptadas", "CANELLA SOCIEDAD ANONIMA", "2026", "12-Diciembre", "14", "NIT-1-2", "GERENTE", "OC-42017333")
+    local = tmp_path / "raiz_local" / relativa
+    local.mkdir(parents=True)
+    (local / "OC-42017333.pdf").write_bytes(_pdf("Orden de compra numero 42017333"))
+    monkeypatch.setenv("CONTRASENAS_CARPETA", str(tmp_path / "raiz_local"))
+    guardada = guardada_en + "\\" + "\\".join(relativa.parts)
+    _detallada(ident=22, carpeta=guardada, ordenes_compra="42017333")
+    return local
+
+
+@pytest.mark.parametrize("guardada_en", [r"Z:\NO_EXISTE\AUTOMATIZACION_CONTRASEÑAS", r"\\no-existe\AUTOMATIZACION_CONTRASEÑAS"])
+def test_documentos_de_un_tramite_guardado_por_el_robot_de_otro_equipo(app, tesoreria, tmp_path, monkeypatch, guardada_en):
+    local = _tramite_de_otro_equipo(tmp_path, monkeypatch, guardada_en)
+    assert documentos.carpeta_de(db.session.get(Solicitud, 22)) == local
+    html = tesoreria.get("/m/contrasenas/solicitudes/22/documentos").get_data(as_text=True)
+    assert "OC-42017333.pdf" in html and "No se encontraron" not in html
+    assert tesoreria.get("/m/contrasenas/solicitudes/22/archivos/OC-42017333.pdf").data.startswith(b"%PDF")
+
+
+def test_la_ruta_guardada_manda_si_existe_en_este_equipo(app, tmp_path, monkeypatch):
+    propia = tmp_path / "propia" / "Aceptadas" / "X"
+    propia.mkdir(parents=True)
+    (tmp_path / "otra" / "Aceptadas" / "X").mkdir(parents=True)
+    monkeypatch.setenv("CONTRASENAS_CARPETA", str(tmp_path / "otra"))
+    assert documentos.ubicar_carpeta(str(propia)) == propia
+
+
+@pytest.mark.parametrize("guardada", [r"Z:\x\Aceptadas\..\..\fuera", r"Z:\x\Pendientes\OC-1", ""])
+def test_la_busqueda_en_la_raiz_local_no_sale_de_aceptadas_o_rechazadas(app, tmp_path, monkeypatch, guardada):
+    (tmp_path / "fuera").mkdir()
+    (tmp_path / "raiz" / "Pendientes" / "OC-1").mkdir(parents=True)
+    monkeypatch.setenv("CONTRASENAS_CARPETA", str(tmp_path / "raiz"))
+    assert documentos.ubicar_carpeta(guardada) is None
+
+
+def test_sin_raiz_local_un_tramite_de_otro_equipo_se_avisa(app, tesoreria, tmp_path, monkeypatch):
+    _tramite_de_otro_equipo(tmp_path, monkeypatch, r"Z:\NO_EXISTE")
+    monkeypatch.delenv("CONTRASENAS_CARPETA")
+    html = tesoreria.get("/m/contrasenas/solicitudes/22/documentos").get_data(as_text=True)
+    assert "No se encontraron los archivos de esta solicitud." in html
 
 
 def test_documentos_quedan_en_el_log_y_tienen_enlace_desde_la_lista_y_el_detalle(tramite, tesoreria, stod_vista):

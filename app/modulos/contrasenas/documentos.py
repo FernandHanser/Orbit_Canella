@@ -15,6 +15,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import tempfile
 import threading
 from pathlib import Path
@@ -22,6 +23,7 @@ from pathlib import Path
 from . import reglas
 
 ARCHIVO_HOJAS_OC = "_paginas_oc.json"   # OC y tipo de cada hoja, que el robot guarda al procesar el correo
+CARPETAS_DE_ESTADO = ("aceptadas", "rechazadas")   # primer nivel bajo CONTRASENAS_CARPETA (robot/correo.py)
 EXTENSIONES_IMAGEN = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic", ".svg"}
 # Notas del lápiz: tamaño en puntos y tinta azul, iguales a las de la vista ampliada (contrasenas.js).
 NOTA_PT = 12
@@ -39,14 +41,34 @@ def es_imagen(nombre: str) -> bool:
     return os.path.splitext(str(nombre or ""))[1].lower() in EXTENSIONES_IMAGEN
 
 
+def ubicar_carpeta(guardada: str | None) -> Path | None:
+    """Carpeta del trámite en este equipo, o ``None``.
+
+    La ruta guardada es la del equipo donde corrió el robot: ``E:\\…`` en el .70 no existe en la PC, y la ruta de
+    red que guardaba la PC puede no abrirse desde el .70. Si la guardada no existe aquí, se busca el mismo trámite,
+    desde «Aceptadas» o «Rechazadas», dentro de ``CONTRASENAS_CARPETA`` de este equipo; nunca fuera de esa raíz."""
+    if not guardada:
+        return None
+    candidatas = [Path(guardada)]
+    raiz = (os.environ.get("CONTRASENAS_CARPETA") or "").strip()
+    partes = [p for p in re.split(r"[\\/]+", guardada) if p]
+    inicio = next((i for i, p in enumerate(partes) if p.lower() in CARPETAS_DE_ESTADO), None)
+    if raiz and inicio is not None and ".." not in partes[inicio:]:
+        candidatas.append(Path(raiz).joinpath(*partes[inicio:]))
+    for carpeta in candidatas:
+        try:
+            if carpeta.is_dir():
+                return carpeta
+        except OSError:
+            continue
+    return None
+
+
 def carpeta_de(solicitud) -> Path:
-    carpeta = Path(solicitud.carpeta) if solicitud.carpeta else None
-    try:
-        if carpeta and carpeta.is_dir():
-            return carpeta
-    except OSError:
-        pass
-    raise CarpetaNoDisponible("No se encontraron los archivos de esta solicitud.")
+    carpeta = ubicar_carpeta(solicitud.carpeta)
+    if carpeta is None:
+        raise CarpetaNoDisponible("No se encontraron los archivos de esta solicitud.")
+    return carpeta
 
 
 def archivos(solicitud) -> list[str]:

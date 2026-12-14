@@ -22,7 +22,7 @@ from app.core.logs import get_logger
 from app.core.permisos import solo_quien_administra
 from app.extensions import db
 
-from . import consulta, reglas, views
+from . import consulta, documentos, reglas, views
 from .models import AnulacionContrasena, Autorizador, CambioAutorizador, Solicitud
 from .stod import StodNoDisponible
 from .stod_escritura import EscrituraBloqueada
@@ -173,8 +173,9 @@ def anular_contrasena():
             s.estado_contrasena = "ANULADA"
             s.validacion = json.dumps(validacion, ensure_ascii=False, default=str)
             # El PDF de la contraseña anulada se conserva, marcado, para que no se confunda con una nueva.
-            pdf = os.path.join(s.carpeta or "", f"Contrasena_STOD_{stod_info['serie']}-{stod_info['numero']}.pdf")
-            if s.carpeta and os.path.isfile(pdf):
+            carpeta = documentos.ubicar_carpeta(s.carpeta)
+            pdf = os.path.join(carpeta or "", f"Contrasena_STOD_{stod_info['serie']}-{stod_info['numero']}.pdf")
+            if carpeta and os.path.isfile(pdf):
                 try:
                     os.replace(pdf, pdf[:-4] + "_ANULADA.pdf")
                 except OSError:
