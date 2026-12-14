@@ -1755,11 +1755,20 @@ def test_facturas_en_contrasenas_vigentes_y_anticipos_son_solo_consultas(config_
 class _ConexionGrabacion:
     """STOD de pruebas simulado para P1/P2: responde según la consulta y registra lo ejecutado."""
 
-    def __init__(self, servidor=("SRV-DESAIT5", "STOD_SAPBONE"), series=(("VE", 3343),), detalle=None):
+    def __init__(self, servidor=("SRV-DESAIT5", "STOD_SAPBONE"), series=(("VE", 3343),), detalle=None,
+                 mismo_numero=(1,), esperando=(0,), numero_grabado=(3343,)):
         self.servidor, self.series, self.autocommit = servidor, list(series), True
         self.detalle = detalle if detalle is not None else [("A-928661614", Decimal("1120.00"), 42017333),
                                                             ("A-928661615", Decimal("500.00"), 42017333)]
         self.ejecutadas, self.confirmada, self.deshecha, self.cerrada = [], False, False, False
+        # Una respuesta por intento (la última se repite): cuántas contraseñas tienen el número, cuántas sesiones
+        # esperan a la del robot y qué número le dio P1
+        self.mismo_numero, self.esperando, self.numero_grabado = list(mismo_numero), list(esperando), list(numero_grabado)
+        self.confirmaciones, self.deshechas = 0, 0
+
+    @staticmethod
+    def _siguiente(valores):
+        return valores.pop(0) if len(valores) > 1 else valores[0]
 
     def cursor(self):
         conexion = self
@@ -1778,10 +1787,14 @@ class _ConexionGrabacion:
                     self._uno = (1, "91300")
                 elif "InsertarContrasenasP2" in sql:
                     self._uno = (1, "Ok")
+                elif "sys.dm_exec_requests" in sql:
+                    self._uno = (1, conexion._siguiente(conexion.esperando))
+                elif "AS mismo_numero" in sql:
+                    self._uno = (conexion._siguiente(conexion.mismo_numero),)
                 elif "COUNT(*)" in sql:
                     self._uno = (len(conexion.detalle), sum(t for _, t, _ in conexion.detalle))
                 elif "FROM CPRO_ContrasenasMaestro" in sql:
-                    self._uno = ("VE", 3343, 1, "5596357-9", "ROBOT_STOD")
+                    self._uno = ("VE", conexion._siguiente(conexion.numero_grabado), 1, "5596357-9", "ROBOT_STOD")
                 elif "LTRIM(RTRIM(Referencia))" in sql:
                     self._todos = conexion.detalle
 
@@ -1798,9 +1811,11 @@ class _ConexionGrabacion:
 
     def commit(self):
         self.confirmada = True
+        self.confirmaciones += 1
 
     def rollback(self):
         self.deshecha = True
+        self.deshechas += 1
 
     def close(self):
         self.cerrada = True
@@ -1809,7 +1824,7 @@ class _ConexionGrabacion:
 def _grabador(conexion, servidor="128.1.200.70"):
     from app.modulos.contrasenas.stod_escritura import GrabadorStodPruebas
     config = configuracion.ConfiguracionStod(servidor=servidor, base="STOD_SAPBONE", usuario="u", contrasena="c")
-    return GrabadorStodPruebas(config, conectar=lambda *a: conexion)
+    return GrabadorStodPruebas(config, conectar=lambda *a: conexion, pausa_reintento=0)
 
 
 def test_grabar_crea_p1_y_una_p2_por_factura_y_verifica_lo_grabado():
@@ -1829,6 +1844,45 @@ def test_grabar_deshace_todo_si_el_detalle_no_coincide():
     with pytest.raises(EscrituraBloqueada, match="no coincide con lo validado"):
         _grabador(conexion).grabar_contrasena(reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
     assert conexion.deshecha and not conexion.confirmada
+
+
+def test_grabar_revisa_numero_repetido_y_sesiones_en_espera_justo_antes_de_confirmar():
+    conexion = _ConexionGrabacion()
+    _grabador(conexion).grabar_contrasena(reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
+    consultas = [sql for sql, _ in conexion.ejecutadas]
+    assert "AS mismo_numero" in consultas[-2] and "sys.dm_exec_requests" in consultas[-1]
+    assert [p for sql, p in conexion.ejecutadas if "AS mismo_numero" in sql] == [("VE", 3343)]
+    assert conexion.confirmaciones == 1 and conexion.deshechas == 0
+
+
+def test_si_una_persona_espera_su_numero_el_robot_deshace_y_reintenta():
+    """Caso 1: CPALACIOS graba a mano mientras el robot tiene abierta su grabación. Con lecturas de versión (RCSI)
+    STOD le daría el mismo número; el robot la ve esperando, deshace la suya y la persona se queda con su número."""
+    conexion = _ConexionGrabacion(esperando=(1, 0))
+    generada = _grabador(conexion).grabar_contrasena(reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
+    assert generada["numero"] == 3343
+    assert conexion.deshechas == 1 and conexion.confirmaciones == 1
+    assert sum("InsertarContrasenasP1" in sql for sql, _ in conexion.ejecutadas) == 2
+
+
+def test_si_el_numero_ya_lo_tiene_otra_contrasena_el_robot_deshace_y_reintenta():
+    """Caso 2: la grabación manual confirmó primero con el mismo número que leyó el robot."""
+    conexion = _ConexionGrabacion(mismo_numero=(2, 1))
+    _grabador(conexion).grabar_contrasena(reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
+    assert conexion.deshechas == 1 and conexion.confirmaciones == 1
+
+
+def test_si_el_contador_avanzo_antes_de_p1_el_robot_reintenta():
+    conexion = _ConexionGrabacion(numero_grabado=(3344, 3343))
+    _grabador(conexion).grabar_contrasena(reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
+    assert conexion.deshechas == 1 and conexion.confirmaciones == 1
+
+
+def test_si_la_disputa_por_el_numero_sigue_no_graba_nada():
+    conexion = _ConexionGrabacion(mismo_numero=(2,))
+    with pytest.raises(EscrituraBloqueada, match="misma serie"):
+        _grabador(conexion).grabar_contrasena(reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
+    assert conexion.confirmaciones == 0 and conexion.deshechas == 3
 
 
 def test_grabar_exige_una_sola_serie_del_robot():

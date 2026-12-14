@@ -107,6 +107,7 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
 - **El candado de STOD.**
   - `_consultar()` solo acepta `SELECT` y rechaza palabras de escritura.
   - La única escritura son los SP oficiales (`CPRO_InsertarContrasenasP1/P2`, `CPRO_CambiarAutorizador` y la anulación), dentro de una transacción.
+  - Número de contraseña sin repetir (14/12/2026): STOD no lo impide (P1 lee el contador sin bloquearlo y la base usa `READ_COMMITTED_SNAPSHOT`), y el robot comparte la serie A con Tesorería. Justo antes de confirmar, `grabar_contrasena` revisa que ninguna otra contraseña tenga su número y que ninguna sesión de STOD esté esperando su grabación. Si pasa algo de eso, deshace todo y reintenta hasta 3 veces, con un segundo entre intentos; si sigue, no graba y avisa «Intente de nuevo».
   - Después de grabar, verifica la serie, el número, la cantidad de líneas y el total.
   - Además comprueba que la conexión real sea `SRV-DESAIT5/STOD_SAPBONE`.
 - **Contra la doble grabación:**
