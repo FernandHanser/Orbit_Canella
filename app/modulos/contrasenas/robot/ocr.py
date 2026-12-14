@@ -862,6 +862,11 @@ def _normal_nombre(t):
     return " " + re.sub(r"[^a-z0-9]+", " ", t).strip() + " "
 
 
+def _clave_persona(t):
+    """Nombre de un empleado sin espacios ni signos, para reconocer a la misma persona escrita distinto."""
+    return _normal_nombre(t).replace(" ", "")
+
+
 # Otra empresa del grupo (Tesorería, 23/11/2026): si la OC o su factura dicen "Mauto" o "Mantenimiento
 # Automotriz" (en la descripción, el departamento, un listado de flotas...), la contraseña NO se genera.
 _OTRA_EMPRESA_GRUPO = re.compile(r"\bMAUTO\b|\bMANTENIMIENTO\s+AUTOMOTRI[ZS]\b")
@@ -935,6 +940,11 @@ def gerentes_de_persona(texto, nombre_oc, autorizadores_db):
                         if _normal_nombre(map_db.persona).strip() and _normal_nombre(map_db.persona) in donde_n), None)
         if elegida:
             break
+    # El usuario de SAP escrito con otros separadores ("RRHHLicet Esquivel" vs "RRHH-Licet Esquivel"). Solo el
+    # nombre completo: juntar letras dentro de un texto haría de "Ana Lopez" parte de "Juana Lopez".
+    if not elegida and _clave_persona(nombre_oc):
+        elegida = next((map_db for map_db in autorizadores_db
+                        if _clave_persona(map_db.persona) == _clave_persona(nombre_oc)), None)
     # 2. Diferencias pequeñas de escritura u OCR ("Melisa Rubio" vs "Melissa Rubio"): cada
     #    palabra del empleado debe parecerse (>= 80%) a una palabra de "OC realizada por".
     if not elegida and nombre_oc:
@@ -951,8 +961,10 @@ def gerentes_de_persona(texto, nombre_oc, autorizadores_db):
             log.info(f"Empleado '{elegida.persona}' reconocido de forma aproximada en '{nombre_oc}'")
     if not elegida:
         return []
-    persona_n = _normal_nombre(elegida.persona)
-    return list(dict.fromkeys(m.gerente for m in autorizadores_db if _normal_nombre(m.persona) == persona_n))
+    # Las filas de la misma persona escrita con otros separadores también cuentan (#7587): si no, el robot ve un
+    # solo gerente y emite con él, en vez de dejar en revisión a quien tiene dos
+    clave = _clave_persona(elegida.persona)
+    return list(dict.fromkeys(m.gerente for m in autorizadores_db if _clave_persona(m.persona) == clave))
 
 
 def elegir_gerente(gerentes, texto, departamentos=()):

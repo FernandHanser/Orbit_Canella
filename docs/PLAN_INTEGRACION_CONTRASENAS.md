@@ -458,3 +458,10 @@ esa persona. Si la OC queda dudosa, al aceptarla se aprende «departamento → g
 registrado). La pestaña «Departamentos» de Autorizadores los lista con su origen (registrado o aprendido) y permite
 registrar, cambiar y quitar. Pruebas: `TestPersonaConVariosGerentes`, `test_aceptar_aprende_el_gerente_del_departamento`
 y `test_departamentos_se_registran_cambian_y_quitan`.
+
+**Misma persona escrita distinto en Autorizadores (14/12/2026).** Las filas de un empleado cuyo nombre solo cambia
+en espacios o signos («RRHH-Licet Esquivel» y «RRHHLicet Esquivel») son la misma persona y suman sus gerentes. Antes
+el robot veía una sola fila y emitía con ese gerente: #7587 (Tezo y Asociados) salió con Henri Ruiz - Auditoría y
+Tesorería la hizo con Nicolle Martínez - Recursos Humanos. Ahora, si nada en la OC decide entre los dos, queda en
+revisión. Para no confundir a otra persona («Ana Lopez» dentro de «Juana Lopez»), el nombre sin separadores se
+compara completo, nunca como parte de un texto. Pruebas: `TestPersonaEscritaDistintoEnElPanel`.

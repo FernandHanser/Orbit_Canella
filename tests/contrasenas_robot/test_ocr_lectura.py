@@ -465,6 +465,37 @@ class TestPersonaConVariosGerentes:
         assert ocr.gerente_de_persona(texto, "Ingrid Velasquez", self.MAPEO) == "Jorge Muralles - DIST. CANON"
 
 
+class TestPersonaEscritaDistintoEnElPanel:
+    """#7587 (Tezo y Asociados, OC 37001413): el panel tenía a «RRHH-Licet Esquivel» con Auditoría y a «RRHHLicet
+    Esquivel» con Recursos Humanos. Al no verse como la misma persona el robot emitió con un solo gerente, y
+    Tesorería usó el otro."""
+    MAPEO = [SimpleNamespace(persona="RRHH-Licet Esquivel", gerente="HENRI DAVID RUIZ AMBELIS - AUDITORIA"),
+             SimpleNamespace(persona="RRHHLicet Esquivel", gerente="NICOLLE MARTINEZ DE DARDON - RECURSOS HUMANOS"),
+             SimpleNamespace(persona="Laura Gomar", gerente="JUAN PEREZ - COMPRAS")]
+    AMBOS = ["HENRI DAVID RUIZ AMBELIS - AUDITORIA", "NICOLLE MARTINEZ DE DARDON - RECURSOS HUMANOS"]
+
+    @pytest.mark.parametrize("realizada_por", ["RRHH-Licet Esquivel", "RRHHLicet Esquivel", "RRHH - Licet Esquivel"])
+    def test_son_la_misma_persona_con_sus_dos_gerentes(self, realizada_por):
+        assert ocr.gerentes_de_persona(realizada_por, realizada_por, self.MAPEO) == self.AMBOS
+
+    def test_sin_pista_en_la_oc_queda_en_revision(self):
+        texto = "OC realizada por: RRHH-Licet Esquivel Solicitada por Lilian Díaz Autorizada por Nicolle Ardón."
+        assert ocr.elegir_gerente(ocr.gerentes_de_persona(texto, "RRHH-Licet Esquivel", self.MAPEO), texto)[1] is True
+
+    def test_panel_con_una_sola_forma_de_escribirla(self):
+        mapeo = [SimpleNamespace(persona="RRHH-Licet Esquivel", gerente="HENRI DAVID RUIZ AMBELIS - AUDITORIA")]
+        assert ocr.gerentes_de_persona("RRHHLicet Esquivel", "RRHHLicet Esquivel", mapeo) == \
+            ["HENRI DAVID RUIZ AMBELIS - AUDITORIA"]
+
+    @pytest.mark.parametrize("persona_panel, realizada_por", [
+        ("Ana Lopez", "Juana Lopez"),          # juntar letras no debe volver a nadie parte de otro nombre
+        ("Licet Esquivel", "RRHHLicet Esquivel"),
+    ])
+    def test_no_confunde_a_otra_persona(self, persona_panel, realizada_por):
+        mapeo = [SimpleNamespace(persona=persona_panel, gerente="OTRO - UNIDAD")]
+        assert ocr.gerentes_de_persona("sin coincidencia", realizada_por, mapeo) == []
+
+
 class TestNumeroPegado:
     """El número de la factura escrito pegado a otro dato: se confirma con su Número de Autorización FEL."""
 
