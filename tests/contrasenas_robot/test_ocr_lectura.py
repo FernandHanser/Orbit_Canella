@@ -886,7 +886,8 @@ class TestPdfQuePopplerNoAbre:
         monkeypatch.setattr(PyPDF2, "PdfReader", lambda ruta: SimpleNamespace(
             pages=[SimpleNamespace(extract_text=lambda: glifos)]))
         monkeypatch.setattr(ocr, "convert_from_path", lambda *a, **k: [[[0]]])
-        leido = "Canella, S.A. Orden de compra número: 44022723 Código de Proveedor: P000089 TOTAL GTQ 4,633.20"
+        monkeypatch.setattr(ocr, "reader", SimpleNamespace())   # en CI no está EasyOCR: sin esto no se usa el OCR
+        leido ="Canella, S.A. Orden de compra número: 44022723 Código de Proveedor: P000089 TOTAL GTQ 4,633.20"
         monkeypatch.setattr(ocr, "_ocr_de_imagen", lambda imagen: (leido, 0.9))
         monkeypatch.setattr(ocr, "_necesita_relectura", lambda texto: False)
         assert ocr._extract_pages_from_pdf(str(tmp_path / "23057684-chs.pdf"), []) == [leido]
