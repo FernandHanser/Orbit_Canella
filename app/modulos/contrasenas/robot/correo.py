@@ -152,19 +152,42 @@ def _ignorar_sin_pdf(msg_id, subject):
     log.info(f"📧 Ignorado: '{subject}' (no trae ningún PDF)")
 
 
+_PIDE_CONTRASENA = re.compile(r"contrase|tr[aá]mite", re.IGNORECASE)
+# Temas del buzón que traen una OC pero no son un trámite de contraseña (revisión de 30 días del buzón, 15/12/2026)
+_OTRO_TEMA = re.compile(r"anticipo|cheque|transferencia|transf\.|comisi[oó]n|vi[aá]tico|dieta|reembolso|reintegro|"
+                        r"devoluci[oó]n|dep[oó]sito|planilla|liquidaci[oó]n|fondo fijo|caja chica|estado de cuenta|"
+                        r"renuncia|c[oó]digo (de )?proveedor|(creaci[oó]n|registro|alta|apertura) de(l)? proveedor",
+                        re.IGNORECASE)
+_MENCIONA_OC = re.compile(r"\boc(?=\b|\d)|\bpo\s*#?\s*\d|[oó]rden(es)? de compra", re.IGNORECASE)
+# Asunto que pone el escáner de Contabilidad: OC y facturas en papel, a veces con una de las dos que el OCR no reconoce
+_ESCANEO = re.compile(r"^\s*((re|rv|fw|fwd):\s*)*attached image", re.IGNORECASE)
+
+
 def _es_de_otro_tramite(metadata, asunto) -> bool:
-    """El buzón de Tesorería recibe también liquidaciones, planillas del IGSS, altas de proveedores, estados de cuenta
-    y avisos (de 150 rechazos por documentos faltantes en pruebas, unos 140 eran de esto). Si ninguna página de sus PDF
-    es una OC o una factura, no es un trámite de contraseña: no se rechaza, no va al panel y no se avisa a nadie. Si
-    el asunto habla de una contraseña o de una factura se procesa igual, para que quien la mandó sepa qué faltó."""
+    """El buzón de Tesorería recibe también avisos de facturas electrónicas, cobros de servicios, anticipos, cheques,
+    transferencias, viáticos, altas de proveedores y estados de cuenta. Un correo así no es un trámite de contraseña:
+    no se rechaza, no va al panel y no se avisa a nadie (Tesorería, 13 y 15/12/2026).
+
+    Es un trámite si trae OC y factura. Si le falta una de las dos, solo cuenta como trámite si el asunto pide una
+    contraseña (para avisarle a quien la mandó qué faltó), si es un escaneo interno («Attached Image»: en noviembre
+    hubo contraseñas de Maquipos cuya OC el OCR no reconoció) o si trae la OC y el asunto no es de otro tema. Una
+    factura sin OC solo cuenta si el asunto nombra la OC («OC», «PO» u «orden de compra»); si no, es un aviso de
+    factura electrónica o un cobro de servicio, que el robot no puede convertir en contraseña."""
     paginas = [p for ps in (metadata.get("PaginasPorOC") or {}).values() for p in ps]
-    if any(p.get("tipo") in ("OC", "FAC") for p in paginas):
+    tiene_oc = (any(p.get("tipo") == "OC" for p in paginas)
+                or metadata.get("OrdenCompra") not in (None, "", "OC_DESCONOCIDA"))
+    tiene_factura = (any(p.get("tipo") == "FAC" for p in paginas) or bool(metadata.get("FacturasSinNumero"))
+                     or metadata.get("FacturaReferencia") not in (None, "", "FACTURA_DESCONOCIDA"))
+    asunto = asunto or ""
+    if tiene_oc and tiene_factura or _PIDE_CONTRASENA.search(asunto):
         return False
-    if metadata.get("OrdenCompra") not in (None, "", "OC_DESCONOCIDA"):
+    if (tiene_oc or tiene_factura) and _ESCANEO.search(asunto):
         return False
-    if metadata.get("FacturaReferencia") not in (None, "", "FACTURA_DESCONOCIDA") or metadata.get("FacturasSinNumero"):
+    if _OTRO_TEMA.search(asunto):
+        return True
+    if tiene_oc:
         return False
-    return not re.search(r"contrase|factur", asunto or "", re.IGNORECASE)
+    return not (tiene_factura and _MENCIONA_OC.search(asunto))
 
 def _conciliar_una_oc(metadata, oc, facturas, total_oc, nombre_proveedor, simbolo, simular):
     """Concilia las facturas de UNA OC contra su total (ConciliadorLogico)."""

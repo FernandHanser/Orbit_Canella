@@ -380,7 +380,8 @@ def armar_contrasena_propuesta(registro, metadata, datos_comprobante, stod, line
                 correos = stod.correos_proveedor(codigo_proveedor, nit, id_empresa)
                 encabezado["correos_proveedor"] = len(correos)
                 if not correos:
-                    alerta("info", "El proveedor no tiene correo registrado en STOD: la contraseña no se le podrá enviar.", "correo")
+                    alerta("info", "El proveedor no tiene correo registrado en STOD: la contraseña no se le podrá enviar "
+                                   "y no se crea automáticamente.", "correo")
     except Exception as e:
         log.error(f"No se pudo consultar STOD para la contraseña propuesta: {e}")
         alerta("revisar", f"No se pudo consultar STOD ({str(e)[:120]}); validaciones incompletas.", "stod")

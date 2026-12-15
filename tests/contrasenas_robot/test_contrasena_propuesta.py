@@ -310,6 +310,18 @@ class TestTipoEmision:
         p["lineas"].append({"orden_compra": "1", "referencia": "VIEJA", "de_entrega_previa": True})
         assert reglas.tipo_emision(p)[0] == "AUTOMATICA"
 
+    def test_proveedor_sin_correo_en_stod_es_manual(self):
+        """Sin correo en STOD la contraseña no le llega al proveedor: la crea Tesorería con Aceptar (15/12/2026)."""
+        p = self.propuesta([("42017333", "30 dias")])
+        p["encabezado"]["correos_proveedor"] = 0
+        assert reglas.tipo_emision(p) == ("MANUAL", "El proveedor no tiene correo registrado en STOD.")
+
+    @pytest.mark.parametrize("correos", [1, 2, None])
+    def test_con_correo_o_sin_consultarlo_no_cambia(self, correos):
+        p = self.propuesta([("42017333", "30 dias")])
+        p["encabezado"]["correos_proveedor"] = correos
+        assert reglas.tipo_emision(p)[0] == "AUTOMATICA"
+
     def test_propuesta_anterior_no_se_marca(self):
         assert reglas.tipo_emision({"estado": "LISTA", "encabezado": {}, "lineas": []})[0] is None
 

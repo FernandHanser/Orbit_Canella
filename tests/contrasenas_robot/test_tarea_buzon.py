@@ -248,8 +248,15 @@ class TestCorreoDeOtroTramite:
         assert [c.msg_id for c in CorreoProcesado.query.all()] == ["ID-1"]
         assert _correr().estado == "sin_cambios"
 
-    @pytest.mark.parametrize("asunto", ["Trámite de contraseña", "FACTURAS", "Facturación noviembre"])
-    def test_si_el_asunto_habla_de_contrasena_o_factura_se_rechaza_como_antes(self, otro, asunto):
+    @pytest.mark.parametrize("asunto", ["FACTURAS", "Facturación noviembre"])
+    def test_hablar_de_facturas_sin_traer_oc_ni_factura_no_lo_hace_tramite(self, otro, asunto):
+        """15/12/2026: antes se rechazaba y se avisaba; el buzón recibe muchas facturas de servicios sin OC."""
+        otro.buzon = BuzonFalso([dict(_mensaje(1), subject=asunto)], {"ID-1": [_adjunto("scan.pdf")]})
+        r = _correr()
+        assert r.resultado["ignorados"] == 1 and Solicitud.query.count() == 0 and otro.avisos == []
+
+    @pytest.mark.parametrize("asunto", ["Trámite de contraseña", "Solicitud de contraseña de pago"])
+    def test_si_el_asunto_pide_una_contrasena_se_rechaza_como_antes(self, otro, asunto):
         otro.buzon = BuzonFalso([dict(_mensaje(1), subject=asunto)], {"ID-1": [_adjunto("scan.pdf")]})
         r = _correr()
         assert r.resultado["procesados"] == 1
@@ -266,15 +273,43 @@ class TestCorreoDeOtroTramite:
         assert [s.msg_id for s in Solicitud.query.all()] == ["ID-9"]
 
 
-@pytest.mark.parametrize("metadata, otro", [
-    ({"PaginasPorOC": {None: [{"tipo": "UNK"}]}}, True),
-    ({"PaginasPorOC": {None: [{"tipo": "UNK"}, {"tipo": "FAC"}]}}, False),
-    ({"PaginasPorOC": {"1": [{"tipo": "OC"}]}}, False),
-    ({"PaginasPorOC": {}, "OrdenCompra": "44021677"}, False),
-    ({"PaginasPorOC": {}, "FacturaReferencia": "2840610912"}, False),
-    ({"PaginasPorOC": {}, "FacturasSinNumero": ["fac.pdf (página 1)"]}, False),
-    ({"PaginasPorOC": {}, "PaginasIlegibles": ["1750_001.pdf (página 1)"]}, True),
+_OC = {"PaginasPorOC": {"1": [{"tipo": "OC"}]}}
+_FAC = {"PaginasPorOC": {None: [{"tipo": "UNK"}, {"tipo": "FAC"}]}}
+_NADA = {"PaginasPorOC": {None: [{"tipo": "UNK"}]}}
+
+
+@pytest.mark.parametrize("metadata, asunto, otro", [
+    # OC y factura: siempre es un trámite, diga lo que diga el asunto
+    ({"PaginasPorOC": {"1": [{"tipo": "OC"}, {"tipo": "FAC"}]}}, "ENTREGA DE CHEQUE", False),
+    ({"PaginasPorOC": {}, "OrdenCompra": "44021677", "FacturaReferencia": "2840610912"}, "Anticipo 50%", False),
+    # Sin OC ni factura
+    (_NADA, "ENTREGA DE CHEQUE", True),
+    (_NADA, "FACTURAS", True),
+    ({"PaginasPorOC": {}, "PaginasIlegibles": ["1750_001.pdf (página 1)"]}, "Documentos", True),
+    (_NADA, "Solicitud de contraseña de pago", False),
+    # Factura sin OC: avisos de facturas electrónicas y cobros de servicios
+    (_FAC, "Documento Tributario Electrónico CANELLA, S.A.", True),
+    ({"PaginasPorOC": {}, "FacturaReferencia": "2840610912"}, "Su última factura DHL", True),
+    ({"PaginasPorOC": {}, "FacturasSinNumero": ["fac.pdf (página 1)"]}, "FACTURA ARRENDAMIENTO DICIEMBRE", True),
+    (_FAC, "Contraseña de pago", False),
+    (_FAC, "OC 44022011 - NO. FACTURA 2840610912", False),
+    (_FAC, "Facturas para la orden de compra", False),
+    (_FAC, "FACTURA - CANELLA SOCIEDAD ANÓNIMA - PO 20005021 - PO 20005024", False),
+    (_FAC, "Attached Image", False),
+    (_FAC, "RV: Attached Image", False),
+    (_NADA, "Attached Image", True),
+    (_FAC, "Factura de la policía", True),
+    # OC sin factura: escaneos internos sí; anticipos, transferencias y altas de proveedor no
+    (_OC, "Attached Image", False),
+    ({"PaginasPorOC": {}, "OrdenCompra": "44021677"}, "Nota de cargo", False),
+    (_OC, "Anticipo 100% Digital Print", True),
+    (_OC, "SOLICITUD DE TRANSFERENCIA", True),
+    (_OC, "AUTORIZAR 1 TRANSF. BANCARIA", True),
+    (_OC, "RE: COBRO DE COMISIÓN", True),
+    (_OC, "RE: Creación de Proveedor Asociados", True),
+    (_OC, "Pago a proveedor", False),
+    (_OC, "Trámite de contraseña - anticipo", False),
 ])
-def test_es_de_otro_tramite(metadata, otro):
+def test_es_de_otro_tramite(metadata, asunto, otro):
     base = {"OrdenCompra": "OC_DESCONOCIDA", "FacturaReferencia": "FACTURA_DESCONOCIDA"}
-    assert correo._es_de_otro_tramite({**base, **metadata}, "ENTREGA DE CHEQUE") is otro
+    assert correo._es_de_otro_tramite({**base, **metadata}, asunto) is otro

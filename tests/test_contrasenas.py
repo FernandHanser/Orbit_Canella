@@ -650,6 +650,31 @@ def test_generada_automaticamente_se_distingue():
     assert reglas.numero_contrasena(automatica) == "A-87927" and reglas.numero_contrasena(None) is None
 
 
+def _sin_correo(correos=0):
+    p = json.loads(_propuesta_json())
+    p["encabezado"]["correos_proveedor"] = correos
+    return json.dumps(p)
+
+
+@pytest.mark.parametrize("estado_contrasena, avisa", [
+    ("PENDIENTE", True), ("ESPERANDO_OC", True), ("VALIDADA", True), ("GENERADA", True),
+    ("RECHAZADA", False), ("ANULADA", False), ("COMPLETADA_EN_OTRO", False),
+])
+def test_insignia_avisa_si_el_proveedor_no_tiene_correo_en_stod(estado_contrasena, avisa):
+    assert reglas.insignia_contrasena(estado_contrasena, _sin_correo(), None)["sin_correo"] is avisa
+    assert reglas.insignia_contrasena(estado_contrasena, _sin_correo(1), None)["sin_correo"] is False
+    assert reglas.insignia_contrasena(estado_contrasena, _propuesta_json(), None)["sin_correo"] is False
+
+
+def test_la_lista_avisa_si_el_proveedor_no_tiene_correo_en_stod(app, tesoreria, stod_vista):
+    db.session.add(Solicitud(id=1, msg_id="M1", remitente="ventas@proveedor.test", asunto="OC 44022791",
+                             recibido=datetime(2026, 12, 1, 15, 0), estado="Aceptada", estado_contrasena="PENDIENTE",
+                             propuesta=_sin_correo()))
+    db.session.commit()
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    assert "Sin correo en STOD" in html and "Manual" in html and "Automática" not in html
+
+
 def test_sin_propuesta_no_hay_insignia():
     assert reglas.insignia_contrasena(None, None, None) is None
 
@@ -1826,8 +1851,10 @@ class _ConexionGrabacion:
     """STOD de pruebas simulado para P1/P2: responde según la consulta y registra lo ejecutado."""
 
     def __init__(self, servidor=("SRV-DESAIT5", "STOD_SAPBONE"), series=(("VE", 3343),), detalle=None,
-                 mismo_numero=(1,), esperando=(0,), numero_grabado=(3343,)):
+                 mismo_numero=(1,), esperando=(0,), numero_grabado=(3343,), turno=0, ya_vigente=None):
         self.servidor, self.series, self.autocommit = servidor, list(series), True
+        # Respuesta de sp_getapplock (0 = turno concedido, negativo = no llegó) y factura que ya está en otra vigente
+        self.turno, self.ya_vigente = turno, ya_vigente
         self.detalle = detalle if detalle is not None else [("A-928661614", Decimal("1120.00"), 42017333),
                                                             ("A-928661615", Decimal("500.00"), 42017333)]
         self.ejecutadas, self.confirmada, self.deshecha, self.cerrada = [], False, False, False
@@ -1851,6 +1878,10 @@ class _ConexionGrabacion:
                 self.description = [("x",)] if "EXEC" in sql else None
                 if "@@SERVERNAME" in sql:
                     self._uno = conexion.servidor
+                elif "sp_getapplock" in sql:
+                    self._uno = (conexion.turno,)
+                elif "AS ya_vigente" in sql:
+                    self._uno = conexion.ya_vigente
                 elif "CPRO_Parametros" in sql:
                     self._todos = conexion.series
                 elif "InsertarContrasenasP1" in sql:
@@ -1901,11 +1932,39 @@ def test_grabar_crea_p1_y_una_p2_por_factura_y_verifica_lo_grabado():
     conexion = _ConexionGrabacion()
     generada = _grabador(conexion).grabar_contrasena(reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
     assert generada == {"contrasena": 91300, "serie": "VE", "numero": 3343, "total": 1620.0, "facturas": 2}
-    procedimientos = [sql.split("EXEC dbo.")[1].split(" ")[0] for sql, _ in conexion.ejecutadas if "EXEC" in sql]
+    procedimientos = [sql.split("EXEC dbo.")[1].split(" ")[0] for sql, _ in conexion.ejecutadas if "EXEC dbo." in sql]
     assert procedimientos == ["CPRO_InsertarContrasenasP1", "CPRO_InsertarContrasenasP2", "CPRO_InsertarContrasenasP2"]
     p2 = [p for sql, p in conexion.ejecutadas if "P2" in sql and "EXEC" in sql]
     assert p2[0] == (91300, "A-928661614", Decimal("1120.00"), 42017333, "ROBOT_STOD")
     assert conexion.confirmada and not conexion.deshecha and conexion.cerrada
+
+
+def test_grabar_toma_turno_por_proveedor_y_revisa_duplicados_antes_de_p1():
+    """Robot y Aceptar a la vez con la misma solicitud: el segundo espera al primero y ve su contraseña (15/12/2026)."""
+    conexion = _ConexionGrabacion()
+    _grabador(conexion).grabar_contrasena(reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
+    consultas = [sql for sql, _ in conexion.ejecutadas]
+    turno = next(i for i, sql in enumerate(consultas) if "sp_getapplock" in sql)
+    duplicados = next(i for i, sql in enumerate(consultas) if "AS ya_vigente" in sql)
+    p1 = next(i for i, sql in enumerate(consultas) if "InsertarContrasenasP1" in sql)
+    assert turno < duplicados < p1
+    assert conexion.ejecutadas[turno][1] == ("ORBIT contrasena 5596357-9",)
+    assert conexion.ejecutadas[duplicados][1] == ("5596357-9", "A-928661614", "A-928661615")
+
+
+def test_grabar_no_crea_otra_si_la_factura_ya_tiene_contrasena_vigente():
+    conexion = _ConexionGrabacion(ya_vigente=("A", 88112, "A-928661614"))
+    with pytest.raises(EscrituraBloqueada, match="A-928661614 ya tiene la contraseña A-88112"):
+        _grabador(conexion).grabar_contrasena(reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
+    assert not any("InsertarContrasenas" in sql for sql, _ in conexion.ejecutadas)
+    assert conexion.deshecha and not conexion.confirmada
+
+
+def test_grabar_no_sigue_si_no_le_toca_el_turno():
+    conexion = _ConexionGrabacion(turno=-1)
+    with pytest.raises(EscrituraBloqueada, match="mismo proveedor"):
+        _grabador(conexion).grabar_contrasena(reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
+    assert not any("InsertarContrasenas" in sql for sql, _ in conexion.ejecutadas) and not conexion.confirmada
 
 
 def test_grabar_deshace_todo_si_el_detalle_no_coincide():
@@ -1959,7 +2018,7 @@ def test_grabar_exige_una_sola_serie_del_robot():
     conexion = _ConexionGrabacion(series=[("VE", 1), ("A", 2)])
     with pytest.raises(EscrituraBloqueada, match="exactamente una serie"):
         _grabador(conexion).grabar_contrasena(reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
-    assert not any("EXEC" in sql for sql, _ in conexion.ejecutadas) and conexion.deshecha
+    assert not any("EXEC dbo." in sql for sql, _ in conexion.ejecutadas) and conexion.deshecha
 
 
 def test_grabar_nunca_escribe_fuera_de_stod_de_pruebas():

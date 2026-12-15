@@ -2,8 +2,8 @@
 
 * ``revisar_buzon``: procesa los correos nuevos del buzón de Tesorería (``flask tareas ejecutar contrasenas
   revisar_buzon``, cada minuto). Parámetro opcional ``lote`` (correos por corrida).
-* ``revisar_forma_pago``: vuelve a consultar en SAP la forma de pago de las solicitudes que la esperaban (cada 30
-  minutos, como el prototipo).
+* ``revisar_forma_pago``: vuelve a consultar en SAP la forma de pago de las solicitudes que la esperaban (cada
+  minuto, 30 segundos después de ``revisar_buzon``: el módulo corre una tarea a la vez y así no se cruzan).
 
 Con la emisión automática encendida, las dos crean en STOD de pruebas las contraseñas que califican.
 """

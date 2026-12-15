@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import json
 
+from sqlalchemy import update
+
 from app.core.logs import get_logger
 from app.extensions import db
 
@@ -89,7 +91,14 @@ def emitir_si_corresponde(s: Solicitud, stod, config_robot) -> str:
         "fecha": reglas.a_hora_local(_utc()).isoformat(timespec="seconds"), "equipo": "robot", "usuario": None,
         "propuesta_validada": vigente, "parametros": reglas.parametros_stod(vigente, config_stod.usuario_robot),
     })
-    # GRABANDO antes de escribir: quien pulse Aceptar al mismo tiempo ya no la encuentra pendiente
+    # GRABANDO antes de escribir, y solo si sigue PENDIENTE en la base: si alguien pulsó Aceptar después de que el
+    # robot la leyó, la graba esa persona y el robot no
+    tomada = db.session.execute(
+        update(Solicitud).where(Solicitud.id == s.id, Solicitud.estado_contrasena == "PENDIENTE")
+        .values(estado_contrasena="GRABANDO"), execution_options={"synchronize_session": False}).rowcount == 1
+    if not tomada:
+        db.session.refresh(s)
+        return "manual: el registro ya no está pendiente"
     s.estado_contrasena = "GRABANDO"
     db.session.flush()
     try:
