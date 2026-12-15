@@ -136,3 +136,28 @@ def test_stod_caido_en_una_consulta_del_robot():
     stod._conectar = caido
     with pytest.raises(StodNoDisponible):
         stod.empresa_stod("CANELLA")
+
+
+def test_texto_del_correo_sale_del_sp_por_el_servidor_vinculado_de_utils():
+    def responder(sql, params):
+        if "sys.servers" in sql:
+            assert params == ("128.1.200.167",)
+            return ["name"], [("SAP_CANELLA",)]
+        if "OPENQUERY" in sql:
+            return ["BodyHtml"], [("<p>último día para la recepción de documentos: 18 de diciembre de 2026</p>",)]
+        raise AssertionError(sql)
+    stod, conexiones = stod_con(responder)
+    assert "18 de diciembre de 2026" in stod.cuerpo_correo_contrasena()
+    ejecutada = conexiones[-1].ejecutadas[-1][0]
+    assert "OPENQUERY([SAP_CANELLA], 'EXEC UTILS.dbo.usp_GetEmailBody ''ContrasenaProveedor''')" in ejecutada
+
+
+@pytest.mark.parametrize("servidores", [[], [("X]; DROP TABLE T --",)]])
+def test_texto_del_correo_sin_servidor_vinculado_valido_no_ejecuta_nada(servidores):
+    def responder(sql, params):
+        if "sys.servers" in sql:
+            return ["name"], servidores
+        raise AssertionError("no debía ejecutar el SP")
+    stod, _ = stod_con(responder)
+    with pytest.raises(StodNoDisponible):
+        stod.cuerpo_correo_contrasena()

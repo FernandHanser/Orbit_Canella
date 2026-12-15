@@ -96,7 +96,16 @@ def enviar_contrasena_al_proveedor(log_entry, stod, ruta_pdf, config: Configurac
     if not para:
         return terminar(SIN_CORREO)
 
-    mensaje = correos.mensaje_contrasena(para, cc, ruta_pdf, datos.get("nombre") or e.get("proveedor_nombre"), config)
+    cuerpo = None
+    try:
+        cuerpo = stod.cuerpo_correo_contrasena()
+        envio["texto"] = "STOD"
+    except Exception as ex:
+        # Sin el texto de STOD el correo igual sale, con la copia de ORBIT; queda anotado para revisarlo
+        envio["texto"] = "copia de ORBIT"
+        log.warning(f"Correo de la contraseña #{log_entry.id}: STOD no dio el texto del correo, se usa la copia de ORBIT: {ex}")
+    mensaje = correos.mensaje_contrasena(para, cc, ruta_pdf, datos.get("nombre") or e.get("proveedor_nombre"), config,
+                                         cuerpo_html=cuerpo)
     envio["adjuntos"] = [p.get_filename() for p in mensaje.iter_attachments()]
     envio["eml"] = _guardar_eml(mensaje, log_entry.carpeta, stod_info)
 

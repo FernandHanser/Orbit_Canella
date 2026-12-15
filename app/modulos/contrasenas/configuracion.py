@@ -34,6 +34,9 @@ class ConfiguracionStod:
     # Fecha y hora del pase a producción (hora de Guatemala): en STOD de producción solo se graban las solicitudes
     # de correos que llegaron desde entonces. Producción arranca desde cero; sin esta fecha no se graba nada allí.
     grabar_desde: str = ""
+    # Servidor de la base UTILS, donde STOD arma el texto de sus correos (usp_GetEmailBody). Cada STOD lo tiene
+    # vinculado con otro nombre (SAP_CANELLA en producción, 128.1.200.167 en pruebas): se busca por su dirección.
+    servidor_utils: str = "128.1.200.167"
 
     @property
     def es_pruebas(self) -> bool:
@@ -60,6 +63,7 @@ def leer() -> ConfiguracionStod:
         usuario_robot=_valor("CONTRASENAS_STOD_USUARIO_ROBOT") or "ROBOT_STOD",
         grabar=_valor("CONTRASENAS_STOD_GRABAR").lower() in ("1", "true", "si", "sí"),
         grabar_desde=_valor("CONTRASENAS_STOD_GRABAR_DESDE"),
+        servidor_utils=_valor("CONTRASENAS_STOD_SERVIDOR_UTILS") or "128.1.200.167",
     )
 
 
@@ -98,7 +102,7 @@ class ConfiguracionRobot:
     # el OCR lee el siguiente (una OC escaneada tarda cerca de medio minuto por hoja).
     lote: int = 1
     emision_automatica: bool = False
-    emision_max_por_dia: int = 30
+    emision_max_por_dia: int = 0                  # 0 = sin límite
 
     def exigir_buzon(self) -> None:
         faltan = [n for n, v in (("CONTRASENAS_OWA_SERVIDOR", self.owa_servidor), ("CONTRASENAS_OWA_USUARIO", self.owa_usuario),
@@ -124,7 +128,7 @@ def leer_robot() -> ConfiguracionRobot:
         desde=_valor("CONTRASENAS_CORREO_DESDE"),
         lote=int(_valor("CONTRASENAS_CORREO_LOTE") or "1"),
         emision_automatica=_si("CONTRASENAS_EMISION_AUTOMATICA"),
-        emision_max_por_dia=int(_valor("CONTRASENAS_EMISION_MAX_POR_DIA") or "30"),
+        emision_max_por_dia=int(_valor("CONTRASENAS_EMISION_MAX_POR_DIA") or "0"),
     )
 
 

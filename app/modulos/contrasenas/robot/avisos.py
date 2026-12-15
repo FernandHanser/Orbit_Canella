@@ -193,8 +193,9 @@ def enviar_aviso(para: str, aviso: dict, config: ConfiguracionAvisos) -> str:
 
 
 # ---------------------------------------------------------------- correo de la contraseña al proveedor (Fase 3)
-# Réplica de STOD: CPRO_Contrasenas.aspx.cs (SendEmailContrasenaProveedor), el SP CPRO_ObtenerCorreoProveedor y el
-# texto de UTILS.dbo.usp_GetEmailBody('ContrasenaProveedor').
+# Réplica de STOD: CPRO_Contrasenas.aspx.cs (SendEmailContrasenaProveedor) y el SP CPRO_ObtenerCorreoProveedor. El
+# texto lo da UTILS.dbo.usp_GetEmailBody('ContrasenaProveedor') en cada envío; la plantilla de ORBIT es su copia
+# (versión del 25/11/2026) y solo se usa si STOD no responde.
 
 ASUNTO_CONTRASENA = "Contraseña de pago"   # el mismo de STOD: las reglas de Outlook de Tesorería lo usan
 # Copia de Documentos\proveedores_canella.pdf de STOD; se adjunta como "Resolución.pdf" (STOD la adjunta si existe)
@@ -204,13 +205,19 @@ _MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agost
           "noviembre", "diciembre")
 
 
+def _limite_del_mes(anio, mes):
+    # Diciembre de 2026 es una excepción fija del SP
+    base = date(2026, 12, 18) if (anio, mes) == (2026, 12) else date(anio, mes, 23)
+    return base - timedelta(days={5: 1, 6: 2}.get(base.weekday(), 0))
+
+
 def fecha_limite_recepcion(hoy):
-    """Último día de recepción de documentos que anuncia el correo, como usp_GetEmailBody: el 23 del mes; si ya
-    pasó, el 23 del mes siguiente; si cae domingo, el viernes anterior."""
-    base = date(hoy.year, hoy.month, 23)
-    if hoy > base:
-        base = date(hoy.year + (hoy.month == 12), hoy.month % 12 + 1, 23)
-    return base - timedelta(days=2) if base.weekday() == 6 else base
+    """Último día de recepción de documentos que anuncia el correo, como usp_GetEmailBody (versión del 25/11/2026):
+    el 23 del mes (en diciembre de 2026, el 18); sábado o domingo pasan al viernes; si ya pasó, el del mes siguiente."""
+    limite = _limite_del_mes(hoy.year, hoy.month)
+    if hoy > limite:
+        limite = _limite_del_mes(hoy.year + (hoy.month == 12), hoy.month % 12 + 1)
+    return limite
 
 
 def cuerpo_contrasena_proveedor(hoy=None):
@@ -249,8 +256,9 @@ def _nombre_archivo(nombre):
     return (limpio or "Contraseña")[:120] + ".pdf"
 
 
-def mensaje_contrasena(para, cc, ruta_pdf, nombre_proveedor, config: ConfiguracionAvisos, hoy=None):
-    """EmailMessage del correo de la contraseña, igual al de STOD (requiere app context)."""
+def mensaje_contrasena(para, cc, ruta_pdf, nombre_proveedor, config: ConfiguracionAvisos, hoy=None, cuerpo_html=None):
+    """EmailMessage del correo de la contraseña, igual al de STOD (requiere app context). ``cuerpo_html`` es el texto
+    que dio STOD; sin él se usa la copia de ORBIT."""
     mensaje = EmailMessage()
     mensaje["Subject"] = ASUNTO_CONTRASENA
     mensaje["From"] = formataddr((config.contrasena_remitente_nombre, config.contrasena_remitente))
@@ -260,7 +268,7 @@ def mensaje_contrasena(para, cc, ruta_pdf, nombre_proveedor, config: Configuraci
     # Correo generado automáticamente (RFC 3834): los contestadores automáticos no le responden
     mensaje["Auto-Submitted"], mensaje["X-Auto-Response-Suppress"] = "auto-generated", "All"
     mensaje.set_content("Este mensaje requiere un lector de correo con HTML.")
-    mensaje.add_alternative(cuerpo_contrasena_proveedor(hoy), subtype="html")
+    mensaje.add_alternative(cuerpo_html or cuerpo_contrasena_proveedor(hoy), subtype="html")
     if os.path.isfile(RESOLUCION_PDF):
         with open(RESOLUCION_PDF, "rb") as f:
             mensaje.add_attachment(f.read(), maintype="application", subtype="pdf", filename="Resolución.pdf")

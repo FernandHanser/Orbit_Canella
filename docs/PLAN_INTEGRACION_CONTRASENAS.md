@@ -61,7 +61,8 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    - Anular y cambiar autorizador, con los SP oficiales.
    - Revisar el control de correos.
 7. **Emisión automática:** graba sola, sin Aceptar, la contraseña nueva que no tiene alertas y
-   cuya condición de pago no es CONTADO ni 8 días. Tiene un tope diario.
+   cuya condición de pago no es CONTADO ni 8 días. Sin límite por día (Tesorería, 15/12/2026); un tope diario
+   opcional se pone con `CONTRASENAS_EMISION_MAX_POR_DIA` mayor que 0.
    - **Cuenta contable de la OC** (primer dígito de la cuenta de sus líneas en SAP; regla de Tesorería del
      11/12/2026). Cuenta la fecha de llegada del correo, en hora de Guatemala:
 
@@ -81,6 +82,12 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    propios (`bin/crystal_pdf`).
 9. **Correos al proveedor:** avisos de rechazo y el correo de la contraseña. Están construidos y
    **apagados**.
+   - **Texto del correo de la contraseña (15/12/2026):** se pide a STOD en cada envío,
+     `UTILS.dbo.usp_GetEmailBody('ContrasenaProveedor')`, por el servidor vinculado de STOD que apunta a
+     `CONTRASENAS_STOD_SERVIDOR_UTILS` (128.1.200.167; en producción se llama `SAP_CANELLA` y en pruebas
+     `128.1.200.167`). Así la fecha límite de recepción es siempre la de STOD; el SP solo lee. Si STOD no
+     responde, sale la copia de ORBIT (versión del SP del 25/11/2026: el 23 del mes, el 18 en diciembre de 2026,
+     sábado o domingo al viernes) y el envío queda anotado con `texto: copia de ORBIT`.
 
 **Estado operativo** (según `docs/FUNCIONES_DESHABILITADAS.md` del prototipo):
 
@@ -117,7 +124,7 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
 - **Contra la doble grabación:**
   - El estado `GRABANDO` queda guardado antes de escribir en STOD.
   - Revalida en STOD justo antes de grabar.
-  - Tiene un tope diario de emisión automática.
+  - Tope diario de emisión automática opcional (por defecto, sin límite).
 - **Todo lo que sale hacia afuera está apagado por defecto,** y un interruptor general (`NOTIFICACIONES_MODO=log`) lo bloquea.
 - **Idempotencia del buzón:** por `msg_id` y por `internet_message_id`, en una tabla aparte de las solicitudes.
 - **Pruebas que no salen del equipo:** las unitarias bloquean STOD, SAP, el buzón y HTTP, y usan SQLite temporal.
@@ -267,7 +274,7 @@ Todo lo que sale hacia afuera o graba está detrás de un interruptor. En ORBIT 
 | `CORREO_MARCAR_LEIDOS` | Marca como leídos los correos en el buzón real | `false` | `false` |
 | `CORREO_DESDE` | Desde cuándo se leen correos | `2026-11-05T08:12` | `PENDIENTE_FECHA_DE_SALIDA` |
 | `STOD_GRABAR_CONTRASENAS` | Graba P1/P2 en STOD al pulsar Aceptar | `true` (STOD de pruebas) | `false` |
-| `EMISION_AUTOMATICA` y `_MAX_POR_DIA` | Graba sola, sin Aceptar, la contraseña sin alertas | `true`, 30 por día (STOD de pruebas) | `false`, 30 |
+| `EMISION_AUTOMATICA` y `_MAX_POR_DIA` | Graba sola, sin Aceptar, la contraseña sin alertas | `true`, sin límite por día (STOD de pruebas) | `false`, sin límite |
 | `STORAGE_PRODUCCION_ACTIVA` | Guarda los documentos en la carpeta de producción | `false` | `false` |
 
 ### 7.3 Mapa de conexiones
@@ -339,7 +346,7 @@ pruebas; producción exige cambios de `.env` **y**, donde se indica, de código.
 | **Correos hacia afuera** | `CONTRASENAS_NOTIFICACIONES_MODO`, `_CORREO_PRUEBA`, `AVISOS_PROVEEDOR`, `ENVIAR_CONTRASENA_PROVEEDOR`, `AVISOS_MAX_POR_DIA` | Ausente = `log`; nada sale | `prueba` primero, luego `produccion` | Dirección de desvío (no existe en pruebas), qué avisos de los 11 se encienden y si se envía la contraseña | Tesorería |
 | **SMTP** | `CONTRASENAS_CORREO_SMTP_SERVIDOR`, `_REMITENTE`, `_ENVIO_MEDIO`, `CONTRASENA_REMITENTE`, `_COPIAS_CANELLA`, `_COPIAS_OTRAS_EMPRESAS` | `srv-ex2010`, remitente de STOD (sin uso por `log`) | Los mismos | Permitir el envío desde el servidor de ORBIT y confirmar remitente y copias | TI y Tesorería |
 | **Carpeta de documentos** | `CONTRASENAS_CARPETA` (en ORBIT no existe `STORAGE_PRODUCCION_ACTIVA`: se cambia la ruta) | En el .70 `E:\AUTOMATIZACION_CONTRASEÑAS`; en la PC `\\128.1.200.70\AUTOMATIZACION_CONTRASEÑAS` (la misma carpeta) | `E:\contabilidad\AUTOMATIZACION_CONTRASEÑAS` en el .70 (decisión del 13/12) | Ninguno. Cada solicitud guarda la ruta del equipo donde corrió el robot; si en otro equipo esa ruta no existe, el panel busca el mismo trámite (desde `Aceptadas\` o `Rechazadas\`) dentro del `CONTRASENAS_CARPETA` de ese equipo (`documentos.ubicar_carpeta`, 14/12/2026). Para ver desde la PC los documentos de producción, su `CONTRASENAS_CARPETA` debe apuntar a `\\128.1.200.70\AUTOMATIZACION_CONTRASEÑAS2` | — |
-| **Emisión automática** | `CONTRASENAS_EMISION_AUTOMATICA`, `_MAX_POR_DIA` | `1`, 30 por día | El prototipo la dejaba apagada | Decidir si se enciende y el tope | Tesorería |
+| **Emisión automática** | `CONTRASENAS_EMISION_AUTOMATICA`, `_MAX_POR_DIA` | `1`, sin límite por día (vacío o `0`) | El prototipo la dejaba apagada | Decidido: se enciende con el pase y sin límite (15/12/2026) | Tesorería |
 | **Base de ORBIT** | `DATABASE_URL` (del hub, no del módulo) | `AUTOMATE_CANELLA` en el .70 | Servidor pendiente | Servidor, las migraciones del módulo y **qué datos pasan** (ver abajo) | TI/DBA |
 | **Servidor y tareas** | Tareas `revisar_buzon` y `revisar_forma_pago` (§8.1); `CONTRASENAS_POPPLER_DIR`, `_OCR_CACHE` | La PC de desarrollo | ORBIT de producción (`main`) | Instalar Poppler, OCR y Crystal, crear las tareas y quitar las de pruebas: un solo lector del buzón | TI |
 
