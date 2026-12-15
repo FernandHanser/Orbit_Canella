@@ -34,14 +34,14 @@ class StodGrabador(StodFalso):
 
 
 def _registro(bd, condicion="30 dias", estado_contrasena="PENDIENTE", fecha_cheque="2026-12-11", msg="AUTO-1",
-              validacion=None, verificada=True):
+              validacion=None, verificada=True, correos=None):
     from app.modulos.contrasenas.robot.propuesta import armar_contrasena_propuesta
     registro_oc = {"estado": "Aceptada", "ocs": ["42017333"], "autorizador": "JUAN PEREZ - COMPRAS",
                    "facturas": [{"referencia": "123456", "total": "1,120.00", "orden_compra": "42017333", "moneda": "Q",
                                  "numero_verificado": verificada}]}
     datos = {"nit": "5596357-9", "nombre": "DISTRIBUIDORA EJEMPLO, S.A.", "codigo_proveedor": "P000123", "forma_pago": "BI-TRANSF-GTQ",
              "fecha_cheque": fecha_cheque}
-    propuesta = armar_contrasena_propuesta(registro_oc, {"Empresa": "CANELLA, S.A."}, datos, StodFalso())
+    propuesta = armar_contrasena_propuesta(registro_oc, {"Empresa": "CANELLA, S.A."}, datos, StodFalso(correos=correos))
     propuesta["encabezado"]["condiciones_ocs"] = [["42017333", condicion]]
     propuesta["encabezado"]["cuentas_ocs"] = [["42017333", ["1"]]]
     r = Solicitud(msg_id=msg, remitente="proveedor@ejemplo.com", asunto="Factura 123456", recibido=datetime.now(),
@@ -109,6 +109,25 @@ def test_contado_y_8_dias_quedan_para_aceptar(bd, encendida, condicion):
     stod = StodGrabador()
     r = _registro(bd, condicion=condicion)
     assert _emitir(r, stod).startswith("manual")
+    assert r.estado_contrasena == "PENDIENTE" and stod.grabadas == []
+
+
+def test_si_otra_persona_ya_la_esta_grabando_el_robot_no_graba(bd, encendida):
+    # Aceptar la pasó a GRABANDO después de que el robot la leyó como pendiente: grabarían las dos
+    from sqlalchemy import update
+    stod = StodGrabador()
+    r = _registro(bd)
+    bd.session.execute(update(Solicitud).where(Solicitud.id == r.id).values(estado_contrasena="GRABANDO"),
+                       execution_options={"synchronize_session": False})
+    assert r.estado_contrasena == "PENDIENTE"
+    assert _emitir(r, stod) == "manual: el registro ya no está pendiente" and stod.grabadas == []
+
+
+def test_proveedor_sin_correo_en_stod_queda_para_aceptar(bd, encendida):
+    # #7667 (A-88112) se emitió sola y no había a quién enviarle la contraseña
+    stod = StodGrabador()
+    r = _registro(bd, correos=[])
+    assert _emitir(r, stod) == "manual: El proveedor no tiene correo registrado en STOD."
     assert r.estado_contrasena == "PENDIENTE" and stod.grabadas == []
 
 

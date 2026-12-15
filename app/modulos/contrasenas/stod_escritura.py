@@ -211,6 +211,28 @@ class GrabadorStodPruebas:
         if int(esperando or 0) > 0:
             raise _NumeroEnDisputa(f"{esperando} sesión(es) de STOD esperaban a esta grabación")
 
+    @staticmethod
+    def _sin_otra_vigente(cur, proveedor: str, referencias: list[str]) -> None:
+        """STOD no impide grabar una factura que ya está en otra contraseña (P2 inserta directo). Si el robot y Aceptar
+        graban la misma solicitud a la vez, los dos pasaron la revisión de duplicados antes de escribir. Por eso las
+        grabaciones de ORBIT de un mismo proveedor esperan su turno hasta que la anterior confirme o se deshaga, y con
+        el turno se vuelve a buscar cada factura: la segunda ve la contraseña de la primera y no graba."""
+        cur.execute("SET NOCOUNT ON; DECLARE @r INT; EXEC @r = sys.sp_getapplock @Resource = ?, @LockMode = 'Exclusive', "
+                    "@LockOwner = 'Transaction', @LockTimeout = 30000; SELECT @r;", (f"ORBIT contrasena {proveedor}",))
+        turno = cur.fetchone()
+        if not turno or turno[0] is None or int(turno[0]) < 0:
+            raise EscrituraBloqueada("Otra contraseña del mismo proveedor se estaba grabando y no terminó a tiempo. "
+                                     "Intente de nuevo.")
+        marcas = ", ".join("?" * len(referencias))
+        cur.execute("SELECT TOP 1 T1.Serie, T1.Numero, LTRIM(RTRIM(T0.Referencia)) AS ya_vigente "
+                    "FROM CPRO_ContrasenasDetalle T0 INNER JOIN CPRO_ContrasenasMaestro T1 ON T1.Contrasena = T0.Contrasena "
+                    f"WHERE T1.Estado = 'P' AND T1.Proveedor = ? AND LTRIM(RTRIM(T0.Referencia)) IN ({marcas})",
+                    (proveedor, *referencias))
+        fila = cur.fetchone()
+        if fila:
+            raise EscrituraBloqueada(f"La factura {fila[2]} ya tiene la contraseña {str(fila[0] or '').strip()}-{fila[1]} "
+                                     "vigente.")
+
     def _grabar_una_vez(self, parametros: dict) -> dict:
         p1, p2 = parametros["p1"], parametros["p2"]
         usuario = p1["@usuario"]
@@ -218,6 +240,7 @@ class GrabadorStodPruebas:
             raise EscrituraBloqueada("La contraseña no tiene facturas.")
         conn, cur = self._abrir("Grabación")
         try:
+            self._sin_otra_vigente(cur, p1["@Proveedor"], [str(l["@Referencia"]).strip() for l in p2])
             cur.execute("SELECT T0.Serie, T0.Numero FROM CPRO_Parametros T0 "
                         "INNER JOIN CPRO_ParametrosDetalle T1 ON T0.Id_Parametro = T1.Id_Parametro "
                         "WHERE UPPER(T1.Numero) = UPPER(?) AND T0.Id_Empresa = ?", (usuario, p1["@IdEmpresa"]))

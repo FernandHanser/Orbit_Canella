@@ -138,6 +138,9 @@
                 {% elif f.insignia.emision %}
                   <div class="small text-secondary mt-1" title="{{ f.insignia.emision.motivo }}"><i class="ti ti-{{ 'robot' if f.insignia.emision.tipo == 'Automática' else 'hand-click' }} me-1"></i>{{ f.insignia.emision.tipo }}</div>
                 {% endif %}
+                {% if f.insignia.sin_correo %}
+                  <div class="small text-red mt-1" title="El proveedor no tiene correo registrado en STOD: no se le puede enviar la contraseña ni crearla automáticamente"><i class="ti ti-mail-off me-1"></i>Sin correo en STOD</div>
+                {% endif %}
               {% else %}<span class="text-secondary">—</span>{% endif %}
             </td>
             <td class="text-nowrap text-center position-relative">

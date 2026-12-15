@@ -15,11 +15,22 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
 
 1. **Lee el buzón de Tesorería por OWA** (Exchange Web Services, `exchangelib`) cada 60 s, en un
    hilo dentro del mismo proceso del panel web. No lee nada anterior a `CORREO_DESDE`.
-   - **Correos de otros trámites** (liquidaciones, planillas del IGSS, altas de proveedores, estados de cuenta,
-     avisos): si ninguna página de sus PDF es una OC o una factura, se ignoran. No se rechazan, no aparecen en
-     el panel y no reciben ningún correo; solo quedan anotados para no leerlos otra vez. Si el asunto habla
-     de una contraseña o de una factura se procesan como antes («Faltan documentos»), para que quien la mandó
-     sepa qué faltó. En pruebas, al 13/12/2026, eran unos 300 de los 830 rechazos por documentos faltantes.
+   - **Correos de otros temas** (avisos de facturas electrónicas, cobros de servicios, anticipos, cheques,
+     transferencias, viáticos, altas de proveedores, estados de cuenta, planillas): se ignoran. No se rechazan,
+     no aparecen en el panel y no reciben ningún correo; solo quedan anotados para no leerlos otra vez.
+     Regla (Tesorería, 13 y 15/12/2026; `_es_de_otro_tramite` en `robot/correo.py`):
+
+     | El correo trae | Se procesa si |
+     |---|---|
+     | OC y factura | Siempre |
+     | Le falta la OC o la factura, y el asunto pide una contraseña o un trámite | Siempre (el aviso dice qué faltó) |
+     | La OC o la factura, y es un escaneo interno («Attached Image») | Siempre: el OCR no siempre reconoce la otra (en noviembre, OC de Maquipos) |
+     | Solo la OC | El asunto no es de otro tema (anticipo, cheque, transferencia, comisión, viático, alta de proveedor…) |
+     | Solo la factura | El asunto nombra la OC («OC», «PO» u «orden de compra») |
+     | Ni OC ni factura | Nunca |
+
+     Revisión del 15/12/2026, solo lectura: en 30 días llegaron 2,998 correos al buzón y unos 1,276 eran de
+     contraseñas o facturas. De los 474 rechazos de diciembre, la regla oculta 270; de las 349 aceptadas, ninguna.
 2. **Extrae los datos de los PDF:** texto directo con PyPDF2 y, si no hay texto, OCR con EasyOCR
    y Poppler. Obtiene NIT, empresa, OC, autorizador, facturas, totales, moneda y el número FEL.
    El Número de Autorización FEL se reconoce aunque el texto del PDF lo parta con un espacio dentro de
@@ -63,6 +74,14 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
 7. **Emisión automática:** graba sola, sin Aceptar, la contraseña nueva que no tiene alertas y
    cuya condición de pago no es CONTADO ni 8 días. Sin límite por día (Tesorería, 15/12/2026); un tope diario
    opcional se pone con `CONTRASENAS_EMISION_MAX_POR_DIA` mayor que 0.
+   - **Proveedor sin correo en STOD** (15/12/2026): no se crea sola, porque la contraseña no le llegaría a nadie.
+     Queda para Aceptar, y la lista muestra «Sin correo en STOD» debajo de la contraseña. Si lo registran en
+     STOD, Recalcular la vuelve a evaluar.
+   - **Nunca dos contraseñas para la misma solicitud** (15/12/2026): el robot pasa la solicitud a GRABANDO solo si
+     sigue PENDIENTE en la base, igual que Aceptar. Además, al grabar en STOD, las grabaciones de ORBIT de un mismo
+     proveedor esperan su turno (`sp_getapplock`, hasta 30 s) y, con el turno, se vuelve a buscar cada factura en
+     las contraseñas vigentes del proveedor: si ya está, no se graba nada. Hace falta porque `CPRO_InsertarContrasenasP2`
+     inserta sin revisar duplicados.
    - **Cuenta contable de la OC** (primer dígito de la cuenta de sus líneas en SAP; regla de Tesorería del
      11/12/2026). Cuenta la fecha de llegada del correo, en hora de Guatemala:
 
@@ -368,7 +387,7 @@ modo `log`. Antes de encender el robot en un equipo nuevo, confirmar esos tres v
 | Tarea | Frecuencia | Qué hace |
 |---|---|---|
 | `revisar_buzon` | Cada minuto | Toma un trámite nuevo del buzón (OCR ~30 s por hoja escaneada) y, si corresponde, lo emite solo |
-| `revisar_forma_pago` | Cada 30 minutos | Vuelve a consultar en SAP la forma de pago de las solicitudes que la esperaban |
+| `revisar_forma_pago` | Cada minuto, 30 s después de `revisar_buzon` (desde el 15/12/2026; antes cada 30 min y la mitad de las corridas se saltaban por coincidir con el buzón) | Vuelve a consultar en SAP la forma de pago de las solicitudes que la esperaban |
 
 En el Programador de tareas, con la cuenta del servicio (ver [EJECUCIONES.md](EJECUCIONES.md)):
 

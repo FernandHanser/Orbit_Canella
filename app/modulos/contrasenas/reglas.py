@@ -21,7 +21,7 @@ ZONA_GUATEMALA = timezone(timedelta(hours=-6))
 CONDICIONES_MANUALES = ("CONTADO", "8 DIAS")
 
 ALERTA_SIN_FORMA_DE_PAGO = ("El proveedor no tiene forma de pago en SAP (cheque o transferencia). La contraseña se crea "
-                            "cuando Cuentas por pagar la registre en SAP: el sistema lo revisa solo cada 30 minutos.")
+                            "cuando Cuentas por pagar la registre en SAP: el sistema lo revisa solo cada minuto.")
 
 
 def json_cargar(texto):
@@ -129,6 +129,12 @@ def motivo_por_cuenta(cuentas_ocs, fecha_recepcion) -> str | None:
 
 
 # El parámetro se llama «estado», como en el prototipo, aunque tape a la función: aquí no se usa.
+def sin_correo_en_stod(propuesta) -> bool:
+    """Al armar la propuesta, STOD no tenía correo del proveedor. Si no se consultó (sin código de proveedor o
+    propuesta anterior), no se da por hecho que falte."""
+    return ((propuesta or {}).get("encabezado") or {}).get("correos_proveedor") == 0
+
+
 def tipo_emision(propuesta, estado=None):
     """``("AUTOMATICA" | "MANUAL" | None, motivo)``. Ante cualquier duda es MANUAL: una contraseña creada
     sola es un compromiso de pago sin revisión humana. ``None``: propuesta anterior al cambio.
@@ -168,6 +174,9 @@ def tipo_emision(propuesta, estado=None):
     motivo = motivo_por_cuenta(cuentas, e.get("fecha_recepcion"))
     if motivo:
         return "MANUAL", motivo
+    if sin_correo_en_stod(propuesta):
+        # Creada sola, la contraseña no le llegaría a nadie: Tesorería la crea y la hace llegar (15/12/2026)
+        return "MANUAL", "El proveedor no tiene correo registrado en STOD."
     return "AUTOMATICA", f"Condición de pago {', '.join(sorted({t for _, t in condiciones}))}."
 
 
@@ -301,6 +310,7 @@ _RESUELTAS = {
     "ESPERANDO_OC": ("Esperando OC", "yellow", "player-pause"),
     "COMPLETADA_EN_OTRO": ("Completada en otro", "yellow", "arrows-split"),
 }
+_SIN_ENVIO = {"RECHAZADA", "ANULADA", "COMPLETADA_EN_OTRO"}
 _PENDIENTES = {
     "LISTA": ("Validar", "green", "circle-check"),
     "REVISAR": ("Revisar y validar", "yellow", "alert-triangle"),
@@ -311,16 +321,21 @@ _PENDIENTES = {
 
 def insignia_contrasena(estado_contrasena, propuesta_texto, validacion_texto) -> dict | None:
     """Cómo se muestra la contraseña de una solicitud, o ``None`` si no tiene propuesta."""
-    if not json_cargar(propuesta_texto):
+    propuesta = json_cargar(propuesta_texto)
+    if not propuesta:
         return None
+    # En la lista, sin abrir el registro: a ese proveedor no se le puede enviar la contraseña
+    sin_correo = sin_correo_en_stod(propuesta) and estado_contrasena not in _SIN_ENVIO
     if estado_contrasena in _RESUELTAS:
         texto, color, icono = _RESUELTAS[estado_contrasena]
         automatica = estado_contrasena == "GENERADA" and (json_cargar(validacion_texto) or {}).get("emision") == "AUTOMATICA"
-        return {"texto": texto, "color": color, "icono": icono, "emision": None, "emitida_automatica": automatica}
+        return {"texto": texto, "color": color, "icono": icono, "emision": None, "emitida_automatica": automatica,
+                "sin_correo": sin_correo}
     texto, color, icono = _PENDIENTES.get(estado_propuesta(propuesta_texto, validacion_texto), _PENDIENTES["BLOQUEADA"])
     tipo, motivo = tipo_emision_de(propuesta_texto, validacion_texto)
     emision = {"tipo": "Automática" if tipo == "AUTOMATICA" else "Manual", "motivo": motivo} if tipo else None
-    return {"texto": texto, "color": color, "icono": icono, "emision": emision, "emitida_automatica": False}
+    return {"texto": texto, "color": color, "icono": icono, "emision": emision, "emitida_automatica": False,
+            "sin_correo": sin_correo}
 
 
 def numero_contrasena(validacion_texto) -> str | None:
