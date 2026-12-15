@@ -8,7 +8,7 @@ nuevo, la graba en STOD de pruebas sin esperar el botón Aceptar solo si todo es
   pago de SAP distinta de CONTADO y 8 días;
 * al volver a consultar STOD justo antes de grabar sigue sin alertas (facturas con contraseña, anticipos), lo que
   también evita grabarla dos veces si una corrida se cortó después de grabar;
-* no se pasó el tope diario ``CONTRASENAS_EMISION_MAX_POR_DIA``.
+* no se pasó el tope diario ``CONTRASENAS_EMISION_MAX_POR_DIA``, si se puso uno (vacío o 0: sin límite).
 
 Graba por el mismo camino que Aceptar (``grabar_contrasena`` de STOD de pruebas) y genera el PDF oficial. Lo que no
 cumple queda PENDIENTE para Aceptar a mano. Solo se aplica a las solicitudes que el robot acaba de crear (y a las
@@ -75,7 +75,7 @@ def emitir_si_corresponde(s: Solicitud, stod, config_robot) -> str:
         faltan = [c for c in ("id_empresa", "autorizador_codigo", "codigo_proveedor", "fecha_cheque", "moneda") if not e.get(c)]
         if faltan or not vigente.get("lineas"):
             return f"manual: faltan datos ({', '.join(faltan) or 'facturas'})"
-        if emitidas_hoy() >= config_robot.emision_max_por_dia:
+        if config_robot.emision_max_por_dia > 0 and emitidas_hoy() >= config_robot.emision_max_por_dia:
             log.warning(f"Emisión automática: se llegó al tope de {config_robot.emision_max_por_dia} contraseñas hoy; "
                         f"la solicitud #{s.id} queda para Aceptar a mano.")
             return "tope diario"

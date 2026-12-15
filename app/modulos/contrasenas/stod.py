@@ -441,6 +441,24 @@ class StodPruebas(ConsultasRobot):
     def _consultar(self, sql: str, params: Iterable[Any] = ()) -> list[dict]:
         if not re.match(r"^\s*SELECT\b", sql, re.I) or ";" in sql or _PALABRAS_PROHIBIDAS.search(sql):
             raise ValueError("En STOD solo se permiten consultas SELECT.")
+        return self._leer(sql, params)
+
+    def cuerpo_correo_contrasena(self) -> str:
+        """HTML del correo de la contraseña tal como lo arma hoy STOD: UTILS.dbo.usp_GetEmailBody('ContrasenaProveedor'),
+        que solo lee (revisado el 15/12/2026). Es la única ejecución de un procedimiento que se permite en esta clase."""
+        filas = self._consultar("SELECT TOP 1 name FROM sys.servers WHERE data_source = ? AND is_data_access_enabled = 1",
+                                (self._config.servidor_utils,))
+        nombre = str(filas[0]["name"]).strip() if filas else ""
+        if not re.fullmatch(r"[\w.\-]+", nombre):
+            raise StodNoDisponible("STOD no tiene acceso al servidor donde arma el texto de sus correos.")
+        filas = self._leer(f"SELECT BodyHtml FROM OPENQUERY([{nombre}], "
+                           "'EXEC UTILS.dbo.usp_GetEmailBody ''ContrasenaProveedor''')")
+        html = str(filas[0]["BodyHtml"] or "") if filas else ""
+        if "recepción de documentos" not in html:
+            raise StodNoDisponible("STOD devolvió el texto del correo vacío o con otro formato.")
+        return html
+
+    def _leer(self, sql: str, params: Iterable[Any] = ()) -> list[dict]:
         try:
             conexion = self._conectar(self._cadena(), self._config.timeout)
         except Exception as exc:

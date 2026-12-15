@@ -20,12 +20,16 @@ _CFG = {"actual": CFG}
 
 
 class TestFechaLimite:
-    """Réplica de UTILS.dbo.usp_GetEmailBody: el 23 del mes (o del siguiente si ya pasó); domingo → viernes."""
+    """Copia de UTILS.dbo.usp_GetEmailBody (versión del 25/11/2026): el 23 del mes (en diciembre de 2026, el 18);
+    sábado o domingo pasan al viernes; si ya pasó, el del mes siguiente."""
 
     @pytest.mark.parametrize("hoy, esperada", [
-        (date(2026, 11, 24), date(2026, 12, 23)),   # ya pasó el 23 → el del mes siguiente
+        (date(2026, 11, 24), date(2026, 12, 18)),   # ya pasó el 23 → diciembre de 2026, que es el 18
         (date(2026, 11, 23), date(2026, 11, 23)),   # el mismo 23 todavía cuenta
         (date(2026, 11, 2), date(2026, 11, 23)),
+        (date(2026, 12, 15), date(2026, 12, 18)),   # lo que devolvió el SP el 15/12/2026
+        (date(2026, 12, 18), date(2026, 12, 18)),
+        (date(2026, 12, 19), date(2027, 1, 22)),    # 23/01/2027 es sábado → viernes 22
     ])
     def test_casos(self, hoy, esperada):
         assert n.fecha_limite_recepcion(hoy) == esperada
@@ -35,18 +39,18 @@ class TestFechaLimite:
         assert date(2026, 8, 23).weekday() == 6
         assert n.fecha_limite_recepcion(date(2026, 8, 1)) == date(2026, 8, 21)
 
-    def test_sabado_se_queda_como_en_stod(self):
-        # El SP solo corrige el domingo: 23/01/2027 es sábado y se queda
+    def test_sabado_pasa_al_viernes_anterior(self):
         assert date(2027, 1, 23).weekday() == 5
-        assert n.fecha_limite_recepcion(date(2026, 12, 28)) == date(2027, 1, 23)
+        assert n.fecha_limite_recepcion(date(2027, 1, 2)) == date(2027, 1, 22)
 
-    def test_diciembre_pasa_a_enero(self):
-        assert n.fecha_limite_recepcion(date(2026, 12, 24)) == date(2027, 1, 23)
+    def test_si_el_viernes_ya_paso_es_el_mes_siguiente(self):
+        # El límite de enero de 2027 es el viernes 22: el sábado 23 ya pasó
+        assert n.fecha_limite_recepcion(date(2027, 1, 23)) == date(2027, 2, 23)
 
     def test_texto_del_correo(self, app):
         with app.test_request_context():
             html = n.cuerpo_contrasena_proveedor(date(2026, 11, 24))
-        assert "será el 23 de diciembre de 2026.”" in html
+        assert "será el 18 de diciembre de 2026.”" in html
         assert "Estimados proveedores de Canella:" in html and "Creando e Innovando Soluciones" in html
 
 
@@ -170,6 +174,28 @@ class TestEnvio:
         assert cc == ["stod@canella.com.gt", "usuario.qa@canella.com.gt"]
         assert envio["resultado"] == "Enviada"
         assert [a.get_filename() for a in mensaje.iter_attachments()][-1] == "PROVEEDOR S.A.pdf"
+
+    def test_el_texto_sale_de_stod(self, app, registro, pdf, smtp, monkeypatch):
+        monkeypatch.setitem(_CFG, "actual", replace(_CFG["actual"], modo="produccion"))
+        stod = StodCorreos()
+        stod.cuerpo_correo_contrasena = lambda: "<p>Texto de STOD: recepción de documentos el 18 de diciembre</p>"
+        with app.test_request_context():
+            envio = ec.enviar_contrasena_al_proveedor(registro, stod, pdf, _CFG["actual"], "ROBOT_STOD")
+        [(mensaje, _, _)] = smtp
+        assert "Texto de STOD" in mensaje.get_body(("html",)).get_content() and envio["texto"] == "STOD"
+
+    def test_si_stod_no_da_el_texto_sale_la_copia_de_orbit(self, app, registro, pdf, smtp, monkeypatch):
+        monkeypatch.setitem(_CFG, "actual", replace(_CFG["actual"], modo="produccion"))
+        stod = StodCorreos()
+
+        def falla():
+            raise RuntimeError("sin acceso")
+        stod.cuerpo_correo_contrasena = falla
+        with app.test_request_context():
+            envio = ec.enviar_contrasena_al_proveedor(registro, stod, pdf, _CFG["actual"], "ROBOT_STOD")
+        [(mensaje, _, _)] = smtp
+        assert "Estimados proveedores de Canella:" in mensaje.get_body(("html",)).get_content()
+        assert envio["resultado"] == "Enviada" and envio["texto"] == "copia de ORBIT"
 
     def test_proveedor_sin_correo_queda_pendiente_de_entrega(self, app, registro, pdf, smtp, monkeypatch):
         monkeypatch.setitem(_CFG, "actual", replace(_CFG["actual"], modo="produccion"))

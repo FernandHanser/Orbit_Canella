@@ -149,6 +149,16 @@ def test_tope_diario(bd, encendida, monkeypatch):
     assert segundo.estado_contrasena == "PENDIENTE" and len(stod.grabadas) == 1
 
 
+def test_sin_tope_por_defecto_emite_todas(bd, encendida):
+    # Tesorería (15/12/2026): sin límite de contraseñas automáticas por día
+    from app.modulos.contrasenas import configuracion
+    assert configuracion.ConfiguracionRobot.__dataclass_fields__["emision_max_por_dia"].default == 0
+    encendida.robot = replace(encendida.robot, emision_max_por_dia=0)
+    stod = StodGrabador()
+    resultados = [_emitir(_registro(bd, msg=f"AUTO-{n}"), stod) for n in range(3)]
+    assert all(r.startswith("generada") for r in resultados) and len(stod.grabadas) == 3
+
+
 def test_factura_sin_numero_comprobado_queda_para_aceptar(bd, encendida):
     stod = StodGrabador()
     r = _registro(bd, verificada=False)
