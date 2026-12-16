@@ -82,13 +82,13 @@ Todo lo demás está listo o se hace el mismo día del pase (§4).
 
 | # | Qué | Dónde |
 |---|---|---|
-| C1 | El candado doble solo deja grabar en `128.1.200.70` / `SRV-DESAIT5/STOD_SAPBONE` | `app/modulos/contrasenas/stod_escritura.py` |
-| C2 | Los generadores de PDF solo aceptan `SRV-DESAIT5`; hay que recompilarlos | `crystal_pdf/GenerarPdfContrasena.cs`, `GenerarReporteDiario.cs` |
-| C3 | El despliegue fija STOD de pruebas en cada actualización | `scripts/despliegue.psd1` (sección `Env`) |
+| C1 | **Preparado el 16/12/2026** en la rama `feature/contrasenas-produccion`, sin unir a `dev` ni subir. El candado doble deja grabar en pruebas (`128.1.200.70` → `SRV-DESAIT5/STOD_SAPBONE`) y en producción (`128.1.200.180` → `SRV-STOD2022/STOD_SAPBONE`, confirmado con una consulta el 16/12). En producción, además, nada se escribe (ni grabar, ni anular, ni cambiar el autorizador) sin `CONTRASENAS_STOD_GRABAR_DESDE` | `app/modulos/contrasenas/stod_escritura.py` |
+| C2 | **Preparado el 16/12/2026** en la misma rama: los generadores de PDF aceptan `SRV-DESAIT5` y `SRV-STOD2022`. Compilan sin errores y el nuevo sacó bien el PDF de una contraseña de STOD de pruebas. Falta recompilarlos en el .70 el día del pase (§4, paso 0) | `crystal_pdf/GenerarPdfContrasena.cs`, `GenerarReporteDiario.cs` |
+| C3 | **Preparado el 16/12/2026** en la misma rama: el despliegue ya no fija el servidor de STOD. Lo decide el `.env` del .70, así que subir el código no cambia de STOD por sí solo: el cambio se hace a mano en el paso 4 | `scripts/despliegue.psd1` (sección `Env`) |
 | C4 | ~~Despliegue de producción~~ **Resuelto 13/12:** producción es el mismo .70, que se actualiza con cada push a `dev` | `.github/workflows/despliegue-pruebas.yml` |
 | C5 | ~~Fecha de corte~~ **Hecho el 13/12/2026:** en STOD de producción solo se graban (Aceptar, emisión automática y `revisar_forma_pago`) las solicitudes de correos llegados desde `CONTRASENAS_STOD_GRABAR_DESDE`. Si esa variable está vacía o no es válida, no se graba nada en producción. En STOD de pruebas no aplica | `reglas.motivo_anterior_al_pase`, `validacion.py`, `robot/emision.py` |
 | C6 | ~~Comando del pase~~ **Hecho el 13/12/2026:** `flask --app wsgi contrasenas pase-produccion revisar\|respaldar\|limpiar` (§5) | `app/modulos/contrasenas/pase.py`, `cli.py` |
-| C7 | ~~Textos «STOD de pruebas»~~ **Hecho el 16/12/2026:** la pantalla, las confirmaciones y los mensajes dicen «STOD de pruebas» solo mientras `CONTRASENAS_STOD_SERVIDOR` sea `128.1.200.70`. Con el servidor de producción dicen «STOD», sin tocar código. Los avisos de los candados (C1) siguen nombrando «STOD de pruebas» a propósito | `configuracion.ConfiguracionStod.nombre` |
+| C7 | ~~Textos «STOD de pruebas»~~ **Hecho el 16/12/2026:** la pantalla, las confirmaciones y los mensajes dicen «STOD de pruebas» solo mientras `CONTRASENAS_STOD_SERVIDOR` sea `128.1.200.70`. Con el servidor de producción dicen «STOD», sin tocar código. Los avisos de los candados (C1) nombran el STOD configurado | `configuracion.ConfiguracionStod.nombre` |
 
 ### Lo que falta confirmar
 
@@ -132,8 +132,8 @@ se apaga el robot y se limpia el panel **antes** de apuntar a STOD .180.
    Anotar la hora: es la de `CONTRASENAS_STOD_GRABAR_DESDE` y `CONTRASENAS_CORREO_DESDE`.
 2. **Limpiar el panel** con el comando del pase: revisar → respaldar → limpiar (§5). La base sigue siendo
    la de pruebas, pero queda sin ninguna solicitud.
-3. **Código** (rama `feature/contrasenas-produccion` → `dev` → pruebas → `main`): C1, C2 y C3 apuntando
-   al servidor de producción por `.env`, no fijo en el código.
+3. **Código:** unir la rama `feature/contrasenas-produccion` (C1, C2 y C3, ya preparada) a `dev` y subirla. El .70 se
+   actualiza solo y sigue en STOD de pruebas hasta el paso 4.
 4. **`.env` de producción** (valores en §6), con `CONTRASENAS_STOD_GRABAR_DESDE` y `CONTRASENAS_CORREO_DESDE`
    en la fecha y hora del pase.
 5. **Volver a habilitar las tareas del .70** (ya existen desde el 14/12, resumen punto 8).
@@ -221,7 +221,7 @@ pase no se arma de cero; solo cambia esto:
 
 | Variable | Pruebas (hoy) | Producción |
 |---|---|---|
-| `CONTRASENAS_STOD_SERVIDOR` | `128.1.200.70` (lo pone `despliegue.psd1`) | `128.1.200.180`, cambiando `despliegue.psd1` (C3) |
+| `CONTRASENAS_STOD_SERVIDOR` | `128.1.200.70` | `128.1.200.180`, a mano en el `.env` del .70 (desde C3 el despliegue no lo cambia) |
 | `CONTRASENAS_STOD_USUARIO` / `_CONTRASENA` | Los de pruebas | Los de producción (E1), si son distintos: los pega el responsable por escritorio remoto |
 | `CONTRASENAS_STOD_GRABAR_DESDE` | No está | Nueva: la hora del paso 1 de §4 |
 | `CONTRASENAS_CORREO_DESDE` | `2026-11-05T08:12` | La hora del paso 1 de §4 |

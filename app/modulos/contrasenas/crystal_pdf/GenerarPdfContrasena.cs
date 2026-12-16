@@ -12,9 +12,9 @@ using CrystalDecisions.Shared;
 
 class GenerarPdfContrasena
 {
-    // Solo se permite la base de pruebas
-    const string SERVIDOR_PRUEBAS = "SRV-DESAIT5";
-    const string BASE_PRUEBAS = "STOD_SAPBONE";
+    // Solo STOD de pruebas y STOD de producción, los mismos en que ORBIT deja grabar (stod_escritura.py)
+    static readonly string[] SERVIDORES_PERMITIDOS = { "SRV-DESAIT5", "SRV-STOD2022" };
+    const string BASE_STOD = "STOD_SAPBONE";
 
     static int Main(string[] args)
     {
@@ -47,10 +47,10 @@ class GenerarPdfContrasena
                 using (SqlDataReader r = cmd.ExecuteReader())
                 {
                     r.Read();
-                    if (!SERVIDOR_PRUEBAS.Equals(r.GetString(0), StringComparison.OrdinalIgnoreCase)
-                        || !BASE_PRUEBAS.Equals(r.GetString(1), StringComparison.OrdinalIgnoreCase))
+                    if (Array.IndexOf(SERVIDORES_PERMITIDOS, r.GetString(0).ToUpperInvariant()) < 0
+                        || !BASE_STOD.Equals(r.GetString(1), StringComparison.OrdinalIgnoreCase))
                     {
-                        Console.Error.WriteLine("Bloqueado: no es la base de pruebas (" + r.GetString(0) + "/" + r.GetString(1) + ").");
+                        Console.Error.WriteLine("Bloqueado: no es STOD de pruebas ni de producción (" + r.GetString(0) + "/" + r.GetString(1) + ").");
                         return 3;
                     }
                 }

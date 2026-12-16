@@ -3,8 +3,8 @@
 Se leen al usarse, no al importar: el hub carga el módulo aunque falten, y la pantalla avisa con un
 mensaje claro. Las credenciales no tienen valor por defecto.
 
-STOD es el de **pruebas** (128.1.200.70): ahí grabó el prototipo sus contraseñas. No es la conexión
-del inicio de sesión del hub, que apunta a STOD de producción.
+STOD es el de **pruebas** (128.1.200.70) hasta el pase a producción, en que ``CONTRASENAS_STOD_SERVIDOR`` pasa a
+128.1.200.180. No es la conexión del inicio de sesión del hub, que siempre apunta a STOD de producción.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ class ConfiguracionIncompleta(RuntimeError):
 
 
 SERVIDOR_STOD_PRUEBAS = "128.1.200.70"
+SERVIDOR_STOD_PRODUCCION = "128.1.200.180"
 
 
 @dataclass(frozen=True)

@@ -1498,15 +1498,44 @@ class _ConexionEscritura:
         self.cerrada = True
 
 
-def test_el_grabador_solo_escribe_en_stod_de_pruebas(config_stod):
+def test_el_grabador_solo_escribe_en_stod_de_pruebas_o_de_produccion(config_stod):
     from app.modulos.contrasenas.stod_escritura import GrabadorStodPruebas
-    otro = configuracion.ConfiguracionStod(servidor="128.1.200.180", base="STOD_SAPBONE", usuario="u", contrasena="c")
-    with pytest.raises(EscrituraBloqueada, match="no es el de STOD de pruebas"):
+    otro = configuracion.ConfiguracionStod(servidor="128.1.200.99", base="STOD_SAPBONE", usuario="u", contrasena="c",
+                                           grabar_desde="2026-12-02T08:00")
+    with pytest.raises(EscrituraBloqueada, match="no es el de STOD de pruebas ni el de producción"):
         GrabadorStodPruebas(otro, conectar=lambda *a: pytest.fail("no debe conectarse")).anular_contrasena(1, "x", "R")
     pruebas = configuracion.ConfiguracionStod(servidor="128.1.200.70", base="STOD_SAPBONE", usuario="u", contrasena="c")
     conexion = _ConexionEscritura(("SRV-PRODUCCION", "STOD_SAPBONE"))
     with pytest.raises(EscrituraBloqueada, match="no es la base de STOD de pruebas"):
         GrabadorStodPruebas(pruebas, conectar=lambda *a: conexion).cambiar_autorizador(1, 20, "R")
+    assert not any("EXEC" in sql for sql in conexion.ejecutadas) and conexion.cerrada
+
+
+@pytest.mark.parametrize("desde", ["", "mañana", "02/12/2026"])
+def test_en_stod_de_produccion_no_se_escribe_nada_sin_la_fecha_del_pase(config_stod, desde):
+    """Ni anular ni cambiar el autorizador: el permiso para grabar en producción llega con la fecha del pase."""
+    from app.modulos.contrasenas.stod_escritura import GrabadorStodPruebas
+    produccion = configuracion.ConfiguracionStod(servidor="128.1.200.180", base="STOD_SAPBONE", usuario="u",
+                                                 contrasena="c", grabar_desde=desde)
+    grabador = GrabadorStodPruebas(produccion, conectar=lambda *a: pytest.fail("no debe conectarse"))
+    with pytest.raises(EscrituraBloqueada, match="falta la fecha y hora del pase"):
+        grabador.anular_contrasena(1, "x", "R")
+    with pytest.raises(EscrituraBloqueada, match="falta la fecha y hora del pase"):
+        grabador.cambiar_autorizador(1, 20, "R")
+
+
+@pytest.mark.parametrize("configurado, responde", [
+    ("128.1.200.180", ("SRV-DESAIT5", "STOD_SAPBONE")),     # dice producción pero la conexión llega a pruebas
+    ("128.1.200.180", ("SRV-STOD2022", "OTRA_BASE")),
+    ("128.1.200.70", ("SRV-STOD2022", "STOD_SAPBONE")),     # dice pruebas pero la conexión llega a producción
+])
+def test_el_servidor_real_tiene_que_ser_el_que_dice_el_env(config_stod, configurado, responde):
+    from app.modulos.contrasenas.stod_escritura import GrabadorStodPruebas
+    config = configuracion.ConfiguracionStod(servidor=configurado, base="STOD_SAPBONE", usuario="u", contrasena="c",
+                                             grabar_desde="2026-12-02T08:00")
+    conexion = _ConexionEscritura(responde)
+    with pytest.raises(EscrituraBloqueada, match="la conexión no es la base de STOD"):
+        GrabadorStodPruebas(config, conectar=lambda *a: conexion).cambiar_autorizador(1, 20, "R")
     assert not any("EXEC" in sql for sql in conexion.ejecutadas) and conexion.cerrada
 
 
@@ -1996,9 +2025,10 @@ class _ConexionGrabacion:
         self.cerrada = True
 
 
-def _grabador(conexion, servidor="128.1.200.70"):
+def _grabador(conexion, servidor="128.1.200.70", grabar_desde=""):
     from app.modulos.contrasenas.stod_escritura import GrabadorStodPruebas
-    config = configuracion.ConfiguracionStod(servidor=servidor, base="STOD_SAPBONE", usuario="u", contrasena="c")
+    config = configuracion.ConfiguracionStod(servidor=servidor, base="STOD_SAPBONE", usuario="u", contrasena="c",
+                                             grabar_desde=grabar_desde)
     return GrabadorStodPruebas(config, conectar=lambda *a: conexion, pausa_reintento=0)
 
 
@@ -2095,14 +2125,24 @@ def test_grabar_exige_una_sola_serie_del_robot():
     assert not any("EXEC dbo." in sql for sql, _ in conexion.ejecutadas) and conexion.deshecha
 
 
-def test_grabar_nunca_escribe_fuera_de_stod_de_pruebas():
-    with pytest.raises(EscrituraBloqueada, match="no es el de STOD de pruebas"):
+def test_grabar_nunca_escribe_fuera_de_stod_de_pruebas_o_de_produccion():
+    with pytest.raises(EscrituraBloqueada, match="no es el de STOD de pruebas ni el de producción"):
+        _grabador(_ConexionGrabacion(), servidor="128.1.200.99").grabar_contrasena(
+            reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
+    with pytest.raises(EscrituraBloqueada, match="falta la fecha y hora del pase"):
         _grabador(_ConexionGrabacion(), servidor="128.1.200.180").grabar_contrasena(
             reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
     conexion = _ConexionGrabacion(servidor=("SRV-PRODUCCION", "STOD_SAPBONE"))
     with pytest.raises(EscrituraBloqueada, match="no es la base de STOD de pruebas"):
         _grabador(conexion).grabar_contrasena(reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
     assert not any("EXEC" in sql for sql, _ in conexion.ejecutadas)
+
+
+def test_con_la_fecha_del_pase_se_graba_en_stod_de_produccion():
+    conexion = _ConexionGrabacion(servidor=("SRV-STOD2022", "STOD_SAPBONE"))
+    generada = _grabador(conexion, servidor="128.1.200.180", grabar_desde="2026-12-02T08:00").grabar_contrasena(
+        reglas.parametros_stod(_propuesta(), "ROBOT_STOD"))
+    assert generada["numero"] == 3343 and conexion.confirmada
 
 
 def test_la_grabacion_esta_apagada_salvo_que_se_encienda(config_stod, monkeypatch):

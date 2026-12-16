@@ -1,4 +1,4 @@
-"""Escrituras en STOD de PRUEBAS: cambiar el autorizador, anular una contraseña y grabar una nueva.
+"""Escrituras en STOD: cambiar el autorizador, anular una contraseña y grabar una nueva.
 
 Copia fiel de ``cambiar_autorizador`` y ``anular_contrasena`` de ``stod_db_service.py`` del prototipo (commit
 ``6e6193b``). Autorizado por el responsable el 02/12/2026, solo para STOD de pruebas (constitución, principio 5).
@@ -9,8 +9,10 @@ Los procedimientos oficiales (``CPRO_CambiarAutorizador``, ``CPRO_AnularContrase
 eso, dentro de una transacción y con la fila bloqueada, antes se comprueba lo que ellos no comprueban, y después,
 que el cambio quedó grabado. Si algo falla se deshace todo.
 
-Candado doble: el servidor configurado tiene que ser el de pruebas, y la conexión real tiene que ser
-SRV-DESAIT5/STOD_SAPBONE. Contra cualquier otro servidor no se ejecuta ningún procedimiento.
+Candado doble: el servidor configurado tiene que ser el de pruebas (128.1.200.70) o el de producción
+(128.1.200.180), y la conexión real tiene que responder su servidor y base (SRV-DESAIT5 o SRV-STOD2022, STOD_SAPBONE).
+Contra cualquier otro servidor no se ejecuta ningún procedimiento. En producción, además, nada se escribe sin la fecha
+y hora del pase (``CONTRASENAS_STOD_GRABAR_DESDE``): es la autorización del responsable para grabar allí.
 """
 from __future__ import annotations
 
@@ -22,16 +24,26 @@ from typing import Any
 
 from app.core.logs import get_logger
 
-from .configuracion import SERVIDOR_STOD_PRUEBAS, ConfiguracionStod
+from .configuracion import SERVIDOR_STOD_PRODUCCION, SERVIDOR_STOD_PRUEBAS, ConfiguracionStod
 from .stod import _conectar_pyodbc
 
-SERVIDOR_PRUEBAS = SERVIDOR_STOD_PRUEBAS
-CONEXION_PRUEBAS = ("SRV-DESAIT5", "STOD_SAPBONE")
+# Servidor del .env -> lo que tiene que responder la conexión (@@SERVERNAME, DB_NAME()): una dirección mal puesta
+# que lleve a otro servidor no escribe.
+CONEXIONES_PERMITIDAS = {SERVIDOR_STOD_PRUEBAS: ("SRV-DESAIT5", "STOD_SAPBONE"),
+                         SERVIDOR_STOD_PRODUCCION: ("SRV-STOD2022", "STOD_SAPBONE")}
 INTENTOS_POR_NUMERO = 3
 MENSAJE_NUMERO_EN_DISPUTA = ("Otra persona estaba creando una contraseña en la misma serie de STOD al mismo tiempo. "
                              "No se grabó nada, para no repetir el número. Intente de nuevo.")
 
 log = get_logger("contrasenas")
+
+
+def _fecha_valida(texto: str) -> bool:
+    try:
+        datetime.fromisoformat(texto)
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 class EscrituraBloqueada(RuntimeError):
@@ -55,19 +67,24 @@ class GrabadorStodPruebas:
                 f"UID={c.usuario};PWD={c.contrasena};TrustServerCertificate=yes;")
 
     def _abrir(self, accion: str):
-        if self._config.servidor != SERVIDOR_PRUEBAS:
-            raise EscrituraBloqueada(f"{accion} bloqueado: el servidor configurado no es el de STOD de pruebas.")
+        esperada = CONEXIONES_PERMITIDAS.get(self._config.servidor)
+        if not esperada:
+            raise EscrituraBloqueada(
+                f"{accion} bloqueado: el servidor configurado no es el de STOD de pruebas ni el de producción.")
+        if not self._config.es_pruebas and not _fecha_valida(self._config.grabar_desde):
+            raise EscrituraBloqueada(f"{accion} bloqueado: falta la fecha y hora del pase a producción "
+                                     "(CONTRASENAS_STOD_GRABAR_DESDE) o no es válida.")
         try:
             conn = self._conectar(self._cadena(), self._config.timeout)
         except Exception as exc:
-            raise EscrituraBloqueada("No se pudo conectar a STOD de pruebas.") from exc
+            raise EscrituraBloqueada(f"No se pudo conectar a {self._config.nombre}.") from exc
         conn.autocommit = False
         cur = conn.cursor()
         cur.execute("SELECT @@SERVERNAME, DB_NAME()")
         servidor, base = cur.fetchone()
-        if (str(servidor).upper(), str(base).upper()) != CONEXION_PRUEBAS:
+        if (str(servidor).upper(), str(base).upper()) != esperada:
             conn.close()
-            raise EscrituraBloqueada(f"{accion} bloqueado: la conexión no es la base de STOD de pruebas.")
+            raise EscrituraBloqueada(f"{accion} bloqueado: la conexión no es la base de {self._config.nombre}.")
         return conn, cur
 
     @staticmethod
