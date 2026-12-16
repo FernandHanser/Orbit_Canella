@@ -14,7 +14,7 @@ from app.core.logs import get_logger
 from app.core.permisos import solo_quien_administra
 from app.extensions import db
 
-from . import consulta, reglas, views
+from . import configuracion, consulta, reglas, views
 from .models import Autorizador, DepartamentoGerente, PersonaExcluida, Solicitud
 from .views import bp
 
@@ -44,8 +44,14 @@ def _despues_de_guardar(stod) -> None:
     if actualizadas:
         log.info("Gerente asignado a solicitudes pendientes", extra={"evento": "contrasenas.gerente.asignado_a_pendientes",
                                                                      "datos": {"solicitudes": actualizadas}})
+        try:
+            automatica = configuracion.leer_robot().emision_automatica
+        except configuracion.ConfiguracionIncompleta:
+            automatica = False
         flash("Solicitudes pendientes que esperaban gerente y ya lo tienen: "
-              + ", ".join(f"#{i}" for i in actualizadas) + ".", "success")
+              + ", ".join(f"#{i}" for i in actualizadas) + "."
+              + (" Las que no tengan otras alertas se crearán solas en el próximo minuto; las demás quedan para Aceptar."
+                 if automatica else ""), "success")
 
 
 @bp.route("/autorizadores")
