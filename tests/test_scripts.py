@@ -82,6 +82,12 @@ def test_env_del_despliegue_no_lleva_secretos():
             assert re.fullmatch(r"\$\{\w+\}", valor), f"{clave} en despliegue.psd1 debe ser una referencia ${{...}}, no un valor"
 
 
+def test_el_despliegue_no_elige_el_stod_de_contrasenas():
+    """Env se aplica en cada push: si fijara el servidor de STOD, un despliegue pasaría las contraseñas de pruebas a
+    producción (o de vuelta) sin que nadie lo decida. Lo decide el .env del servidor."""
+    assert not re.search(r"^\s*CONTRASENAS_STOD_SERVIDOR\s*=", CONFIG, re.MULTILINE)
+
+
 def test_actualizar_aplica_env_en_cada_despliegue():
     script = (RAIZ / "scripts" / "actualizar.ps1").read_text(encoding="utf-8-sig")
     assert "function Update-Env" in script and "Update-Env $P" in script

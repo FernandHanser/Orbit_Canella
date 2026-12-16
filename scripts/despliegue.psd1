@@ -39,10 +39,11 @@
         CORREO_SMTP_CONTRASENA = '${EXPEDIENTES_SMTP_CONTRASENA}'
         CORREO_REMITENTE      = '"ORBIT Canella <automatizacionescaja@canella.com.gt>"'
         HUB_URL_PUBLICA       = 'https://128.1.200.70:8443'
-        # Contrasenas: STOD de pruebas. Aceptar graba la contrasena (apagado quedaba solo VALIDADA en
-        # simulacion); el codigo no deja grabar en otro servidor. Usuario y contrasena van a mano en el
-        # .env del servidor (CONTRASENAS_STOD_USUARIO / _CONTRASENA): son secretos y este archivo se versiona.
-        CONTRASENAS_STOD_SERVIDOR = '128.1.200.70'
+        # Contrasenas: Aceptar graba la contrasena en STOD. El servidor (CONTRASENAS_STOD_SERVIDOR: 128.1.200.70
+        # pruebas, 128.1.200.180 produccion) no va aqui: lo decide el .env del servidor, para que un despliegue
+        # no cambie de STOD por si solo. El codigo solo deja grabar en esos dos, y en produccion solo con
+        # CONTRASENAS_STOD_GRABAR_DESDE. Usuario y contrasena van a mano en el .env del servidor
+        # (CONTRASENAS_STOD_USUARIO / _CONTRASENA): son secretos y este archivo se versiona.
         CONTRASENAS_STOD_BASE     = 'STOD_SAPBONE'
         CONTRASENAS_STOD_GRABAR   = '1'
     }
