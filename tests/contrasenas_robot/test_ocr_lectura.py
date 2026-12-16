@@ -905,3 +905,62 @@ class TestPdfQuePopplerNoAbre:
         xml = tmp_path / "7E0B6FE0.xml"
         xml.write_text("<dte/>")
         assert ocr._extract_pages_from_pdf(str(xml), []) == []
+
+
+class TestVincularPorMonto:
+    """Planes C y D: facturas que no dicen su OC se unen a la OC de su mismo total."""
+
+    def test_plan_c_factura_sin_oc_va_a_la_oc_de_su_monto(self):
+        facturas = [{"referencia": "F1", "total": "7,740.00", "orden_compra": "100", "vinculo": "global"}]
+        movidas = ocr.vincular_por_monto(facturas, {"100": 6582.09, "200": 7740.0})
+        assert facturas[0]["orden_compra"] == "200" and facturas[0]["vinculo"] == "monto"
+        assert [(f["referencia"], antes, despues) for f, antes, despues in movidas] == [("F1", "100", "200")]
+
+    def test_plan_c_no_mueve_la_factura_que_dice_su_oc(self):
+        facturas = [{"referencia": "F1", "total": "7,740.00", "orden_compra": "100", "vinculo": "documento"}]
+        assert ocr.vincular_por_monto(facturas, {"100": 7740.0, "200": 7740.0}) == []
+        assert facturas[0]["orden_compra"] == "100"
+
+    def test_plan_d_oc_excedida_suelta_la_factura_que_cuadra_con_otra_oc(self):
+        facturas = [{"referencia": "F1", "total": "500.00", "orden_compra": "100", "vinculo": "documento"},
+                    {"referencia": "F2", "total": "300.00", "orden_compra": "100", "vinculo": "documento"}]
+        ocr.vincular_por_monto(facturas, {"100": 500.0, "200": 300.0})
+        assert [f["orden_compra"] for f in facturas] == ["100", "200"]
+        assert "indica la OC 100" in facturas[1]["nota"]
+
+    def test_dos_oc_libres_con_el_mismo_total_no_se_adivina(self):
+        facturas = [{"referencia": "F1", "total": "6,582.09", "orden_compra": "100", "vinculo": "global"},
+                    {"referencia": "F2", "total": "300.00", "orden_compra": "100", "vinculo": "global"}]
+        ocr.vincular_por_monto(facturas, {"100": 6582.09, "200": 300.0, "201": 300.0})
+        assert [f["orden_compra"] for f in facturas] == ["100", "100"]
+
+
+class TestNumeroDteEnTabla:
+    """#7736 (Autoselect): «Serie / No. de DTE» en una fila y los valores debajo."""
+
+    TABLA = ("   AUTOSELECT, S.A.                         Serie                   No. de DTE\n"
+             "   www.autoselect.com.gt                 23EEA42D                       402148585\n"
+             "   Forma de Pago: CONTADO                       No. Interno:  24025445\n")
+    PLANO = "No. de DTE 23EEA42D Serie No. Interno: 24025445 ... 402148585 TOTAL 4,633.20"
+
+    def _pdf(self, monkeypatch, texto_por_columnas):
+        import pypdf
+        pagina = SimpleNamespace(extract_text=lambda extraction_mode=None: texto_por_columnas)
+        monkeypatch.setattr(pypdf, "PdfReader", lambda ruta: SimpleNamespace(pages=[pagina]))
+
+    def test_toma_el_numero_que_esta_debajo_de_su_etiqueta(self, monkeypatch):
+        self._pdf(monkeypatch, self.TABLA)
+        assert ocr._numero_dte_de_tabla("f.pdf", 0, self.PLANO) == " Serie: 23EEA42D Número de DTE: 402148585"
+
+    def test_con_las_columnas_al_reves_tambien(self, monkeypatch):
+        self._pdf(monkeypatch, "        No. de DTE        Serie\n        402148585      23EEA42D\n")
+        assert ocr._numero_dte_de_tabla("f.pdf", 0, self.PLANO) == " Serie: 23EEA42D Número de DTE: 402148585"
+
+    def test_si_el_numero_ya_esta_junto_a_su_etiqueta_no_se_lee_otra_vez(self, monkeypatch):
+        self._pdf(monkeypatch, self.TABLA)
+        assert ocr._numero_dte_de_tabla("f.pdf", 0, "Serie: 7D41F188 Número de DTE: 3873195927") == ""
+
+    def test_debajo_no_hay_serie_ni_numero(self, monkeypatch):
+        self._pdf(monkeypatch, "  Serie    No. de DTE\n  Fecha    Página 1 de 1\n")
+        assert ocr._numero_dte_de_tabla("f.pdf", 0, self.PLANO) == ""
+

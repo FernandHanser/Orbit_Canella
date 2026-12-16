@@ -535,7 +535,9 @@ def _avisos_del_registro(r, por_oc, metadata):
     avisos = []
     if r.get("duplicadas"):
         avisos.append(("duplicados", r["duplicadas"]))
-    if r.get("faltantes"):
+    if r.get("faltantes") and metadata.get("ImagenesAdjuntas"):
+        avisos.append(("documentos_en_imagen", [[nombre] for nombre in metadata["ImagenesAdjuntas"]]))
+    elif r.get("faltantes"):
         avisos.append(("documentos_incompletos", r["faltantes"]))
     if r.get("estado_final") == "DOCUMENTO_ILEGIBLE":
         avisos.append(("ilegible", [[d] for d in r.get("ilegibles") or []]))
@@ -807,6 +809,10 @@ def _procesar_un_correo(msg, buzon, stod, emitir=None) -> bool:
     
     # 2. Extraer datos con OCR
     metadata = extract_metadata_from_documents(rutas_pdfs)
+    # Imágenes adjuntas como archivo (no las pegadas en el cuerpo, que son logos y firmas): si falta la OC o la
+    # factura, suele ser ella y se le pide al proveedor en PDF
+    metadata["ImagenesAdjuntas"] = [a.get("name") for a in adjuntos if not a.get("isInline") and (
+        es_imagen(a.get("name")) or str(a.get("contentType", "")).lower().startswith("image/"))]
     if _es_de_otro_tramite(metadata, subject):
         log.info(f"📧 Ignorado: '{subject}' (sus PDF no traen ninguna OC ni factura: es de otro trámite)")
         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -1227,6 +1233,34 @@ def _renombrar_oc(metadata, leida, correcta):
                     x["orden_compra"] = correcta
 
 
+def _vincular_con_totales_de_sap(metadata):
+    """Con los totales de SAP se vuelven a unir por monto las facturas a sus OC (planes C y D del OCR), y sus hojas
+    pasan a esa OC para que el PDF vaya a la carpeta de su contraseña y al imprimir quede junto a su OC."""
+    from .ocr import vincular_por_monto
+    for fac, anterior, nueva in vincular_por_monto(metadata.get("FacturasIndividuales") or [], metadata["OCTotales"]):
+        log.info(f"Factura {fac['referencia']}: pasa de la OC {anterior} a la {nueva} con el total de SAP")
+        _mover_hojas_de_factura(metadata.get("PaginasPorOC") or {}, fac["referencia"], anterior, nueva)
+
+
+def _mover_hojas_de_factura(paginas_por_oc, referencia, anterior, nueva):
+    """Las hojas de la factura, con las hojas sin número que la siguen en su mismo PDF (su continuación)."""
+    hojas = paginas_por_oc.get(anterior) or []
+    mover = []
+    for hoja in [h for h in hojas if str(h.get("ref") or "") == str(referencia)]:
+        mover.append(hoja)
+        idx = hoja["idx"] + 1
+        while (sigue := next((h for h in hojas if h["pdf"] == hoja["pdf"] and h["idx"] == idx), None)) \
+                and not sigue.get("ref") and sigue.get("tipo") != "OC":
+            mover.append(sigue)
+            idx += 1
+    if not mover:
+        return
+    paginas_por_oc[anterior] = [h for h in hojas if not any(h is m for m in mover)]
+    if not paginas_por_oc[anterior]:
+        del paginas_por_oc[anterior]
+    paginas_por_oc.setdefault(nueva, []).extend(mover)
+
+
 def _completar_con_sap(metadata, stod_db):
     """Con el número de cada OC, toma de SAP quién la realizó y su total (solo lectura). El OCR de una OC
     escaneada puede mezclar en "OC realizada por" las anotaciones a mano de la hoja (y separar en varias
@@ -1269,6 +1303,7 @@ def _completar_con_sap(metadata, stod_db):
     posibles = metadata.setdefault("GerentesPosiblesPorOC", {})
     totales = metadata.setdefault("OCTotales", {})
     proveedores = metadata.setdefault("ProveedorPorOC", {})
+    total_corregido = False
     for oc, d in datos.items():
         proveedores[oc] = {"nit": d.get("nit_proveedor"), "nombre": d.get("proveedor")}
         if d["realizada_por"] and d["realizada_por"] != realizados.get(oc):
@@ -1288,9 +1323,13 @@ def _completar_con_sap(metadata, stod_db):
         if d["total"] > 0 and oc in totales and abs(float(totales[oc] or 0) - d["total"]) > 0.01:
             log.info(f"OC {oc}: total {d['total']:,.2f} según SAP (OCR: {totales[oc]})")
             totales[oc] = d["total"]
+            total_corregido = True
         elif d["total"] > 0 and oc not in totales and oc in sin_total:
             log.info(f"OC {oc}: total {d['total']:,.2f} según SAP (no se pudo leer en la OC)")
             totales[oc] = d["total"]
+            total_corregido = True
+    if total_corregido:
+        _vincular_con_totales_de_sap(metadata)
     faltantes = ocs - set(datos)
     if faltantes:
         log.info(f"OC no encontradas en SAP (se usa el OCR): {', '.join(sorted(faltantes))}")

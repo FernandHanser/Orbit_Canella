@@ -313,3 +313,16 @@ _NADA = {"PaginasPorOC": {None: [{"tipo": "UNK"}]}}
 def test_es_de_otro_tramite(metadata, asunto, otro):
     base = {"OrdenCompra": "OC_DESCONOCIDA", "FacturaReferencia": "FACTURA_DESCONOCIDA"}
     assert correo._es_de_otro_tramite({**base, **metadata}, asunto) is otro
+
+
+def test_solo_cuentan_las_imagenes_adjuntas_no_los_logos_pegados(robot, monkeypatch):
+    # #7735: la OC de Galma venía adjunta en PNG; los logos de firma vienen pegados en el cuerpo (isInline)
+    vistas = []
+    original = correo._avisos_del_registro
+    monkeypatch.setattr(correo, "_avisos_del_registro",
+                        lambda r, por_oc, md: vistas.append(md.get("ImagenesAdjuntas")) or original(r, por_oc, md))
+    logo = dict(_adjunto("image001.png", tipo="image/png"), isInline=True)
+    robot.buzon = BuzonFalso([_mensaje(1)], {"ID-1": [_adjunto("OC-1.pdf"), logo,
+                                                      _adjunto("ORDENDECOMPRA.png", tipo="image/png")]})
+    _correr()
+    assert vistas == [["ORDENDECOMPRA.png"]]

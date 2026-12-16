@@ -61,7 +61,7 @@ Todo lo demás está listo o se hace el mismo día del pase (§4).
 | PDF de Crystal (contraseña y reporte por gerente) | Funcionando contra STOD de pruebas |
 | Despliegue automático de `dev` al 70 | Funcionando (GitHub Actions) |
 | Robot que no queda trabado | Hecho el 13/12: si Windows corta una corrida, la siguiente vuelta la libera al momento en vez de esperar 2 horas (`app/core/candados.py`, [EJECUCIONES.md](EJECUCIONES.md#ejecuciones-interrumpidas)) |
-| Avisos al proveedor (11 casos) y correo de la contraseña | Hechos y probados (117 pruebas): documentos_incompletos, duplicados, monto, facturas_repetidas, documentos_pendientes, nit, ilegible, falta_factura, oc_en_cero, oc_pagada, oc_otro_proveedor. Apagados hasta la orden |
+| Avisos al proveedor (12 casos) y correo de la contraseña | Hechos y probados: documentos_incompletos, duplicados, monto, facturas_repetidas, documentos_pendientes, nit, ilegible, falta_factura, oc_en_cero, oc_pagada, oc_otro_proveedor y documentos_en_imagen (16/12/2026). Apagados hasta la orden |
 | Firma y copias de los correos | Salen del `.env` (`CONTRASENAS_AVISOS_CONTACTO_*`, `CONTRASENAS_CONTRASENA_COPIAS_*`) |
 
 ## 2. Deshabilitado a propósito (interruptores)
@@ -244,7 +244,7 @@ CONTRASENAS_CORREO_MARCAR_LEIDOS=0     # por decidir
 CONTRASENAS_CORREO_MOVER_GENERADOS=1   # decidido: «Contraseñas generadas» se usa desde producción
 CONTRASENAS_NOTIFICACIONES_MODO=prueba
 CONTRASENAS_NOTIFICACIONES_CORREO_PRUEBA=   # E7
-CONTRASENAS_AVISOS_PROVEEDOR=duplicados,documentos_incompletos,monto,facturas_repetidas,documentos_pendientes,nit,ilegible,falta_factura,oc_en_cero,oc_pagada,oc_otro_proveedor
+CONTRASENAS_AVISOS_PROVEEDOR=duplicados,documentos_incompletos,monto,facturas_repetidas,documentos_pendientes,nit,ilegible,falta_factura,oc_en_cero,oc_pagada,oc_otro_proveedor,documentos_en_imagen
 CONTRASENAS_ENVIAR_CONTRASENA_PROVEEDOR=1
 CONTRASENAS_CONTRASENA_COPIAS_CANELLA=      # las 2 copias fijas de CPRO_ObtenerCorreoProveedor (STOD producción)
 CONTRASENAS_CONTRASENA_COPIAS_OTRAS_EMPRESAS=   # E7
