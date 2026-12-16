@@ -79,6 +79,7 @@ def test_avisos_al_proveedor_no_se_envian(monkeypatch, activos, destinatario):
     ("ilegible", [["1634_001.pdf (página 2)"]], "1634_001.pdf"),
     ("falta_factura", [["18000675", "13,990.00"]], "18000675"),
     ("oc_otro_proveedor", [["44022444", "COMITE FESTIVAL DE LAS FLORES", "10495226-1"]], "FESTIVAL"),
+    ("documentos_en_imagen", [["ORDENDECOMPRACANELLA20261216_10461705.png"]], "deben enviarse en PDF"),
 ])
 def test_avisos_por_motivo(app, tipo, filas, texto):
     from app.modulos.contrasenas.robot.avisos import AVISOS, aviso_proveedor
@@ -180,3 +181,14 @@ def test_aviso_oc_pagada_es_informativo(app):
 
 
 # --- Candados de servidor de las tres operaciones que escriben en STOD -----------------------------------------
+
+
+@pytest.mark.parametrize("imagenes, esperado", [
+    (["ORDENDECOMPRACANELLA20261216_10461705.png"], ("documentos_en_imagen", [["ORDENDECOMPRACANELLA20261216_10461705.png"]])),
+    ([], ("documentos_incompletos", ["Orden de Compra"])),
+])
+def test_falta_la_oc_y_vino_una_imagen_adjunta_se_pide_en_pdf(imagenes, esperado):
+    # #7735 (Galma): la OC venía en PNG; decirle «falta la orden de compra» lo confunde porque sí la mandó
+    from app.modulos.contrasenas.robot.correo import _avisos_del_registro
+    registro = {"estado": "Rechazada", "ocs": ["OC_DESCONOCIDA"], "faltantes": ["Orden de Compra"]}
+    assert _avisos_del_registro(registro, {}, {"ImagenesAdjuntas": imagenes}) == [esperado]

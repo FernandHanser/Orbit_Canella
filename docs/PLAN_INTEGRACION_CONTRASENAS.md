@@ -42,6 +42,10 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    Si Poppler no puede abrir un PDF escaneado, se reintenta y luego las hojas se dibujan con pdfium. Si nada lo
    abre, el correo no se procesa a medias: se reintenta en la siguiente corrida. El 10/12/2026 el correo de Compro
    pasó con 4 de sus 16 facturas por este error.
+   Desde el 16/12/2026 hay un caso más:
+   - **Serie y número en tabla.** Si la factura trae la serie y el número en una tabla («Serie | No. de DTE» en una
+     fila y los valores debajo), se lee la hoja respetando las columnas, y solo cuando el número no está junto a su
+     etiqueta. Caso #7736, Autoselect: el número 402148585 se perdía y el correo salía «falta la factura».
 3. **Consulta STOD y SAP** (servidores vinculados), solo con `SELECT`. Valida el proveedor, la
    condición de pago, los anticipos y si las facturas ya tienen contraseña.
    - Si la factura tiene una contraseña vigente del mismo proveedor, se bloquea.
@@ -60,6 +64,11 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
        proveedor.
      - Justo antes de grabar, con Aceptar o con la emisión automática, se vuelve a comprobar en SAP que cada OC
        exista, esté vigente y sea del proveedor.
+   - **El total de cada OC también lo da SAP.** Las facturas que no dicen su OC se unen a la OC de su mismo
+     total. Si SAP corrige el total que leyó el OCR, esas facturas se vuelven a unir con el total de SAP. Sus hojas
+     pasan con ellas, para que el PDF vaya a la carpeta de su contraseña. Una factura solo se mueve si su monto
+     coincide exacto con una sola OC sin factura (16/12/2026; #7732: el OCR leyó 6.41 en una OC de Q6,418.92, su
+     factura quedó en otra OC y el correo salió rechazado por sobremonto y por una OC sin factura).
 4. **Concilia cada OC** contra sus facturas (completa, parcial, sobremonto o duplicada) y arma
    una **contraseña propuesta** por gerente, moneda y proveedor, con sus alertas.
 5. **Archiva** los documentos en la carpeta de red, en el árbol de empresa, fecha, NIT,
@@ -107,6 +116,10 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    propios (`bin/crystal_pdf`).
 9. **Correos al proveedor:** avisos de rechazo y el correo de la contraseña. Están construidos y
    **apagados**.
+   - **Documentos en imagen (16/12/2026):** si falta la OC o la factura y el correo trae una imagen **adjunta como
+     archivo**, el aviso es «Los documentos deben enviarse en PDF», con el nombre de la imagen, en lugar de «falta la
+     orden de compra». Las imágenes pegadas en el cuerpo (logos y firmas) no cuentan. Caso #7735, Galma: mandó la
+     OC en PNG y el aviso le habría dicho que no la mandó.
    - **Texto del correo de la contraseña (15/12/2026):** se pide a STOD en cada envío,
      `UTILS.dbo.usp_GetEmailBody('ContrasenaProveedor')`, por el servidor vinculado de STOD que apunta a
      `CONTRASENAS_STOD_SERVIDOR_UTILS` (128.1.200.167; en producción se llama `SAP_CANELLA` y en pruebas
@@ -368,7 +381,7 @@ pruebas; producción exige cambios de `.env` **y**, donde se indica, de código.
 | **SAP Business One** | Ninguna: se lee por los servidores vinculados de STOD (`CPRO_Empresa`) | SAP de producción, solo lectura | El que diga `CPRO_Empresa` del .180 | Confirmar que apunte a los mismos SAP | TI/DBA |
 | **Buzón** | `CONTRASENAS_OWA_SERVIDOR`, `_USUARIO`, `_CONTRASENA`, `_CORREO` | Buzón real de Tesorería, solo lectura | El oficial de proveedores (pendiente) o el mismo | Definir el buzón | TI y Tesorería |
 | **Lectura del buzón** | `CONTRASENAS_CORREO_DESDE`, `_MOVER_GENERADOS`, `_CARPETA_GENERADOS`, `_MARCAR_LEIDOS` | Desde 05/11/2026 08:12; mover y marcar apagados | Fecha de salida; mover y marcar por decidir | Fecha de salida y si se mueve o marca en el buzón | Tesorería |
-| **Correos hacia afuera** | `CONTRASENAS_NOTIFICACIONES_MODO`, `_CORREO_PRUEBA`, `AVISOS_PROVEEDOR`, `ENVIAR_CONTRASENA_PROVEEDOR`, `AVISOS_MAX_POR_DIA` | Ausente = `log`; nada sale | `prueba` primero, luego `produccion` | Dirección de desvío (no existe en pruebas), qué avisos de los 11 se encienden y si se envía la contraseña | Tesorería |
+| **Correos hacia afuera** | `CONTRASENAS_NOTIFICACIONES_MODO`, `_CORREO_PRUEBA`, `AVISOS_PROVEEDOR`, `ENVIAR_CONTRASENA_PROVEEDOR`, `AVISOS_MAX_POR_DIA` | Ausente = `log`; nada sale | `prueba` primero, luego `produccion` | Dirección de desvío (no existe en pruebas), qué avisos de los 12 se encienden y si se envía la contraseña | Tesorería |
 | **SMTP** | `CONTRASENAS_CORREO_SMTP_SERVIDOR`, `_REMITENTE`, `_ENVIO_MEDIO`, `CONTRASENA_REMITENTE`, `_COPIAS_CANELLA`, `_COPIAS_OTRAS_EMPRESAS` | `srv-ex2010`, remitente de STOD (sin uso por `log`) | Los mismos | Permitir el envío desde el servidor de ORBIT y confirmar remitente y copias | TI y Tesorería |
 | **Carpeta de documentos** | `CONTRASENAS_CARPETA` (en ORBIT no existe `STORAGE_PRODUCCION_ACTIVA`: se cambia la ruta) | En el .70 `E:\AUTOMATIZACION_CONTRASEÑAS`; en la PC `\\128.1.200.70\AUTOMATIZACION_CONTRASEÑAS` (la misma carpeta) | `E:\contabilidad\AUTOMATIZACION_CONTRASEÑAS` en el .70 (decisión del 13/12) | Ninguno. Cada solicitud guarda la ruta del equipo donde corrió el robot; si en otro equipo esa ruta no existe, el panel busca el mismo trámite (desde `Aceptadas\` o `Rechazadas\`) dentro del `CONTRASENAS_CARPETA` de ese equipo (`documentos.ubicar_carpeta`, 14/12/2026). Para ver desde la PC los documentos de producción, su `CONTRASENAS_CARPETA` debe apuntar a `\\128.1.200.70\AUTOMATIZACION_CONTRASEÑAS2` | — |
 | **Emisión automática** | `CONTRASENAS_EMISION_AUTOMATICA`, `_MAX_POR_DIA` | `1`, sin límite por día (vacío o `0`) | El prototipo la dejaba apagada | Decidido: se enciende con el pase y sin límite (15/12/2026) | Tesorería |

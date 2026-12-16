@@ -110,6 +110,18 @@ AVISOS = {
                   "Si debe escanear, hágalo a 200 ppp o más, con la hoja derecha y completa.",
                   "Envíe todos los documentos nuevamente en un solo correo."],
     },
+    # Falta la OC o la factura y el correo trae una imagen adjunta (#7735, Galma: la OC venía en PNG): el robot solo lee
+    # PDF, así que en lugar de «falta la orden de compra» se le dice que la envíe en PDF
+    "documentos_en_imagen": {
+        "titulo": "Los documentos deben enviarse en PDF",
+        "motivo": "Recibimos documentos como imagen (foto o captura de pantalla). La orden de compra y la factura "
+                  "deben enviarse en PDF.",
+        "titulo_detalle": "Archivos recibidos como imagen:",
+        "columnas": ["Archivo"],
+        "pasos": ["Envíe la orden de compra de Canella en PDF, no como foto ni captura de pantalla.",
+                  "Envíe la factura electrónica (FEL) en PDF, a nombre de Canella, S.A. (NIT 32561-9).",
+                  "Envíe todos los documentos nuevamente en un solo correo."],
+    },
     "falta_factura": {
         "titulo": "Falta la factura de una orden de compra",
         "motivo": "Su correo incluye órdenes de compra a las que no les encontramos su factura.",

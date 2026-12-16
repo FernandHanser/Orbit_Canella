@@ -297,6 +297,41 @@ def _sin_glifos_ilegibles(texto: str | None) -> str | None:
     return "".join(c for c in texto if c in "\n\r\t" or unicodedata.category(c) not in ("Co", "Cc"))
 
 
+_RE_ETIQUETA_DTE = r'N(?:o\.?|[uú]mero)\s*(?:de\s+)?DTE'
+
+
+def _numero_dte_de_tabla(pdf_path: str, idx: int, texto: str) -> str:
+    """« Serie: X Número de DTE: N» si la factura trae su serie y su número en una tabla, con las etiquetas en una fila
+    y los valores debajo (#7736, Autoselect: «Serie   No. de DTE» / «23EEA42D   402148585»). En el texto normal del
+    PDF las columnas salen desordenadas y el número queda lejos de su etiqueta; se lee la hoja respetando las
+    columnas (pypdf; PyPDF2 no sabe) y se toma el valor que está debajo de cada etiqueta. Vacío si el número ya está
+    junto a su etiqueta."""
+    if not re.search(_RE_ETIQUETA_DTE, texto, re.IGNORECASE) or \
+            re.search(_RE_ETIQUETA_DTE + r'\s*[:.]?\s*[0-9]{5,}', texto, re.IGNORECASE):
+        return ""
+    try:
+        from pypdf import PdfReader
+        lineas = PdfReader(pdf_path).pages[idx].extract_text(extraction_mode="layout").splitlines()
+    except Exception as e:
+        log.warning(f"Página {idx + 1}: no se pudo leer por columnas: {e}")
+        return ""
+    for i, linea in enumerate(lineas):
+        m_dte = re.search(_RE_ETIQUETA_DTE, linea, re.IGNORECASE)
+        m_serie = re.search(r'\bSerie\b', linea, re.IGNORECASE)
+        valores = next((l for l in lineas[i + 1:i + 3] if l.strip()), "")
+        if not (m_dte and m_serie and valores):
+            continue
+        celdas = [(m.start() + len(m.group()) / 2, m.group()) for m in re.finditer(r'\S+', valores)]
+
+        def debajo(etiqueta):
+            centro = etiqueta.start() + len(etiqueta.group()) / 2
+            return min(celdas, key=lambda c: abs(c[0] - centro))[1]
+        serie, numero = debajo(m_serie), debajo(m_dte)
+        if re.fullmatch(r'[0-9A-F]{8}', serie, re.IGNORECASE) and re.fullmatch(r'[0-9]{5,20}', numero):
+            return f" Serie: {serie} Número de DTE: {numero}"
+    return ""
+
+
 def _extract_pages_from_pdf(pdf_path: str, ilegibles: list | None = None) -> list:
     """
     Intenta extraer el texto digitalmente primero (1 milisegundo por página).
@@ -328,7 +363,7 @@ def _extract_pages_from_pdf(pdf_path: str, ilegibles: list | None = None) -> lis
             
             # Si el texto digital es válido y abundante, lo usamos al instante.
             if len(text_limpio) > 100:
-                pages_text.append(text_limpio)
+                pages_text.append(text_limpio + _numero_dte_de_tabla(pdf_path, i, text_limpio))
                 log.info(f"Página {i+1} leída digitalmente en milisegundos.")
             else:
                 # PLAN DE RESPALDO: La página no tiene texto digital (es una imagen)
@@ -1086,6 +1121,64 @@ def _classify_page(text: str) -> str:
         
     return 'UNKNOWN'
 
+def vincular_por_monto(facturas, totales, al_mover=None) -> list:
+    """Planes C y D: unen por monto las facturas a sus OC. Devuelve ``[(factura, oc_anterior, oc_nueva)]``.
+
+    Se usa al leer los documentos y otra vez cuando SAP corrige el total de una OC: si el OCR leyó mal ese total
+    (#7732: 6.41 por 6,418.92), la factura de esa OC no tenía con qué unirse y quedaba en otra OC del correo,
+    que salía con sobremonto mientras la suya salía sin factura."""
+    movidas = []
+
+    def _monto(texto):
+        try:
+            return float(str(texto).replace(',', ''))
+        except ValueError:
+            return 0.0
+
+    def _mover(fac, destino):
+        movidas.append((fac, fac["orden_compra"], destino))
+        fac["orden_compra"] = destino
+        fac["vinculo"] = "monto"
+        if al_mover:
+            al_mover(fac, destino)
+
+    # PLAN C: una factura que no dice su OC (ni la trae en su mismo PDF) va a la OC de su mismo total, prefiriendo
+    # la que no tiene factura. Ej.: la factura viene en un PDF aparte y la OC en otro PDF sin factura.
+    for fac in list(facturas):
+        if not (fac.get("vinculo") in ("global", "monto") or fac["orden_compra"] not in totales):
+            continue
+        monto_fac = _monto(fac["total"])
+        ocs_con_factura = {f["orden_compra"] for f in facturas if f is not fac}
+        candidatas = [oc for oc, tot in totales.items() if abs(tot - monto_fac) <= 0.05]
+        sin_factura = [oc for oc in candidatas if oc not in ocs_con_factura]
+        elegida = sin_factura[0] if len(sin_factura) == 1 else (candidatas[0] if len(candidatas) == 1 else None)
+        if elegida and elegida != fac["orden_compra"]:
+            log.info(f"  🔗 Plan C: Factura {fac['referencia']} (Q{fac['total']}) vinculada a OC {elegida} por coincidencia de monto")
+            _mover(fac, elegida)
+
+    # PLAN D: si una OC queda EXCEDIDA y una de sus facturas coincide exacto con el total de otra OC sin factura, la
+    # factura pasa a esa OC (siempre que la primera deje de estar excedida). Cubre facturas en las que el proveedor
+    # escribió la OC equivocada; queda una nota para que se revise en el panel.
+    for oc in list(totales):
+        total_oc = totales[oc]
+        facs_oc = sorted((f for f in facturas if f["orden_compra"] == oc), key=lambda f: -_monto(f["total"]))
+        suma_oc = sum(_monto(f["total"]) for f in facs_oc)
+        for fac in facs_oc:
+            if suma_oc - total_oc <= 0.05:
+                break
+            monto_fac = _monto(fac["total"])
+            ocs_con_factura = {f["orden_compra"] for f in facturas}
+            libres = [o for o, t in totales.items() if o not in ocs_con_factura and abs(t - monto_fac) <= 0.05]
+            if len(libres) == 1 and (suma_oc - monto_fac) - total_oc <= 0.05:
+                destino = libres[0]
+                log.warning(f"  🔗 Plan D: la factura {fac['referencia']} indica OC {oc}, pero su monto Q{fac['total']} "
+                            f"coincide exacto con la OC {destino} (sin factura). Se asigna a la OC {destino}.")
+                fac["nota"] = f"La factura {fac['referencia']} indica la OC {oc}; se asignó a esta OC porque su monto coincide exacto."
+                _mover(fac, destino)
+                suma_oc -= monto_fac
+    return movidas
+
+
 def extract_metadata_from_documents(pdf_paths: list) -> dict:
     """
     Recibe una lista de rutas de PDFs adjuntos de un correo.
@@ -1694,56 +1787,17 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
             log.info(f"  Factura {fac['referencia']}: se usa el TOTAL EN LETRAS Q{letras:,.2f} (en números se leyó Q{fac['total']})")
             fac["total"] = f"{letras:,.2f}"
 
-    # PLAN C: facturas sin vínculo claro (ni número de OC, ni OC en su mismo PDF) se asignan a
-    # la OC cuyo total coincide con el de la factura, prefiriendo OCs que no tienen factura.
-    # Ej.: la factura viene en un PDF aparte y la OC en otro PDF sin factura.
     def _monto(texto):
         try:
             return float(str(texto).replace(',', ''))
         except ValueError:
             return 0.0
-    for entrada in entradas_a_buscar:
-        fac = entrada.get("factura")
-        if not fac or not (entrada.get("vinculo_debil") or fac["orden_compra"] not in oc_totales_finales):
-            continue
-        monto_fac = _monto(fac["total"])
-        ocs_con_factura = {f["orden_compra"] for f in facturas_individuales if f is not fac}
-        candidatas = [oc for oc, tot in oc_totales_finales.items() if abs(tot - monto_fac) <= 0.05]
-        sin_factura = [oc for oc in candidatas if oc not in ocs_con_factura]
-        elegida = sin_factura[0] if len(sin_factura) == 1 else (candidatas[0] if len(candidatas) == 1 else None)
-        if elegida and elegida != fac["orden_compra"]:
-            log.info(f"  🔗 Plan C: Factura {fac['referencia']} (Q{fac['total']}) vinculada a OC {elegida} por coincidencia de monto")
-            fac["orden_compra"] = elegida
-            fac["vinculo"] = "monto"
-            entrada["oc"] = elegida
 
-    # PLAN D: corrección por monto. Si una OC queda EXCEDIDA y una de sus facturas coincide
-    # exacto con el total de otra OC que no tiene factura, la factura se mueve a esa OC (siempre
-    # que al quitarla la primera deje de estar excedida). Cubre facturas en las que el proveedor
-    # escribió la OC equivocada. Queda una nota para que se revise en el panel.
-    def _entrada_de(fac):
-        return next((e for e in entradas_a_buscar if e.get("factura") is fac), None)
-    for oc in list(oc_totales_finales):
-        total_oc = oc_totales_finales[oc]
-        facs_oc = sorted((f for f in facturas_individuales if f["orden_compra"] == oc), key=lambda f: -_monto(f["total"]))
-        suma_oc = sum(_monto(f["total"]) for f in facs_oc)
-        for fac in facs_oc:
-            if suma_oc - total_oc <= 0.05:
-                break
-            monto_fac = _monto(fac["total"])
-            ocs_con_factura = {f["orden_compra"] for f in facturas_individuales}
-            libres = [o for o, t in oc_totales_finales.items() if o not in ocs_con_factura and abs(t - monto_fac) <= 0.05]
-            if len(libres) == 1 and (suma_oc - monto_fac) - total_oc <= 0.05:
-                destino = libres[0]
-                log.warning(f"  🔗 Plan D: la factura {fac['referencia']} indica OC {oc}, pero su monto Q{fac['total']} "
-                            f"coincide exacto con la OC {destino} (sin factura). Se asigna a la OC {destino}.")
-                fac["nota"] = f"La factura {fac['referencia']} indica la OC {oc}; se asignó a esta OC porque su monto coincide exacto."
-                fac["orden_compra"] = destino
-                fac["vinculo"] = "monto"
-                entrada_fac = _entrada_de(fac)
-                if entrada_fac:
-                    entrada_fac["oc"] = destino
-                suma_oc -= monto_fac
+    def _hoja_a_su_oc(fac, destino):
+        entrada = next((e for e in entradas_a_buscar if e.get("factura") is fac), None)
+        if entrada:
+            entrada["oc"] = destino
+    vincular_por_monto(facturas_individuales, oc_totales_finales, _hoja_a_su_oc)
 
     # TOTAL de OC dudoso (TOTAL leído ≠ Subtotal+IVA): gana el candidato que cuadra con sus facturas
     for oc, candidatos in oc_candidatos.items():

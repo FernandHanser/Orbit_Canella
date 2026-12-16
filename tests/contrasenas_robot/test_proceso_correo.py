@@ -395,6 +395,39 @@ class TestCompletarConSap:
         _completar_con_sap(metadata, self._stod({"26013792": 0.0}))
         assert metadata["OCTotales"] == {} and "26013792" in metadata["OCsEnCero"]
 
+    @staticmethod
+    def _correo_gruas(totales_ocr):
+        """#7732: OC escaneadas y cada factura en su propio PDF, sin decir su OC: todas quedan en la primera OC."""
+        hoja = lambda pdf, idx, tipo, ref=None: {"pdf": pdf, "idx": idx, "tipo": tipo, "ref": ref}
+        return {"Empresa": "CANELLA SOCIEDAD ANONIMA", "OrdenCompra": "23002685", "OCTotales": dict(totales_ocr),
+                "FacturasIndividuales": [
+                    {"referencia": "705907202", "total": "6,582.09", "orden_compra": "23002685", "vinculo": "global"},
+                    {"referencia": "553074876", "total": "6,418.92", "orden_compra": "23002685", "vinculo": "global"}],
+                "PaginasPorOC": {
+                    "23002685": [hoja("oc685.pdf", 0, "OC"), hoja("oc685.pdf", 1, "UNK"),
+                                 hoja("fac705.pdf", 0, "FAC", "705907202"), hoja("fac553.pdf", 0, "FAC", "553074876"),
+                                 hoja("fac553.pdf", 1, "UNK")],
+                    "23002692": [hoja("oc692.pdf", 0, "OC"), hoja("oc692.pdf", 1, "UNK")]}}
+
+    def test_total_mal_leido_corregido_por_sap_lleva_la_factura_a_su_oc(self, bd):
+        # El OCR leyó 6.41 en la OC 23002692 (es 6,418.92): su factura quedó en la 23002685, que salía con
+        # sobremonto, y la 23002692 sin factura
+        from app.modulos.contrasenas.robot.correo import _completar_con_sap
+        metadata = self._correo_gruas({"23002685": 6582.09, "23002692": 6.41})
+        _completar_con_sap(metadata, self._stod({"23002685": 6582.09, "23002692": 6418.92}))
+        assert {f["referencia"]: f["orden_compra"] for f in metadata["FacturasIndividuales"]} == {
+            "705907202": "23002685", "553074876": "23002692"}
+        hojas = {oc: sorted((h["pdf"], h["idx"]) for h in hs) for oc, hs in metadata["PaginasPorOC"].items()}
+        assert hojas == {"23002685": [("fac705.pdf", 0), ("oc685.pdf", 0), ("oc685.pdf", 1)],
+                         "23002692": [("fac553.pdf", 0), ("fac553.pdf", 1), ("oc692.pdf", 0), ("oc692.pdf", 1)]}
+
+    def test_sin_total_corregido_por_sap_no_se_mueve_ninguna_factura(self, bd):
+        # Si SAP no cambia ningún total, lo que decidió el OCR queda igual
+        from app.modulos.contrasenas.robot.correo import _completar_con_sap
+        metadata = self._correo_gruas({"23002685": 6582.09, "23002692": 6.41})
+        _completar_con_sap(metadata, self._stod({"23002685": 6582.09, "23002692": 6.41}))
+        assert [f["orden_compra"] for f in metadata["FacturasIndividuales"]] == ["23002685", "23002685"]
+
 
 class TestSepararPorProveedor:
     """Caso 3: un correo con OC de varios proveedores (#289: Polaris, Perinola...) se separa por proveedor."""
