@@ -3,7 +3,9 @@
 * ``revisar_buzon``: procesa los correos nuevos del buzón de Tesorería (``flask tareas ejecutar contrasenas
   revisar_buzon``, cada minuto). Parámetro opcional ``lote`` (correos por corrida).
 * ``revisar_forma_pago``: vuelve a consultar en SAP la forma de pago de las solicitudes que la esperaban (cada
-  minuto, 30 segundos después de ``revisar_buzon``: el módulo corre una tarea a la vez y así no se cruzan).
+  minuto, 30 segundos después de ``revisar_buzon``: el módulo corre una tarea a la vez y así no se cruzan). En la
+  misma vuelta intenta crear las que recibieron su gerente desde Autorizadores: así no hace falta otra tarea
+  programada en el servidor.
 
 Con la emisión automática encendida, las dos crean en STOD de pruebas las contraseñas que califican.
 """
@@ -41,7 +43,9 @@ def revisar_buzon(ctx) -> dict:
 def revisar_forma_pago(ctx) -> dict:
     config = configuracion.leer_robot()
     stod = views.fuente_stod()
-    listos = correo.revisar_forma_de_pago_pendiente(stod, _emitir(stod, config))
-    if not listos:
+    emitir = _emitir(stod, config)
+    listos = correo.revisar_forma_de_pago_pendiente(stod, emitir)
+    con_gerente = emision.revisar_gerentes_asignados(emitir) if emitir else []
+    if not (listos or con_gerente):
         ctx.estado = "sin_cambios"
-    return {"con_forma_de_pago": listos}
+    return {"con_forma_de_pago": listos, "con_gerente_asignado": con_gerente}

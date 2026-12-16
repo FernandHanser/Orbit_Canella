@@ -252,7 +252,8 @@ def gerentes_stod(stod: FuenteStod) -> list[tuple[str, list[str]]]:
 
 def gerente_a_pendientes(stod: FuenteStod, mapeo) -> list[int]:
     """Solicitudes pendientes que esperaban gerente: si quien hizo la OC ya tiene un único gerente en
-    Autorizadores, se le deja como corrección, igual que si lo eligiera quien valida. No toca STOD.
+    Autorizadores, se le deja como corrección, igual que si lo eligiera quien valida, y queda en la cola del robot
+    (``emision_tras_gerente``), que la crea sola si no tiene otras alertas. No toca STOD.
     Devuelve los ids actualizados (sin commit)."""
     import json
     autorizadores: dict[int, list[dict]] = {}
@@ -280,7 +281,10 @@ def gerente_a_pendientes(stod: FuenteStod, mapeo) -> list[int]:
         if not codigo:
             continue
         correcciones["autorizador_codigo"] = str(codigo)
+        # De dónde salió el gerente: si después alguien lo cambia a mano, ya no coincide y se crea con Aceptar
+        correcciones["autorizador_de_autorizadores"] = str(codigo)
         validacion["correcciones"] = correcciones
+        validacion["emision_tras_gerente"] = "por_revisar"
         s.validacion = json.dumps(validacion, ensure_ascii=False, default=str)
         actualizadas.append(s.id)
     return actualizadas

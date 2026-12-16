@@ -92,6 +92,11 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    - **Proveedor sin correo en STOD** (15/12/2026): no se crea sola, porque la contraseña no le llegaría a nadie.
      Queda para Aceptar, y la lista muestra «Sin correo en STOD» debajo de la contraseña. Si lo registran en
      STOD, Recalcular la vuelve a evaluar.
+   - **Gerente asignado desde Autorizadores** (16/12/2026): cuando se registra en la pestaña Autorizadores a quien
+     hizo la OC, el panel le pone el gerente a sus solicitudes pendientes que lo esperaban. En la siguiente vuelta
+     de `revisar_forma_pago` (cada minuto) el robot intenta crear cada una **una sola vez**, con las mismas reglas
+     que un correo nuevo: si no tiene otras alertas, se crea sola; si tiene alguna, queda para Aceptar. Si quien
+     valida cambió algo después (otro gerente, facturas, fecha de cheque), se crea con Aceptar.
    - **Nunca dos contraseñas para la misma solicitud** (15/12/2026): el robot pasa la solicitud a GRABANDO solo si
      sigue PENDIENTE en la base, igual que Aceptar. Además, al grabar en STOD, las grabaciones de ORBIT de un mismo
      proveedor esperan su turno (`sp_getapplock`, hasta 30 s) y, con el turno, se vuelve a buscar cada factura en

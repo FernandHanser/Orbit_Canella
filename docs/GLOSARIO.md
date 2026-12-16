@@ -105,7 +105,7 @@ pendientes ([PLAN_INTEGRACION_CONTRASENAS.md](PLAN_INTEGRACION_CONTRASENAS.md)).
 | **Contraseña propuesta** | Encabezado (empresa, proveedor, gerente, moneda, fecha de cheque), facturas y alertas que armó el robot |
 | **Alerta** | Motivo para revisar: *Bloquea*, *Falta gerente*, *Revisar*, *Revisada* o *Información* |
 | **Estado de la contraseña** | Validar, Revisar y validar, Asignar gerente, Bloqueada (pendientes); Validada, Generada, Anulada, Rechazada, Esperando OC, Completada en otro |
-| **Emisión automática / manual** | Si el robot la habría grabado solo (sin alertas, condición de pago distinta de CONTADO u 8 días, números de factura comprobados y proveedor con correo en STOD) o con el botón Aceptar |
+| **Emisión automática / manual** | Si el robot la habría grabado solo (sin alertas, condición de pago distinta de CONTADO u 8 días, números de factura comprobados y proveedor con correo en STOD) o con el botón Aceptar. También se crea sola la que esperaba gerente y lo recibe desde la pestaña Autorizadores, si no tiene otras alertas |
 | **Gerente vigente** | El autorizador que tiene hoy la contraseña en STOD, aunque se haya cambiado después de grabarla |
 | **Correo mixto** | Correo con solicitudes aceptadas y rechazadas: no cuenta en ninguna tarjeta |
 

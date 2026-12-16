@@ -360,3 +360,106 @@ def test_en_stod_de_produccion_solo_se_emiten_correos_desde_el_pase(bd, encendid
     else:
         assert resultado.startswith("manual:") and "STOD de producción" in resultado
         assert r.estado_contrasena == "PENDIENTE" and stod.grabadas == []
+
+
+# ---------------------------------------------------------------- Gerente asignado desde Autorizadores
+
+class TestGerenteAsignado:
+    """Solicitudes que esperaban gerente: al registrarlo en Autorizadores, el robot las crea solas en su siguiente
+    vuelta si no tienen otras alertas, con las mismas reglas que un correo nuevo (16/12/2026)."""
+
+    def _sin_gerente(self, bd, condicion="30 dias", msg="GER-1"):
+        from app.modulos.contrasenas.robot.propuesta import armar_contrasena_propuesta
+        registro_oc = {"estado": "Aceptada", "ocs": ["42017333"], "autorizador": "COMPRAS - Julissa Gomez",
+                       "facturas": [{"referencia": "123456", "total": "1,120.00", "orden_compra": "42017333",
+                                     "moneda": "Q", "numero_verificado": True}]}
+        datos = {"nit": "5596357-9", "nombre": "DISTRIBUIDORA EJEMPLO, S.A.", "codigo_proveedor": "P000123",
+                 "forma_pago": "BI-TRANSF-GTQ", "fecha_cheque": "2026-12-11"}
+        p = armar_contrasena_propuesta(registro_oc, {"Empresa": "CANELLA, S.A."}, datos, StodGrabador())
+        p["encabezado"]["condiciones_ocs"] = [["42017333", condicion]]
+        p["encabezado"]["cuentas_ocs"] = [["42017333", ["1"]]]
+        assert not p["encabezado"]["autorizador_codigo"] and any(a["tipo"] == "autorizador" for a in p["alertas"])
+        r = Solicitud(msg_id=msg, remitente="p@x.com", asunto="F", recibido=datetime.now(), estado="Aceptada",
+                      propuesta=json.dumps(p), estado_contrasena="PENDIENTE", empresa="CANELLA, S.A.")
+        bd.session.add(r)
+        bd.session.commit()
+        return r
+
+    def _asignar(self, bd, stod):
+        from app.modulos.contrasenas import consulta
+        from app.modulos.contrasenas.models import Autorizador
+        bd.session.add(Autorizador(persona="Julissa Gomez", gerente="JUAN PEREZ - COMPRAS"))
+        actualizadas = consulta.gerente_a_pendientes(stod, Autorizador.query.all())
+        bd.session.commit()
+        return actualizadas
+
+    def test_al_asignar_el_gerente_el_robot_la_crea_sola(self, bd, encendida):
+        stod = StodGrabador()
+        r = self._sin_gerente(bd)
+        assert _emitir(r, stod).startswith("manual") and stod.grabadas == []
+        assert self._asignar(bd, stod) == [r.id]
+        assert emision.revisar_gerentes_asignados(lambda s: _emitir(s, stod)) == [r.id]
+        bd.session.refresh(r)
+        v = json.loads(r.validacion)
+        assert r.estado_contrasena == "GENERADA" and len(stod.grabadas) == 1
+        assert stod.grabadas[0]["p1"]["@Autorizador"] == 15
+        assert v["emision"] == "AUTOMATICA" and "gerente asignado en Autorizadores" in v["motivo_emision"]
+        assert v["emision_tras_gerente"] == "generada A-87999"
+        assert emision.revisar_gerentes_asignados(lambda s: _emitir(s, stod)) == []
+
+    def test_con_otra_alerta_queda_para_aceptar_y_no_se_reintenta(self, bd, encendida):
+        stod = StodGrabador()
+        r = self._sin_gerente(bd, condicion="CONTADO")
+        self._asignar(bd, stod)
+        assert emision.revisar_gerentes_asignados(lambda s: _emitir(s, stod)) == [r.id]
+        bd.session.refresh(r)
+        assert r.estado_contrasena == "PENDIENTE" and stod.grabadas == []
+        assert json.loads(r.validacion)["emision_tras_gerente"].startswith("manual")
+        assert emision.revisar_gerentes_asignados(lambda s: _emitir(s, stod)) == []
+
+    @pytest.mark.parametrize("cambio", [{"autorizador_codigo": "22"}, {"lineas_quitadas": ["123456"]},
+                                        {"fecha_cheque": "2026-12-18"}])
+    def test_si_quien_valida_cambio_algo_se_crea_con_aceptar(self, bd, encendida, cambio):
+        stod = StodGrabador()
+        r = self._sin_gerente(bd)
+        self._asignar(bd, stod)
+        v = json.loads(r.validacion)
+        v["correcciones"].update(cambio)
+        r.validacion = json.dumps(v)
+        bd.session.commit()
+        assert emision.revisar_gerentes_asignados(lambda s: _emitir(s, stod)) == [r.id]
+        assert r.estado_contrasena == "PENDIENTE" and stod.grabadas == []
+        assert json.loads(r.validacion)["emision_tras_gerente"].startswith("manual: tiene correcciones")
+
+    def test_si_alguien_ya_la_acepto_el_robot_no_la_toca(self, bd, encendida):
+        stod = StodGrabador()
+        r = self._sin_gerente(bd)
+        self._asignar(bd, stod)
+        r.estado_contrasena = "GENERADA"
+        bd.session.commit()
+        assert emision.revisar_gerentes_asignados(lambda s: _emitir(s, stod)) == [] and stod.grabadas == []
+
+    def test_la_tarea_de_cada_minuto_las_crea(self, bd, encendida, monkeypatch):
+        from app.modulos.contrasenas import tareas
+        stod = StodGrabador()
+        stod.obtener_condiciones_por_codigo = lambda codigo, empresa: {"exito": True, "forma_pago": ""}
+        r = self._sin_gerente(bd)
+        self._asignar(bd, stod)
+        encendida.stod = stod
+        monkeypatch.setattr(configuracion, "leer_robot", lambda: encendida.robot)
+        monkeypatch.setattr(views, "fuente_stod", lambda: stod)
+        ctx = SimpleNamespace(parametros={}, estado="exito")
+        assert tareas.revisar_forma_pago(ctx) == {"con_forma_de_pago": [], "con_gerente_asignado": [r.id]}
+        assert r.estado_contrasena == "GENERADA" and ctx.estado == "exito"
+        assert tareas.revisar_forma_pago(ctx) == {"con_forma_de_pago": [], "con_gerente_asignado": []}
+        assert ctx.estado == "sin_cambios"
+
+    def test_con_la_emision_apagada_la_tarea_no_las_toca(self, bd, encendida, monkeypatch):
+        from app.modulos.contrasenas import tareas
+        stod = StodGrabador()
+        r = self._sin_gerente(bd)
+        self._asignar(bd, stod)
+        monkeypatch.setattr(configuracion, "leer_robot", lambda: replace(encendida.robot, emision_automatica=False))
+        monkeypatch.setattr(views, "fuente_stod", lambda: stod)
+        assert tareas.revisar_forma_pago(SimpleNamespace(parametros={}, estado="exito"))["con_gerente_asignado"] == []
+        assert r.estado_contrasena == "PENDIENTE" and stod.grabadas == []
