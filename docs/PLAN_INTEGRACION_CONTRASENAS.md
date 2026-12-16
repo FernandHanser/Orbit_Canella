@@ -69,6 +69,12 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      pasan con ellas, para que el PDF vaya a la carpeta de su contraseña. Una factura solo se mueve si su monto
      coincide exacto con una sola OC sin factura (16/12/2026; #7732: el OCR leyó 6.41 en una OC de Q6,418.92, su
      factura quedó en otra OC y el correo salió rechazado por sobremonto y por una OC sin factura).
+   - **Factura sin su OC, aparte** (16/12/2026). Si una factura no nombra su OC, no se encontró la OC en el
+     correo y deja con sobremonto la OC en la que cayó, se aparta cuando, sin ella, esa OC cuadra exacto. Las
+     demás OC siguen su curso y la factura queda en un registro propio, Rechazada («FACTURA SIN SU OC»), con
+     sus hojas, para que la revise Tesorería; no se avisa al proveedor. Si dos facturas podrían sobrar, no se
+     adivina y todo sigue como antes. Caso #7723 (Compro): la OC de una factura venía de cabeza, y el sobremonto
+     tumbaba las 8 OC de Yamaha, que cuadraban (Tesorería hizo dos contraseñas a mano: A-96648 y A-96655).
 4. **Concilia cada OC** contra sus facturas (completa, parcial, sobremonto o duplicada) y arma
    una **contraseña propuesta** por gerente, moneda y proveedor, con sus alertas.
 5. **Archiva** los documentos en la carpeta de red, en el árbol de empresa, fecha, NIT,
