@@ -57,10 +57,32 @@ def _pasar(s: Solicitud, nuevo: str, desde=EDITABLES) -> bool:
     return hecho
 
 
-def _correcciones_del_formulario(revisado) -> dict:
+def _lineas_editadas(s: Solicitud) -> dict:
+    """Facturas con número, OC o monto distinto de lo que leyó el robot, por su número original. Se guarda lo escrito
+    tal cual: ``consulta.aplicar_correcciones`` lo valida y lo comprueba en STOD y SAP."""
+    leidas = {l["referencia"]: l for l in (reglas.json_cargar(s.propuesta) or {}).get("lineas") or []
+              if not l.get("de_entrega_previa")}
+    editadas = {}
+    for original, ref, oc, monto in zip(request.form.getlist("linea_original"), request.form.getlist("linea_referencia"),
+                                        request.form.getlist("linea_oc"), request.form.getlist("linea_monto")):
+        leida = leidas.get(original)
+        if not leida:
+            continue
+        ref, oc, monto = ref.strip(), oc.strip(), monto.strip()
+        try:
+            mismo_monto = round(float(monto.replace(",", "")), 2) == round(reglas.monto(leida.get("total")), 2)
+        except ValueError:
+            mismo_monto = False
+        if (ref, oc) != (str(leida["referencia"]), str(leida.get("orden_compra") or "")) or not mismo_monto:
+            editadas[original] = {"referencia": ref, "orden_compra": oc, "total": monto}
+    return editadas
+
+
+def _correcciones_del_formulario(revisado, s: Solicitud) -> dict:
     return {"autorizador_codigo": request.form.get("autorizador_codigo") or None,
             "fecha_cheque": request.form.get("fecha_cheque") or None,
             "lineas_quitadas": request.form.getlist("quitar"),
+            "lineas_editadas": _lineas_editadas(s),
             "revisado": revisado}
 
 
@@ -79,7 +101,8 @@ def rechazar_solicitud(s: Solicitud, motivo: str | None, stod) -> bool:
     if not _pasar(s, "RECHAZADA"):
         return False
     vigente, validacion, _ = consulta.propuesta_vigente(s, stod)
-    refs = [l["referencia"] for l in (vigente or {}).get("lineas", [])]
+    # También el número que leyó el robot, si quien valida lo corrigió: así el proveedor puede reenviar la factura
+    refs = [r for l in (vigente or {}).get("lineas", []) for r in (l["referencia"], (l.get("leido") or {}).get("referencia")) if r]
     if refs:
         FacturaAcumulada.query.filter(FacturaAcumulada.nit_proveedor == s.nit,
                                       FacturaAcumulada.numero_factura.in_(refs)).delete(synchronize_session=False)
@@ -127,7 +150,7 @@ def _corregir(s: Solicitud, stod) -> None:
     _recordar_gerente(s, stod)
     validacion = reglas.json_cargar(s.validacion) or {}
     # Al aplicar los cambios, quien valida da por revisadas las alertas «revisar»
-    validacion["correcciones"] = _correcciones_del_formulario(_ahora())
+    validacion["correcciones"] = _correcciones_del_formulario(_ahora(), s)
     _guardar(s, validacion)
     db.session.commit()
     _, _, errores = consulta.propuesta_vigente(s, stod)
@@ -160,7 +183,7 @@ def _aceptar(s: Solicitud, stod) -> None:
     _recordar_gerente(s, stod)
     validacion = reglas.json_cargar(s.validacion) or {}
     if "fecha_cheque" in request.form:   # Aceptar aplica primero lo que está en el formulario
-        validacion["correcciones"] = _correcciones_del_formulario((validacion.get("correcciones") or {}).get("revisado"))
+        validacion["correcciones"] = _correcciones_del_formulario((validacion.get("correcciones") or {}).get("revisado"), s)
         _guardar(s, validacion)
         db.session.commit()
     vigente, validacion, errores = consulta.propuesta_vigente(s, stod)

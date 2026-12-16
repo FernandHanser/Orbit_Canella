@@ -208,7 +208,8 @@ def tipo_emision_de(propuesta_texto, validacion_texto):
     if not p:
         return None, None
     correcciones = (json_cargar(validacion_texto) or {}).get("correcciones") or {}
-    if correcciones.get("lineas_quitadas") or correcciones.get("fecha_cheque") or correcciones.get("autorizador_codigo"):
+    if correcciones.get("lineas_quitadas") or correcciones.get("lineas_editadas") or correcciones.get("fecha_cheque") \
+            or correcciones.get("autorizador_codigo"):
         return "MANUAL", "Tiene correcciones de quien valida: se crea con Aceptar."
     alertas = p.get("alertas") or []
     estado_actual = estado([dict(a, nivel=nivel(a)) for a in alertas])

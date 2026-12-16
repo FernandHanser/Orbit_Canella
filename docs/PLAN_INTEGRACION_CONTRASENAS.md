@@ -68,6 +68,12 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    - Validar y **Aceptar**: graba P1 y P2 en STOD.
    - Imprimir el paquete de Tesorería y el paquete del gerente.
    - Ver el reporte por gerente.
+   - Ver, como en la pantalla de STOD, la condición de pago y la forma de pago que trae SAP.
+   - **Corregir el número, la OC y el monto de una factura** que el robot leyó mal (16/12/2026; antes solo se podía
+     quitarla). Lo corregido se comprueba como lo leído: que el número no sea el de una OC ni tenga otra contraseña
+     vigente, que la OC exista en SAP y sea del proveedor, y que las facturas de cada OC sumen su total en SAP (si no,
+     bloquea). Sin STOD no se acepta. La contraseña corregida nunca se crea sola, se marca «corregida» con lo que había
+     leído el robot, y al rechazarla se libera también el número leído. Las facturas de entregas anteriores no se editan.
    - Mantener la tabla de autorizadores y la de proveedores de terceros.
    - Anular y cambiar autorizador, con los SP oficiales.
    - Revisar el control de correos.

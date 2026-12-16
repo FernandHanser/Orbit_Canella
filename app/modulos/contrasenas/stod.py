@@ -80,6 +80,8 @@ class FuenteStod(Protocol):
 
     def estado_ocs_sap(self, ocs, id_empresa: int) -> dict[str, dict]: ...
 
+    def datos_ocs_sap(self, ocs, id_empresa: int) -> dict[str, dict]: ...
+
 
 def _conectar_pyodbc(cadena: str, timeout: int):
     import pyodbc

@@ -5,6 +5,7 @@ commit ``6e6193b``).
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
@@ -83,6 +84,9 @@ class _SinStod:
         raise StodNoDisponible(AVISO_STOD)
 
     def autorizadores(self, id_empresa):
+        raise StodNoDisponible(AVISO_STOD)
+
+    def contrasenas_de_facturas(self, referencias):
         raise StodNoDisponible(AVISO_STOD)
 
 
@@ -345,9 +349,94 @@ def revalidar_en_stod(propuesta: dict, stod: FuenteStod) -> dict:
     return p
 
 
+_RE_FACTURA = re.compile(r"[A-Za-z0-9]{1,30}")
+_RE_OC = re.compile(r"[0-9]{1,9}")
+
+
+def _monto_escrito(texto) -> float | None:
+    """Monto que escribió quien valida ("3,196.00", "Q 3196"): positivo y con dos decimales a lo más; si no, None."""
+    limpio = re.sub(r"[\sQq,]", "", str(texto or ""))
+    if not re.fullmatch(r"[0-9]+(\.[0-9]{1,2})?", limpio) or float(limpio) <= 0:
+        return None
+    return round(float(limpio), 2)
+
+
+def _corregir_lineas(p: dict, editadas: dict) -> list[str]:
+    """Cambia en ``p`` el número, la OC y el monto de las facturas que quien valida corrigió (por su número original),
+    y deja en cada una lo que había leído el robot (``leido``). Las de entregas anteriores no se tocan."""
+    errores = []
+    for linea in p["lineas"]:
+        cambio = editadas.get(linea["referencia"])
+        if not cambio or linea.get("de_entrega_previa"):
+            continue
+        original = linea["referencia"]
+        ref = str(cambio.get("referencia") or "").strip()
+        oc = str(cambio.get("orden_compra") or "").strip()
+        total = _monto_escrito(cambio.get("total"))
+        malos = []
+        if not _RE_FACTURA.fullmatch(ref):
+            malos.append(f"El número de factura «{ref}» no es válido: use solo números y letras.")
+        if not _RE_OC.fullmatch(oc):
+            malos.append(f"La OC «{oc}» no es válida: debe ser el número de la orden de compra de SAP.")
+        if total is None:
+            malos.append(f"El monto «{cambio.get('total')}» de la factura {original} no es válido.")
+        if malos:
+            errores.extend(malos)
+            continue
+        leido = {"referencia": original, "orden_compra": linea.get("orden_compra"), "total": linea.get("total")}
+        if (ref, oc, total) == (original, str(linea.get("orden_compra") or ""), round(reglas.monto(linea.get("total")), 2)):
+            continue
+        # Lo que se avisó de la factura leída se vuelve a revisar con lo corregido
+        revisar_de_nuevo = ("duplicado", "referencia") if ref != original else ("duplicado",)
+        p["alertas"] = [a for a in p["alertas"] if not (a.get("referencia") == original and a.get("tipo") in revisar_de_nuevo)]
+        if ref != original:
+            # La serie que va antes del número en STOD ("SERIE-NÚMERO") se conserva
+            stod_ref = str(linea.get("referencia_stod") or original)
+            linea["referencia_stod"] = (stod_ref[:-len(original)] if stod_ref.endswith(original) else "") + ref
+            linea.pop("repetida_en", None)
+        linea.update(referencia=ref, orden_compra=oc, total=total, leido=leido)
+    refs = [l["referencia"] for l in p["lineas"]]
+    errores.extend(f"La factura {r} está dos veces en la contraseña." for r in sorted({r for r in refs if refs.count(r) > 1}))
+    return errores
+
+
+def _alertas_de_lineas_corregidas(p: dict, stod: FuenteStod) -> list[dict]:
+    """Lo corregido a mano se comprueba como lo leído por el robot: que el número no sea el de la OC ni tenga otra
+    contraseña, que la OC exista en SAP y sea del proveedor, y que las facturas de cada OC sumen su total en SAP
+    (nunca se paga más ni menos que la OC)."""
+    e = p["encabezado"]
+    if not e.get("id_empresa"):
+        raise StodNoDisponible("La propuesta no tiene la empresa de STOD.")
+    corregidas = [l for l in p["lineas"] if l.get("leido")]
+    ocs = sorted({l["orden_compra"] for l in corregidas})
+    todas = sorted({str(l["orden_compra"]) for l in p["lineas"] if l.get("orden_compra")})
+    numeros_oc = set(todas)
+    alertas = [{"nivel": "bloqueo", "tipo": "referencia", "referencia": l["referencia"],
+                "mensaje": f"El número de factura {l['referencia']} es el número de una orden de compra, no el de la "
+                           "factura. Revise el documento."}
+               for l in corregidas if l["referencia"] != l["leido"]["referencia"] and l["referencia"] in numeros_oc]
+    alertas.extend(validar_en_stod(corregidas, [], e.get("proveedor_nit"), e["id_empresa"], stod))
+    # Con una OC corregida, el bloqueo de la OC mal leída ya no aplica: se revisan de nuevo todas las de la contraseña
+    p["alertas"] = [a for a in p["alertas"] if a.get("tipo") != "oc_sap"]
+    alertas.extend(reglas.alertas_oc_en_sap(todas, stod.estado_ocs_sap(todas, e["id_empresa"]), e.get("proveedor_nit")))
+    en_sap = stod.datos_ocs_sap(ocs, e["id_empresa"])
+    moneda = e.get("moneda") or ""
+    for oc in ocs:
+        if oc not in en_sap:
+            continue
+        suma = round(sum(reglas.monto(l["total"]) for l in p["lineas"] if str(l.get("orden_compra")) == oc), 2)
+        total_oc = round(float(en_sap[oc]["total"] or 0), 2)
+        if abs(suma - total_oc) > 0.05:
+            alertas.append({"nivel": "bloqueo", "tipo": "monto_oc", "referencia": None,
+                            "mensaje": f"Las facturas de la OC {oc} suman {moneda}{suma:,.2f} y la OC en SAP es por "
+                                       f"{moneda}{total_oc:,.2f}: corrija el monto o la OC."})
+    return alertas
+
+
 def aplicar_correcciones(propuesta: dict, correcciones: dict, stod: FuenteStod) -> tuple[dict, list[str]]:
-    """Lo que quien valida puede corregir: el autorizador (de la lista de STOD), la fecha de cheque y quitar
-    facturas. Los montos y números de factura nunca se cambian. Devuelve (propuesta corregida, errores)."""
+    """Lo que quien valida puede corregir: el autorizador (de la lista de STOD), la fecha de cheque, quitar
+    facturas y el número, la OC y el monto de una factura que el robot leyó mal. Lo corregido se vuelve a comprobar
+    en STOD y SAP; si no se puede, queda como error y no se acepta. Devuelve (propuesta corregida, errores)."""
     import copy
     from datetime import datetime as _dt
     p = copy.deepcopy(propuesta)
@@ -383,6 +472,16 @@ def aplicar_correcciones(propuesta: dict, correcciones: dict, stod: FuenteStod) 
         p["alertas"] = [a for a in p["alertas"] if not (a.get("referencia") and a["referencia"] in quitar)]
         if not p["lineas"]:
             errores.append("La contraseña debe tener al menos una factura.")
+    editadas = correcciones.get("lineas_editadas") or {}
+    if editadas:
+        errores_lineas = _corregir_lineas(p, editadas)
+        errores.extend(errores_lineas)
+        if not errores_lineas and any(l.get("leido") for l in p["lineas"]):
+            try:
+                nuevas = _alertas_de_lineas_corregidas(p, stod)
+                p["alertas"].extend(nuevas)
+            except (StodNoDisponible, AttributeError):
+                errores.append("No se pudieron comprobar en STOD y SAP las facturas corregidas. Inténtelo de nuevo.")
     if correcciones.get("revisado"):
         # Quien valida ya aplicó sus cambios: las alertas «revisar» quedan como revisadas
         for a in p["alertas"]:
