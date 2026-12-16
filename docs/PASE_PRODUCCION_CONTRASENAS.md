@@ -17,7 +17,7 @@ Antes de la orden:
 | 3 | ~~Commit, fusión y push~~ **Hecho 14/12:** todo está en `dev` y el .70 se actualizó a las 12:34 (candados, protección del número y comando del pase) | Desarrollo | — |
 | 4 | Cambiar las contraseñas que quedaron escritas en el chat (D5) | TI | No, pero conviene |
 | 5 | ~~Series en otras empresas (E12)~~ **Decidido 14/12:** por ahora el robot solo hace Canella; las demás empresas siguen a mano | Responsable | — |
-| 6 | Correos (E7): **se encienden con la orden del pase.** El código está listo. Ese día: los 11 avisos en `CONTRASENAS_AVISOS_PROVEEDOR`, las 2 copias fijas que hoy pone STOD (`CPRO_ObtenerCorreoProveedor`) en `CONTRASENAS_CONTRASENA_COPIAS_*`, `CONTRASENAS_ENVIAR_CONTRASENA_PROVEEDOR=1` y el modo (`prueba` con una dirección de Tesorería, o directo `produccion`). La firma es opcional: sin ella sale «Departamento de Tesorería» | Responsable y Desarrollo | Solo para encender correos |
+| 6 | Correos (E7): **se encienden con la orden del pase.** El código está listo. Ese día: los 12 avisos en `CONTRASENAS_AVISOS_PROVEEDOR`, las 2 copias fijas que hoy pone STOD (`CPRO_ObtenerCorreoProveedor`) en `CONTRASENAS_CONTRASENA_COPIAS_*`, `CONTRASENAS_ENVIAR_CONTRASENA_PROVEEDOR=1` y el modo (`prueba` con una dirección de Tesorería, o directo `produccion`). La firma es opcional: sin ella sale «Departamento de Tesorería» | Responsable y Desarrollo | Solo para encender correos |
 | 7 | ~~Probar que el .70 puede enviar por `srv-ex2010` (E8)~~ **Hecho el 15/12/2026** | Desarrollo y TI | — |
 | 8 | ~~Ensayo en pruebas~~ **Hecho 14/12/2026 14:42:** el robot corre en el .70, todavía contra STOD de pruebas. Tareas «ORBIT - Contrasenas revisar_buzon» (cada minuto) y «ORBIT - Contrasenas revisar_forma_pago» (cada 30 min; **desde el 15/12/2026 cada minuto, en el segundo :21**, para no cruzarse con el buzón, que arranca en el :51), como SYSTEM, en `C:\ORBIT`, con `--proceso robot-contrasenas-70`. Corridas de prueba a mano: las dos en `sin_cambios`, sin error. Las tareas `\ORBIT\` de la PC se borraron | Desarrollo | — |
 
@@ -71,6 +71,7 @@ Todo lo demás está listo o se hace el mismo día del pase (§4).
 | `CONTRASENAS_NOTIFICACIONES_MODO` | `log`: no sale ningún correo | `prueba` unos días, luego `produccion` |
 | `CONTRASENAS_AVISOS_PROVEEDOR` | Vacío: ningún aviso | Los que elija Tesorería |
 | `CONTRASENAS_ENVIAR_CONTRASENA_PROVEEDOR` | Apagado | Decide Tesorería |
+| `CONTRASENAS_CONTRASENA_COPIAS_CANELLA` | Vacío: la copia de la contraseña solo le llega a quien la acepta en STOD | Las copias fijas de STOD, entre ellas Tesorería (Carol Palacios). Sin esa copia, la regla de Outlook no lleva el correo a la carpeta **PROVEEDORES** (16/12/2026) |
 | `CONTRASENAS_CORREO_MARCAR_LEIDOS` / `_MOVER_GENERADOS` | `0`: el buzón no se toca | Decide Tesorería |
 | `CONTRASENAS_STOD_GRABAR` | `1`, solo STOD de pruebas | `1` tras quitar el candado (§3, punto C1) |
 | `CONTRASENAS_EMISION_AUTOMATICA` / `_MAX_POR_DIA` | `1`, sin límite por día | `1`, sin límite (`_MAX_POR_DIA` vacío o `0`; decidido 15/12/2026) |
@@ -138,7 +139,9 @@ se apaga el robot y se limpia el panel **antes** de apuntar a STOD .180.
 5. **Volver a habilitar las tareas del .70** (ya existen desde el 14/12, resumen punto 8).
 6. **Prueba de humo:** una corrida a mano de `revisar_buzon` termina en `exito` o `sin_cambios`; una
    contraseña emitida aparece en STOD de producción con su PDF.
-7. **Correos:** `prueba` → revisar el desvío → `produccion`.
+7. **Correos:** `prueba` → revisar el desvío → `produccion`. Con la primera contraseña real, confirmar que la copia
+   llegó al buzón de Tesorería y que su regla de Outlook la dejó en la carpeta **PROVEEDORES**, igual que las de STOD
+   (mismo remitente, «Canella-Proveedores» stod@canella.com.gt, y mismo asunto, «Contraseña de pago»).
 8. **Comprobar dónde corre el robot** (desde la PC, solo lectura):
    - PC: `Get-ScheduledTask -TaskPath "\ORBIT\"` no devuelve tareas de contraseñas.
    - .70: `schtasks /s 128.1.200.70 /query` muestra las dos tareas de contraseñas, con último resultado 0.
@@ -214,6 +217,8 @@ Conteo del 13/12/2026 en la base de pruebas, para tener referencia:
 Desde el 14/12 el `.env` del .70 ya tiene todo lo de contraseñas con valores de pruebas (F4). El día del
 pase no se arma de cero; solo cambia esto:
 
+**Preparado el 16/12/2026:** las líneas listas para pegar, con las copias fijas leídas de STOD de producción (`CPRO_ObtenerCorreoProveedor`: las mismas 2 para las 6 empresas) más la que pidió el responsable, y los 12 avisos, están en `pase_produccion_env.txt`, en la carpeta del responsable (`Documents\CONTABILIDAD\CONTRASEÑAS CONTRASEÑAS PROVEEDORES AUTOMATIZACION`). Quedan apagadas hasta la orden.
+
 | Variable | Pruebas (hoy) | Producción |
 |---|---|---|
 | `CONTRASENAS_STOD_SERVIDOR` | `128.1.200.70` (lo pone `despliegue.psd1`) | `128.1.200.180`, cambiando `despliegue.psd1` (C3) |
@@ -246,7 +251,7 @@ CONTRASENAS_NOTIFICACIONES_MODO=prueba
 CONTRASENAS_NOTIFICACIONES_CORREO_PRUEBA=   # E7
 CONTRASENAS_AVISOS_PROVEEDOR=duplicados,documentos_incompletos,monto,facturas_repetidas,documentos_pendientes,nit,ilegible,falta_factura,oc_en_cero,oc_pagada,oc_otro_proveedor,documentos_en_imagen
 CONTRASENAS_ENVIAR_CONTRASENA_PROVEEDOR=1
-CONTRASENAS_CONTRASENA_COPIAS_CANELLA=      # las 2 copias fijas de CPRO_ObtenerCorreoProveedor (STOD producción)
+CONTRASENAS_CONTRASENA_COPIAS_CANELLA=      # las 2 copias fijas de CPRO_ObtenerCorreoProveedor (STOD producción), con Tesorería: carpeta PROVEEDORES
 CONTRASENAS_CONTRASENA_COPIAS_OTRAS_EMPRESAS=   # E7
 CONTRASENAS_AVISOS_CONTACTO_NOMBRE=         # E7
 CONTRASENAS_AVISOS_CONTACTO_TELEFONOS=      # E7
