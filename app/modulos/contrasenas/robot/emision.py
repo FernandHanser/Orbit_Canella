@@ -59,7 +59,8 @@ def emitir_si_corresponde(s: Solicitud, stod, config_robot) -> str:
         return f"manual: {anterior}"
     # Se graba la propuesta tal como la armó el robot: si quien valida corrigió algo, la contraseña se crea con Aceptar
     correcciones = (reglas.json_cargar(s.validacion) or {}).get("correcciones") or {}
-    if correcciones.get("lineas_quitadas") or correcciones.get("fecha_cheque") or correcciones.get("autorizador_codigo"):
+    if correcciones.get("lineas_quitadas") or correcciones.get("lineas_editadas") or correcciones.get("fecha_cheque") \
+            or correcciones.get("autorizador_codigo"):
         return "manual: tiene correcciones de quien valida (se crea con Aceptar)"
     try:
         propuesta = reglas.exigir_forma_de_pago(json.loads(s.propuesta))

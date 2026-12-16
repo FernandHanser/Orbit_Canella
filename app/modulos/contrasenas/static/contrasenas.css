@@ -45,3 +45,7 @@ input.nota-en-hoja { min-width: 8rem; padding: 0 .2rem; border: 1px dashed rgb(2
 .visor-documento { width: 100%; height: 78vh; min-height: 480px; border: 0; background: #fff; display: block; }
 @media (min-width: 1200px) { .visor-columna { position: sticky; top: 1rem; } }
 .marco-contrasena { width: 100%; height: 80vh; border: 0; display: block; }
+
+/* Facturas que se corrigen al validar: en celular la tabla se desplaza de lado en vez de cortar los números */
+.factura-editable { min-width: 8.5rem; }
+.oc-editable, .monto-editable { min-width: 7rem; }

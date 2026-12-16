@@ -1698,10 +1698,15 @@ def _propuesta(**encabezado):
 class StodValidacion(StodGerentes):
     """STOD simulado con lo que se vuelve a consultar al aceptar: facturas ya en contraseñas y anticipos en SAP."""
 
-    def __init__(self, en_contrasenas=(), anticipos=None, ocs_sap=None, **kw):
+    def __init__(self, en_contrasenas=(), anticipos=None, ocs_sap=None, totales_oc=None, **kw):
         super().__init__(**kw)
         self.en_contrasenas, self.anticipos = list(en_contrasenas), anticipos or {}
         self.ocs_sap = ocs_sap   # {oc: {"anulada", "nit_proveedor"}}; None: toda OC existe y está vigente
+        self.totales_oc = totales_oc if totales_oc is not None else {"42017333": 1620.0}
+
+    def datos_ocs_sap(self, ocs, id_empresa):
+        self.consultas.append(("totales_oc", sorted(str(oc) for oc in ocs)))
+        return {str(oc): {"total": self.totales_oc[str(oc)]} for oc in ocs if str(oc) in self.totales_oc}
 
     def estado_ocs_sap(self, ocs, id_empresa):
         if self.ocs_sap is None:
@@ -1824,6 +1829,73 @@ def test_revalidar_bloquea_factura_vigente_del_mismo_nit_y_anticipos():
                      ("duplicado", "revisar", "928661615"), ("fecha_cheque", "revisar", None)]
     assert p["estado"] == "BLOQUEADA"
     assert ("facturas", ["928661614", "928661615", "A-928661614", "A-928661615"]) in stod.consultas
+
+
+# ---------------------------------------------------------------- corregir factura, OC y monto (lo que el robot leyó mal)
+
+def _editar(ref="928661615", **cambio):
+    return {"lineas_editadas": {ref: {"referencia": ref, "orden_compra": "42017333", "total": "500.00", **cambio}}}
+
+
+def test_corregir_numero_oc_y_monto_de_una_factura():
+    p = _propuesta()
+    p["lineas"][1].update(orden_compra="42017334", total=380.0)
+    stod = StodValidacion(totales_oc={"42017333": 1620.0})
+    vigente, errores = consulta.aplicar_correcciones(p, _editar(referencia="928661699", total="500.00"), stod)
+    assert errores == []
+    l = vigente["lineas"][1]
+    assert (l["referencia"], l["referencia_stod"], l["orden_compra"], l["total"]) == ("928661699", "A-928661699", "42017333", 500.0)
+    assert l["leido"] == {"referencia": "928661615", "orden_compra": "42017334", "total": 380.0}
+    assert vigente["total"] == 1620.0 and vigente["estado"] == "REVISAR"
+    assert ("facturas", ["928661699", "A-928661699"]) in stod.consultas and ("totales_oc", ["42017333"]) in stod.consultas
+    assert p["lineas"][1]["total"] == 380.0   # la propuesta del robot no cambia
+    assert reglas.parametros_stod(vigente, "R")["p2"][1]["@Referencia"] == "A-928661699"
+
+
+def test_monto_corregido_que_no_cuadra_con_la_oc_en_sap_bloquea():
+    vigente, errores = consulta.aplicar_correcciones(_propuesta(), _editar(total="2,761.00"), StodValidacion())
+    assert errores == []
+    alerta = next(a for a in vigente["alertas"] if a["tipo"] == "monto_oc")
+    assert alerta["nivel"] == "bloqueo" and "suman Q3,881.00" in alerta["mensaje"] and "Q1,620.00" in alerta["mensaje"]
+    assert vigente["estado"] == "BLOQUEADA"
+
+
+def test_factura_corregida_que_ya_tiene_contrasena_bloquea_y_quita_el_aviso_del_numero_viejo():
+    p = _propuesta()
+    p["alertas"].append({"nivel": "bloqueo", "tipo": "referencia", "referencia": "928661615", "mensaje": "Es el número de la OC"})
+    stod = StodValidacion(en_contrasenas=[{"Contrasena": 1, "Serie": "A", "Numero": 7, "Proveedor": "55963579",
+                                           "Referencia": "A-928661699"}])
+    vigente, _ = consulta.aplicar_correcciones(p, _editar(referencia="928661699"), stod)
+    tipos = sorted((a["tipo"], a["referencia"]) for a in vigente["alertas"] if a["nivel"] == "bloqueo")
+    assert tipos == [("duplicado", "928661699")]
+
+
+def test_factura_corregida_con_el_numero_de_la_oc_bloquea():
+    vigente, _ = consulta.aplicar_correcciones(_propuesta(), _editar(referencia="42017333"), StodValidacion())
+    assert any(a["tipo"] == "referencia" and a["nivel"] == "bloqueo" for a in vigente["alertas"])
+
+
+@pytest.mark.parametrize("cambio, error", [
+    ({"referencia": "9286-616"}, "número de factura «9286-616» no es válido"),
+    ({"referencia": ""}, "número de factura «» no es válido"),
+    ({"orden_compra": "OC4202"}, "La OC «OC4202» no es válida"),
+    ({"total": "abc"}, "El monto «abc» de la factura 928661615 no es válido"),
+    ({"total": "0"}, "El monto «0» de la factura 928661615 no es válido"),
+    ({"referencia": "928661614"}, "La factura 928661614 está dos veces"),
+])
+def test_correccion_de_factura_invalida_da_error(cambio, error):
+    _, errores = consulta.aplicar_correcciones(_propuesta(), _editar(**cambio), StodValidacion())
+    assert any(error in e for e in errores), errores
+
+
+def test_sin_stod_no_se_acepta_una_factura_corregida():
+    _, errores = consulta.aplicar_correcciones(_propuesta(), _editar(total="600.00"), consulta._SinStod())
+    assert errores == ["No se pudieron comprobar en STOD y SAP las facturas corregidas. Inténtelo de nuevo."]
+
+
+def test_una_factura_corregida_nunca_se_crea_sola():
+    validacion = json.dumps({"correcciones": _editar(total="600.00")})
+    assert reglas.tipo_emision_de(json.dumps(PENDIENTE), validacion)[0] == "MANUAL"
 
 
 # ---------------------------------------------------------------- STOD: consultas nuevas (solo SELECT)
@@ -2077,6 +2149,59 @@ def test_aplicar_cambios_guarda_las_correcciones_y_las_muestra(app, opera, valid
     assert v["correcciones"]["autorizador_codigo"] == "20" and v["correcciones"]["lineas_quitadas"] == ["928661615"]
     assert v["correcciones"]["revisado"]
     assert any(e["evento"] == "contrasenas.solicitud.corregida" for e in _eventos(app))
+
+
+def _lineas_del_formulario(*lineas):
+    return {"linea_original": [l[0] for l in lineas], "linea_referencia": [l[1] for l in lineas],
+            "linea_oc": [l[2] for l in lineas], "linea_monto": [l[3] for l in lineas]}
+
+
+def test_el_detalle_muestra_condicion_y_forma_de_pago_y_las_facturas_editables(app, opera, validar):
+    html = opera.get(_pendiente(propuesta=_propuesta(condiciones_pago="30 dias", forma_pago="BI-TRANSF-GTQ"))).get_data(as_text=True)
+    assert "Condición de pago" in html and "30 dias" in html and "BI-TRANSF-GTQ" in html
+    assert 'name="linea_referencia" value="928661615"' in html and 'name="linea_monto" value="500.00"' in html
+    sin_forma = opera.get(_pendiente(41, propuesta=_propuesta(forma_pago=""))).get_data(as_text=True)
+    assert "Sin forma de pago en SAP" in sin_forma
+
+
+def test_aplicar_cambios_guarda_solo_la_factura_corregida_y_la_marca(app, opera, validar):
+    url = _pendiente()
+    html = _accion(opera, url, "corregir", fecha_cheque="2026-12-11",
+                   **_lineas_del_formulario(("928661614", "928661614", "42017333", "1,120.00"),
+                                            ("928661615", "928661699", "42017333", "500")))
+    assert "Cambios aplicados" in html and "corregida" in html and "928661615 → 928661699" in html
+    _, v = _recargar()
+    assert v["correcciones"]["lineas_editadas"] == {
+        "928661615": {"referencia": "928661699", "orden_compra": "42017333", "total": "500"}}
+
+
+def test_aceptar_graba_la_factura_corregida(app, opera, validar):
+    validar.grabar = True
+    url = _pendiente()
+    _accion(opera, url, "aceptar", fecha_cheque="2026-12-11",
+            **_lineas_del_formulario(("928661614", "928661614", "42017333", "1120.00"),
+                                     ("928661615", "928661699", "42017333", "500.00")))
+    p2 = validar.grabador.llamadas[-1][1]["p2"]
+    assert [(l["@Referencia"], l["@Total"]) for l in p2] == [("A-928661614", 1120.0), ("A-928661699", 500.0)]
+
+
+def test_aceptar_no_graba_si_el_monto_corregido_no_cuadra_con_la_oc(app, opera, validar):
+    validar.grabar = True
+    url = _pendiente()
+    html = _accion(opera, url, "aceptar", fecha_cheque="2026-12-11",
+                   **_lineas_del_formulario(("928661614", "928661614", "42017333", "1120.00"),
+                                            ("928661615", "928661615", "42017333", "900.00")))
+    assert "hay alertas que bloquean" in html and not validar.grabador.llamadas
+    assert _recargar()[0].estado_contrasena == "PENDIENTE"
+
+
+def test_rechazar_libera_tambien_el_numero_que_leyo_el_robot(app, opera, validar):
+    db.session.add(FacturaAcumulada(id_transaccion="5596357-9_928661615", nit_proveedor="5596357-9",
+                                    numero_factura="928661615", orden_compra="42017333", monto_esperado=Decimal("1620"),
+                                    monto_recibido_acumulado=Decimal("500"), monto_pendiente=Decimal("0"), estado="COMPLETO"))
+    url = _pendiente(validacion={"correcciones": _editar(referencia="928661699")})
+    _accion(opera, url, "rechazar")
+    assert db.session.get(FacturaAcumulada, "5596357-9_928661615") is None
 
 
 def test_aceptar_en_simulacion_deja_validada_con_los_parametros_y_el_usuario(app, opera, validar):

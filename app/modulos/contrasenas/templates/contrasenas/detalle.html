@@ -96,6 +96,9 @@
               {% if gerente.cambio %}<div class="small text-secondary">En la propuesta: {{ gerente.propuesta[1] }}</div>{% endif %}</dd>
             <dt class="col-sm-3">Moneda</dt><dd class="col-sm-9">{{ e.moneda or "—" }}</dd>
             <dt class="col-sm-3">Fecha de cheque</dt><dd class="col-sm-9">{{ fecha(e.fecha_cheque) }}</dd>
+            <dt class="col-sm-3">Condición de pago</dt><dd class="col-sm-9">{{ e.condiciones_pago or "—" }}</dd>
+            <dt class="col-sm-3">Forma de pago</dt>
+            <dd class="col-sm-9">{% if e.forma_pago %}{{ e.forma_pago }}{% elif "forma_pago" in e %}<span class="text-red">Sin forma de pago en SAP</span>{% else %}—{% endif %}</dd>
           </dl>
         </div>
         <div class="table-responsive">
@@ -104,7 +107,8 @@
             <tbody>
               {% for l in p.get("lineas") or [] %}
                 <tr>
-                  <td>{{ l.referencia or "—" }}{% if l.de_entrega_previa %} <span class="text-secondary small">(entrega anterior)</span>{% endif %}</td>
+                  <td>{{ l.referencia or "—" }}{% if l.de_entrega_previa %} <span class="text-secondary small">(entrega anterior)</span>{% endif %}
+                    {% if l.leido %}<span class="badge bg-azure-lt ms-1" title="El robot leyó: factura {{ l.leido.referencia }} · OC {{ l.leido.orden_compra or '—' }} · {{ l.leido.total }}">corregida</span>{% endif %}</td>
                   <td>{{ l.orden_compra or "—" }}</td>
                   <td class="text-end">{{ "{:,.2f}".format(l.total) if l.total is number else (l.total or "—") }}</td>
                 </tr>
@@ -172,6 +176,13 @@
                 {% if c.autorizador_codigo %}<div>Gerente cambiado a {{ gerente.actual[1] if gerente.actual and gerente.actual[0]|string == c.autorizador_codigo|string else c.autorizador_codigo }}</div>{% endif %}
                 {% if c.fecha_cheque %}<div>Fecha de cheque: {{ fecha(c.fecha_cheque) }}</div>{% endif %}
                 {% if c.lineas_quitadas %}<div>Facturas quitadas: {{ c.lineas_quitadas|join(", ") }}</div>{% endif %}
+                {% for l in (p or {}).get("lineas") or [] if l.leido %}
+                  {% set cambios = [] %}
+                  {% if l.leido.referencia != l.referencia %}{% set _ = cambios.append("número " ~ l.leido.referencia ~ " → " ~ l.referencia) %}{% endif %}
+                  {% if (l.leido.orden_compra or "")|string != l.orden_compra|string %}{% set _ = cambios.append("OC " ~ (l.leido.orden_compra or "—") ~ " → " ~ l.orden_compra) %}{% endif %}
+                  {% if l.leido.total|float != l.total|float %}{% set _ = cambios.append("monto " ~ "{:,.2f}".format(l.leido.total|float) ~ " → " ~ "{:,.2f}".format(l.total|float)) %}{% endif %}
+                  <div>Factura {{ l.leido.referencia }} corregida: {{ cambios|join(", ") }}</div>
+                {% endfor %}
                 {% if c.revisado %}<div>Alertas marcadas como revisadas el {{ fecha(c.revisado) }}</div>{% endif %}
               </dd>
             {% endif %}
@@ -241,17 +252,43 @@
             <input class="form-control" name="persona_autorizador" value="{{ v.persona_sin_gerente }}" aria-label="Empleado que hizo la OC">
           </div>
           {% endif %}
-          {% if (propuesta.lineas or [])|length > 1 %}
+          {% set varias = (propuesta.lineas or [])|length > 1 %}
+          {% set editadas = cv.lineas_editadas or {} %}
           <div class="col-12">
-            <div class="form-label">Quitar facturas de esta contraseña</div>
-            {% for l in propuesta.lineas %}
-              <label class="form-check">
-                <input class="form-check-input" type="checkbox" name="quitar" value="{{ l.referencia }}" {{ "checked" if l.referencia in quitadas }}>
-                <span class="form-check-label">{{ l.referencia_stod or l.referencia }} · OC {{ l.orden_compra or "—" }} · {{ l.total }}</span>
-              </label>
-            {% endfor %}
+            <div class="form-label">Facturas</div>
+            <div class="table-responsive">
+              <table class="table table-sm table-vcenter mb-1">
+                <thead><tr><th>Factura</th><th>OC</th><th class="text-end">Monto</th>{% if varias %}<th class="w-1">Quitar</th>{% endif %}</tr></thead>
+                <tbody>
+                  {% for l in propuesta.lineas or [] %}
+                    {% set ed = editadas.get(l.referencia) or {} %}
+                    <tr>
+                      {% if l.de_entrega_previa %}
+                        <td>{{ l.referencia }} <span class="text-secondary small">(entrega anterior)</span></td>
+                        <td>{{ l.orden_compra or "—" }}</td>
+                        <td class="text-end">{{ "{:,.2f}".format(l.total) if l.total is number else l.total }}</td>
+                      {% else %}
+                        <td><input type="hidden" name="linea_original" value="{{ l.referencia }}">
+                          <input class="form-control form-control-sm factura-editable" name="linea_referencia" value="{{ ed.referencia or l.referencia }}"
+                                 maxlength="30" required aria-label="Número de la factura {{ l.referencia }}"></td>
+                        <td><input class="form-control form-control-sm oc-editable" name="linea_oc" value="{{ ed.orden_compra or l.orden_compra or '' }}"
+                                   maxlength="9" inputmode="numeric" required aria-label="OC de la factura {{ l.referencia }}"></td>
+                        <td><input class="form-control form-control-sm text-end monto-editable" name="linea_monto" value="{{ ed.total or ('%.2f'|format(l.total|float)) }}"
+                                   inputmode="decimal" required
+                                   aria-label="Monto de la factura {{ l.referencia }}"></td>
+                      {% endif %}
+                      {% if varias %}
+                        <td class="text-center"><input class="form-check-input" type="checkbox" name="quitar" value="{{ l.referencia }}"
+                               {{ "checked" if l.referencia in quitadas }} aria-label="Quitar la factura {{ l.referencia }}"></td>
+                      {% endif %}
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            <div class="form-hint">Si el robot leyó mal un número, una OC o un monto, corríjalo comparando con el documento.
+              Lo corregido se comprueba en STOD y SAP, y la contraseña ya no se crea sola: se crea con Aceptar.</div>
           </div>
-          {% endif %}
         </div>
         <div class="btn-list mt-3">
           <button type="submit" class="btn" data-accion="corregir">Aplicar cambios</button>
