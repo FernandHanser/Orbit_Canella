@@ -1075,6 +1075,7 @@ def _evaluar_registros(metadata, facturas_individuales, stod_db, fecha_correo):
                               ocs=[metadata["OrdenCompra"]]))
     else:
         nombre_proveedor = datos_comprobante.get("nombre", "Desconocido")
+        facturas_individuales, apartadas = _apartar_facturas_sin_su_oc(metadata, facturas_individuales)
         # 1. Evaluar cada OC SIN grabar nada, para decidir el estado de cada contraseña completa
         por_oc = _conciliar_por_oc(metadata, facturas_individuales, nombre_proveedor, simbolo, simular=True)
         ya_con_contrasena = _ocs_con_contrasena(por_oc, metadata, stod_db)
@@ -1103,6 +1104,9 @@ def _evaluar_registros(metadata, facturas_individuales, stod_db, fecha_correo):
                     _conciliar_una_oc(metadata, oc, por_oc[oc]["facturas"], por_oc[oc]["total"],
                                       nombre_proveedor, simbolo, simular=False)
             registros.append(registro)
+        if apartadas:
+            registros.append(dict(_armar_registro("OC_DESCONOCIDA", "FACTURA_SIN_OC", None, apartadas, [], simbolo),
+                                  ocs=["OC_DESCONOCIDA"]))
 
     # Facturas cuyo número no se pudo leer con seguridad: no se usan, y el registro lo dice para que se revise
     # Cada hoja va solo en la contraseña de su OC (#5734: la hoja de la OC 29001140 salía también en la 32001982);
@@ -1240,6 +1244,32 @@ def _vincular_con_totales_de_sap(metadata):
     for fac, anterior, nueva in vincular_por_monto(metadata.get("FacturasIndividuales") or [], metadata["OCTotales"]):
         log.info(f"Factura {fac['referencia']}: pasa de la OC {anterior} a la {nueva} con el total de SAP")
         _mover_hojas_de_factura(metadata.get("PaginasPorOC") or {}, fac["referencia"], anterior, nueva)
+
+
+def _apartar_facturas_sin_su_oc(metadata, facturas):
+    """Una factura que no nombra su OC (vínculo «global»: a falta de otra se le puso la OC del correo) y que deja esa
+    OC con sobremonto se aparta para revisión si, sin ella, la OC cuadra exacto: no debe tumbar las demás OC.
+    #7723 (Compro): la OC de la factura venía de cabeza y no se leyó; la factura cayó en otra OC del correo y se
+    rechazaron las 8 OC, que cuadraban. Si dos facturas podrían sobrar, no se adivina. Devuelve
+    (facturas para conciliar, facturas apartadas); las hojas apartadas pasan a OC_DESCONOCIDA."""
+    apartadas = []
+    for oc, total in (metadata.get("OCTotales") or {}).items():
+        if total is None:
+            continue
+        de_la_oc = [f for f in facturas if f.get("orden_compra") == oc]
+        suma = sum(_monto_factura(f.get("total")) for f in de_la_oc)
+        if suma - float(total) <= 0.05:
+            continue
+        sobran = [f for f in de_la_oc if f.get("vinculo") == "global"
+                  and abs(suma - _monto_factura(f.get("total")) - float(total)) <= 0.05]
+        if len(sobran) != 1:
+            continue
+        fac = sobran[0]
+        apartadas.append(fac)
+        _mover_hojas_de_factura(metadata.get("PaginasPorOC") or {}, fac.get("referencia"), oc, "OC_DESCONOCIDA")
+        log.warning(f"⚠️ Factura {fac.get('referencia')} ({fac.get('total')}): no se encontró su OC en el correo y dejaba "
+                    f"la OC {oc} con sobremonto; se aparta para revisión y la OC {oc} se evalúa sin ella")
+    return [f for f in facturas if not any(f is a for a in apartadas)], apartadas
 
 
 def _mover_hojas_de_factura(paginas_por_oc, referencia, anterior, nueva):
@@ -1660,6 +1690,13 @@ def _armar_registro(oc, estado_final, resultado, facturas, missing, simbolo):
         tipo_notificacion = "RECHAZADA"
         mensaje_notificacion = (f"En su trámite de contraseña no se identificó la factura correspondiente a la "
                                 f"Orden de Compra {oc}. Por favor reenvíela junto con su factura en formato PDF.")
+    elif estado_final == "FACTURA_SIN_OC":
+        # Ver _apartar_facturas_sin_su_oc: lo revisa Tesorería (la OC pudo venir de cabeza o ser de otro trámite)
+        estado = "Rechazada"
+        apartadas = ", ".join(f"{f.get('referencia')} ({simbolo}{f.get('total')})" for f in facturas)
+        missing_str = (f"FACTURA SIN SU OC: no se encontró en el correo una OC legible para la factura {apartadas}; "
+                       "se dejó aparte y las demás OC del correo se evaluaron sin ella.")[:255]
+        tipo_notificacion = None
     elif estado_final == "SIN_TOTAL_OC":
         estado = "Rechazada"
         missing_str = (resultado.mensaje_alerta if resultado else "No se pudo leer el TOTAL de la Orden de Compra.")[:255]

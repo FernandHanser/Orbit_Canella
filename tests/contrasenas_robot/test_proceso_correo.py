@@ -852,3 +852,65 @@ class TestOcEnCero:
         with app.app_context():
             aviso = aviso_proveedor("oc_en_cero", "Contraseña", "10/11/2026", avisos[0][1])
         assert "total cero" in aviso["asunto"] and "26013792" in aviso["html"] and "26013791" not in aviso["html"]
+
+
+class TestFacturaSinSuOc:
+    """#7723 (Compro, 16/12/2026): la OC de una factura venía escaneada de cabeza y no se leyó; la factura cayó en
+    otra OC del correo (vínculo «global»), que salió con sobremonto y tumbó las 8 OC, aunque todas cuadraban.
+    Ahora, si sin esa factura la OC cuadra exacto, la factura se aparta para revisión y las demás siguen."""
+
+    def metadata(self, **cambios):
+        md = {"NIT": "5596357-9", "OrdenCompra": "505", "FacturaReferencia": "F504 / F505 / FX", "Empresa": "CANELLA",
+              "Autorizador": "GERENTE", "OCTotales": {"504": 498.36, "505": 3996.71},
+              "PaginasPorOC": {"504": [{"pdf": "C:/t/OC-504.pdf", "idx": 0, "tipo": "FAC", "ref": "F504"}],
+                               "505": [{"pdf": "C:/t/OC-505.pdf", "idx": 0, "tipo": "FAC", "ref": "F505"},
+                                       {"pdf": "C:/t/FX.pdf", "idx": 0, "tipo": "FAC", "ref": "FX"},
+                                       {"pdf": "C:/t/FX.pdf", "idx": 1, "tipo": "UNK", "ref": None}]},
+              "FacturasSinNumero": ["FX.pdf (página 2)"]}
+        md.update(cambios)
+        return md
+
+    def facturas(self, **suelta):
+        return [{"referencia": "F504", "total": "498.36", "orden_compra": "504", "nit_emisor": "COINCIDE",
+                 "vinculo": "documento"},
+                {"referencia": "F505", "total": "3,996.68", "orden_compra": "505", "nit_emisor": "COINCIDE",
+                 "vinculo": "documento"},
+                dict({"referencia": "FX", "total": "999.48", "orden_compra": "505", "nit_emisor": "COINCIDE",
+                      "vinculo": "global"}, **suelta)]
+
+    def test_la_factura_sin_su_oc_queda_aparte_y_las_demas_se_aceptan(self, bd, stod_falso):
+        md = self.metadata()
+        registros = es._evaluar_registros(md, self.facturas(), stod_falso(), datetime.now())
+        por_ocs = {tuple(r["ocs"]): r for r in registros}
+        assert set(por_ocs) == {("504", "505"), ("OC_DESCONOCIDA",)}
+        aceptada, aparte = por_ocs[("504", "505")], por_ocs[("OC_DESCONOCIDA",)]
+        assert aceptada["estado"] == "Aceptada" and [f["referencia"] for f in aceptada["facturas"]] == ["F504", "F505"]
+        assert "REVISAR" not in (aceptada.get("missing_str") or "")
+        assert aparte["estado"] == "Rechazada" and aparte["estado_final"] == "FACTURA_SIN_OC"
+        assert [f["referencia"] for f in aparte["facturas"]] == ["FX"]
+        assert "factura FX" in aparte["missing_str"] and "FX.pdf (página 2)" in aparte["missing_str"]
+        assert len(aparte["missing_str"]) <= 255
+        # Sus hojas (la factura y la que la sigue en su PDF) van con ella, no con la contraseña de la OC 505
+        assert [(p["pdf"], p["idx"]) for p in md["PaginasPorOC"]["OC_DESCONOCIDA"]] == [("C:/t/FX.pdf", 0), ("C:/t/FX.pdf", 1)]
+        assert [p["ref"] for p in md["PaginasPorOC"]["505"]] == ["F505"]
+
+    def test_la_factura_apartada_no_avisa_al_proveedor(self, bd, stod_falso):
+        registros = es._evaluar_registros(self.metadata(), self.facturas(), stod_falso(), datetime.now())
+        aparte = next(r for r in registros if r["ocs"] == ["OC_DESCONOCIDA"])
+        assert aparte["tipo_notificacion"] is None and not aparte["faltantes"] and not aparte["ilegibles"]
+
+    def test_la_factura_que_nombra_su_oc_no_se_aparta(self, bd, stod_falso):
+        [r] = es._evaluar_registros(self.metadata(), self.facturas(vinculo="documento"), stod_falso(), datetime.now())
+        assert r["estado"] == "Rechazada" and r["estado_final"] == "SOBREMONTO"
+
+    def test_si_sin_ella_la_oc_no_cuadra_exacto_no_se_aparta(self, bd, stod_falso):
+        facturas = self.facturas()
+        facturas[1]["total"] = "3,500.00"
+        [r] = es._evaluar_registros(self.metadata(), facturas, stod_falso(), datetime.now())
+        assert r["estado"] == "Rechazada" and r["estado_final"] == "SOBREMONTO"
+
+    def test_con_dos_sueltas_que_podrian_sobrar_no_se_adivina(self, bd, stod_falso):
+        facturas = self.facturas() + [{"referencia": "FY", "total": "999.48", "orden_compra": "505",
+                                       "nit_emisor": "COINCIDE", "vinculo": "global"}]
+        [r] = es._evaluar_registros(self.metadata(), facturas, stod_falso(), datetime.now())
+        assert r["estado"] == "Rechazada" and r["estado_final"] == "SOBREMONTO"
