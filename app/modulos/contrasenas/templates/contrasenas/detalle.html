@@ -199,12 +199,12 @@
       <div class="card-header">
         <h3 class="card-title">Validar</h3>
         <div class="card-actions">
-          {% if v.grabacion %}<span class="badge bg-red-lt">Aceptar graba en STOD de pruebas</span>
+          {% if v.grabacion %}<span class="badge bg-red-lt">Aceptar graba en {{ v.stod_nombre }}</span>
           {% else %}<span class="badge bg-azure-lt">Simulación: Aceptar no graba en STOD</span>{% endif %}
           {% if s.estado == "Aceptada" and s.carpeta %}
           <form method="post" action="{{ url_for('contrasenas.validar', solicitud_id=s.id) }}" class="d-inline ms-2"
                 data-confirmar-titulo="¿Recalcular la propuesta?"
-                data-confirmar="Se vuelven a leer la OC y las facturas de la carpeta con las reglas actuales del robot. Si ahora califica para emisión automática, la contraseña se crea en STOD de pruebas."
+                data-confirmar="Se vuelven a leer la OC y las facturas de la carpeta con las reglas actuales del robot. Si ahora califica para emisión automática, la contraseña se crea en {{ v.stod_nombre }}."
                 data-confirmar-boton="Sí, recalcular" data-cargando>
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="volver" value="{{ volver }}">
@@ -217,7 +217,7 @@
       <form method="post" action="{{ url_for('contrasenas.validar', solicitud_id=s.id) }}" class="card-body"
             data-confirmar-si="input[name=accion][value=aceptar]"
             data-confirmar-titulo="¿Aceptar la contraseña?"
-            data-confirmar="{{ 'Se graba en STOD de pruebas' if v.grabacion else 'Queda VALIDADA en simulación, sin grabar en STOD' }} con el gerente, la fecha de cheque y las facturas que están en el formulario."
+            data-confirmar="{{ 'Se graba en ' ~ v.stod_nombre if v.grabacion else 'Queda VALIDADA en simulación, sin grabar en STOD' }} con el gerente, la fecha de cheque y las facturas que están en el formulario."
             data-confirmar-boton="{{ 'Sí, crear contraseña' if v.grabacion else 'Sí, aceptar' }}" data-cargando>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="volver" value="{{ volver }}">
@@ -286,8 +286,8 @@
                 </tbody>
               </table>
             </div>
-            <div class="form-hint">Si el robot leyó mal un número, una OC o un monto, corríjalo comparando con el documento.
-              Lo corregido se comprueba en STOD y SAP, y la contraseña ya no se crea sola: se crea con Aceptar.</div>
+            {% if editadas %}<div class="form-hint">Hay facturas corregidas a mano: se comprobaron en STOD y SAP, y esta
+              contraseña se crea con Aceptar.</div>{% endif %}
           </div>
         </div>
         <div class="btn-list mt-3">

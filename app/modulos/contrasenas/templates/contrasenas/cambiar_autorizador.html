@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import encabezado %}
 {% block titulo %}Cambiar autorizador · Contraseñas de pago{% endblock %}
-{% block encabezado %}{{ encabezado("Contraseñas de pago", "Automatizaciones", "Cambiar el autorizador de una contraseña en STOD de pruebas") }}{% endblock %}
+{% block encabezado %}{{ encabezado("Contraseñas de pago", "Automatizaciones", "Cambiar el autorizador de una contraseña en " ~ stod_nombre) }}{% endblock %}
 {% block contenido %}
 {% include "contrasenas/_pestanas.html" %}
 
@@ -27,7 +27,7 @@
       {% else %}
         <form method="post" class="mt-3"
               data-confirmar-titulo="¿Cambiar el autorizador de {{ (r.Serie or '')|trim }}-{{ r.Numero }}?"
-              data-confirmar="Se cambia en STOD de pruebas con el procedimiento oficial. No se puede deshacer desde aquí."
+              data-confirmar="Se cambia en {{ stod_nombre }} con el procedimiento oficial. No se puede deshacer desde aquí."
               data-confirmar-boton="Sí, cambiar">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="serie" value="{{ serie }}"><input type="hidden" name="numero" value="{{ numero }}">

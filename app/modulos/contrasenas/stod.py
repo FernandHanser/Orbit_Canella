@@ -125,7 +125,7 @@ class ConsultasRobot:
         try:
             conexion = self._conectar(self._cadena(), self._config.timeout)
         except Exception as exc:
-            raise StodNoDisponible("No se pudo consultar STOD de pruebas.") from exc
+            raise StodNoDisponible(f"No se pudo consultar {self._config.nombre}.") from exc
         try:
             conexion.autocommit = False
             cursor = conexion.cursor()
@@ -133,7 +133,7 @@ class ConsultasRobot:
             fila = cursor.fetchone() if cursor.description else None
             return dict(zip([d[0] for d in cursor.description], fila)) if fila else None
         except Exception as exc:
-            raise StodNoDisponible("No se pudo consultar STOD de pruebas.") from exc
+            raise StodNoDisponible(f"No se pudo consultar {self._config.nombre}.") from exc
         finally:
             for paso in (conexion.rollback, conexion.close):
                 try:
@@ -465,14 +465,14 @@ class StodPruebas(ConsultasRobot):
             conexion = self._conectar(self._cadena(), self._config.timeout)
         except Exception as exc:
             # El error del driver puede traer la cadena de conexión: no se propaga su texto.
-            raise StodNoDisponible("No se pudo consultar STOD de pruebas.") from exc
+            raise StodNoDisponible(f"No se pudo consultar {self._config.nombre}.") from exc
         try:
             cursor = conexion.cursor()
             cursor.execute(sql, tuple(params))
             columnas = [d[0] for d in cursor.description or ()]
             return [dict(zip(columnas, fila)) for fila in cursor.fetchall()]
         except Exception as exc:
-            raise StodNoDisponible("No se pudo consultar STOD de pruebas.") from exc
+            raise StodNoDisponible(f"No se pudo consultar {self._config.nombre}.") from exc
         finally:
             try:
                 conexion.close()

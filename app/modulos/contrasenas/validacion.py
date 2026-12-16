@@ -235,8 +235,8 @@ def _aceptar(s: Solicitud, stod) -> None:
     s.estado_contrasena = "GENERADA"
     _guardar(s, validacion)
     db.session.commit()
-    _evento("Contraseña grabada en STOD de pruebas", "generada", s, **generada)
-    flash(f"Contraseña {generada['serie']}-{generada['numero']} generada en STOD de pruebas "
+    _evento(f"Contraseña grabada en {configuracion.nombre_stod()}", "generada", s, **generada)
+    flash(f"Contraseña {generada['serie']}-{generada['numero']} generada en {configuracion.nombre_stod()} "
           f"(ID {generada['contrasena']}, {generada['facturas']} factura(s)).", "success")
     falla = views.generar_pdf_oficial(s, reutilizar=False)   # el PDF no afecta la grabación: se puede generar después
     if falla:
@@ -347,7 +347,7 @@ def validar(solicitud_id: int):
         _rechazar(s, stod)
         return destino
     if stod is None:
-        flash("STOD de pruebas no está configurado: no se puede validar.", "danger")
+        flash("STOD no está configurado: no se puede validar.", "danger")
         return destino
     try:
         {"corregir": _corregir, "aceptar": _aceptar, "recalcular": _recalcular}[accion](s, stod)

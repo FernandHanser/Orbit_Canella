@@ -47,7 +47,7 @@ def generadas_del_gerente(codigo: int, desde, hasta) -> list[tuple[Solicitud, di
     try:
         stod = views.fuente_stod()
     except ConfiguracionIncompleta as exc:
-        raise PaqueteNoDisponible(f"STOD de pruebas no está configurado ({exc}).") from exc
+        raise PaqueteNoDisponible(f"STOD no está configurado ({exc}).") from exc
     g = consulta.gerentes_de(solicitudes, stod)
     if g.aviso:
         raise PaqueteNoDisponible(g.aviso)

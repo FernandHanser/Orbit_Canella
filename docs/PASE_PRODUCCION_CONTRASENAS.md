@@ -87,6 +87,7 @@ Todo lo demás está listo o se hace el mismo día del pase (§4).
 | C4 | ~~Despliegue de producción~~ **Resuelto 13/12:** producción es el mismo .70, que se actualiza con cada push a `dev` | `.github/workflows/despliegue-pruebas.yml` |
 | C5 | ~~Fecha de corte~~ **Hecho el 13/12/2026:** en STOD de producción solo se graban (Aceptar, emisión automática y `revisar_forma_pago`) las solicitudes de correos llegados desde `CONTRASENAS_STOD_GRABAR_DESDE`. Si esa variable está vacía o no es válida, no se graba nada en producción. En STOD de pruebas no aplica | `reglas.motivo_anterior_al_pase`, `validacion.py`, `robot/emision.py` |
 | C6 | ~~Comando del pase~~ **Hecho el 13/12/2026:** `flask --app wsgi contrasenas pase-produccion revisar\|respaldar\|limpiar` (§5) | `app/modulos/contrasenas/pase.py`, `cli.py` |
+| C7 | ~~Textos «STOD de pruebas»~~ **Hecho el 16/12/2026:** la pantalla, las confirmaciones y los mensajes dicen «STOD de pruebas» solo mientras `CONTRASENAS_STOD_SERVIDOR` sea `128.1.200.70`. Con el servidor de producción dicen «STOD», sin tocar código. Los avisos de los candados (C1) siguen nombrando «STOD de pruebas» a propósito | `configuracion.ConfiguracionStod.nombre` |
 
 ### Lo que falta confirmar
 
