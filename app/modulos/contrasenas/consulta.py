@@ -126,7 +126,7 @@ def _gerentes_con_aviso(solicitudes, obtener_stod: Callable[[], FuenteStod]) -> 
     try:
         stod = obtener_stod()
     except ConfiguracionIncompleta as exc:
-        stod, aviso_configuracion = _SinStod(), f"STOD de pruebas no está configurado ({exc})."
+        stod, aviso_configuracion = _SinStod(), f"STOD no está configurado ({exc})."
     g = gerentes_de(solicitudes, stod)
     return g, (aviso_configuracion if g.aviso and aviso_configuracion else g.aviso)
 
@@ -228,7 +228,7 @@ def reporte(args: Mapping[str, str], hoy: date, obtener_stod: Callable[[], Fuent
                 g["total"] += float(f["Total"] or 0)
             r["gerentes"] = sorted(por_gerente.values(), key=lambda g: g["nombre"] or "")
     except ConfiguracionIncompleta as exc:
-        r["aviso"] = f"STOD de pruebas no está configurado ({exc})."
+        r["aviso"] = f"STOD no está configurado ({exc})."
     except StodNoDisponible as exc:
         r["aviso"] = str(exc)
     r["total"] = sum(g["total"] for g in r["gerentes"])
@@ -521,7 +521,8 @@ def datos_del_detalle(s, propuesta: dict | None, validacion: dict | None,
     gerentes de STOD (primero los de la cartera de Tesorería) y si se graba o es simulación."""
     from app.core.permisos import puede_operar
     d = {"puede_operar": puede_operar(), "editable": False, "vigente": None, "errores": [], "autorizadores": [],
-         "cartera": [], "persona_sin_gerente": None, "tercero_registrado": False, "grabacion": False, "aviso_stod": None}
+         "cartera": [], "persona_sin_gerente": None, "tercero_registrado": False, "grabacion": False, "aviso_stod": None,
+         "stod_nombre": "STOD"}
     if (validacion or {}).get("propuesta_validada") and s.estado_contrasena in ("VALIDADA", "GENERADA"):
         d["vigente"] = validacion["propuesta_validada"]
     if propuesta and any(a.get("tipo") == "tercero" for a in propuesta.get("alertas") or []):
@@ -539,7 +540,7 @@ def datos_del_detalle(s, propuesta: dict | None, validacion: dict | None,
     d["persona_sin_gerente"] = reglas.persona_sin_gerente(s.propuesta, mapeo)
     id_empresa = (propuesta.get("encabezado") or {}).get("id_empresa")
     if stod is None:
-        d["aviso_stod"] = "STOD de pruebas no está configurado: no se puede elegir el gerente ni aceptar."
+        d["aviso_stod"] = "STOD no está configurado: no se puede elegir el gerente ni aceptar."
     elif id_empresa:
         try:
             cartera = {reglas.normal(m.gerente) for m in mapeo}
@@ -549,7 +550,8 @@ def datos_del_detalle(s, propuesta: dict | None, validacion: dict | None,
         except StodNoDisponible as exc:
             d["aviso_stod"] = f"{exc} No se puede elegir el gerente ahora."
     try:
-        d["grabacion"] = configuracion.leer().grabar
+        config = configuracion.leer()
+        d["grabacion"], d["stod_nombre"] = config.grabar, config.nombre
     except ConfiguracionIncompleta:
         pass
     return d

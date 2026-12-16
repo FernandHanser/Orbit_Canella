@@ -42,9 +42,23 @@ class ConfiguracionStod:
     def es_pruebas(self) -> bool:
         return self.servidor == SERVIDOR_STOD_PRUEBAS
 
+    @property
+    def nombre(self) -> str:
+        """Cómo se nombra STOD en pantalla: el pase a producción solo cambia el servidor del ``.env``, y ningún
+        texto debe seguir diciendo «de pruebas» cuando ya se graba en producción."""
+        return "STOD de pruebas" if self.es_pruebas else "STOD"
+
 
 def _valor(nombre: str) -> str:
     return (os.environ.get(nombre) or "").strip()
+
+
+def nombre_stod() -> str:
+    """``ConfiguracionStod.nombre`` sin fallar si falta la configuración (entonces no se sabe cuál es: «STOD»)."""
+    try:
+        return leer().nombre
+    except ConfiguracionIncompleta:
+        return "STOD"
 
 
 def leer() -> ConfiguracionStod:

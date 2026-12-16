@@ -423,7 +423,7 @@ def test_si_stod_no_responde_el_error_es_claro_y_sin_datos_tecnicos(config_stod)
     stod = StodPruebas(config_stod, conectar=falla)
     with pytest.raises(StodNoDisponible) as error:
         stod.contrasenas_actuales([1])
-    assert str(error.value) == "No se pudo consultar STOD de pruebas."
+    assert str(error.value) == f"No se pudo consultar {config_stod.nombre}."   # «srv-pruebas» no es el .70: «STOD»
     assert "secreta" not in str(error.value) and "ODBC" not in str(error.value)
 
 
@@ -1416,7 +1416,8 @@ def test_cambiar_autorizador_se_bloquea_como_el_prototipo(app, administra, stod_
     assert aviso in html and 'name="autorizador"' not in html
 
 
-def test_cambiar_autorizador_graba_registra_y_actualiza_la_solicitud(app, administra, stod_acciones):
+def test_cambiar_autorizador_graba_registra_y_actualiza_la_solicitud(app, administra, stod_acciones, monkeypatch):
+    monkeypatch.setattr(configuracion, "nombre_stod", lambda: "STOD de pruebas")
     _detallada(ident=8)   # su validacion.stod.contrasena es 91234
     r = administra.post(CAMBIAR, data={"serie": "A", "numero": "87927", "contrasena_id": "91234", "autorizador": "20",
                                        "anterior": "15 - ANA", "persona": ["COMPRAS - Julissa Gomez"]},
@@ -1440,7 +1441,8 @@ def test_si_stod_rechaza_el_cambio_no_se_registra_nada(app, administra, stod_acc
     assert CambioAutorizador.query.count() == 0
 
 
-def test_anular_pide_motivo_graba_y_deja_la_solicitud_anulada(app, administra, stod_acciones, tmp_path):
+def test_anular_pide_motivo_graba_y_deja_la_solicitud_anulada(app, administra, stod_acciones, tmp_path, monkeypatch):
+    monkeypatch.setattr(configuracion, "nombre_stod", lambda: "STOD")   # en producción, sin «de pruebas»
     (tmp_path / "Contrasena_STOD_A-87927.pdf").write_bytes(b"%PDF-1.4")
     _detallada(ident=9, carpeta=str(tmp_path))
     r = administra.post(ANULAR, data={"serie": "A", "numero": "87927", "contrasena_id": "91234", "motivo": ""},
@@ -1448,7 +1450,7 @@ def test_anular_pide_motivo_graba_y_deja_la_solicitud_anulada(app, administra, s
     assert "Escriba el motivo" in r and stod_acciones.grabador.llamadas == []
     r = administra.post(ANULAR, data={"serie": "A", "numero": "87927", "contrasena_id": "91234", "motivo": "Factura duplicada"},
                         follow_redirects=True).get_data(as_text=True)
-    assert "A-87927 anulada en STOD de pruebas" in r and "#9 quedó como ANULADA" in r
+    assert "A-87927 anulada en STOD." in r and "#9 quedó como ANULADA" in r
     assert stod_acciones.grabador.llamadas == [("anular", 91234, "Factura duplicada", "ROBOT_STOD")]
     s = db.session.get(Solicitud, 9)
     assert s.estado_contrasena == "ANULADA" and json.loads(s.validacion)["anulaciones"][0]["motivo"] == "Factura duplicada"
@@ -2162,6 +2164,27 @@ def test_el_detalle_muestra_condicion_y_forma_de_pago_y_las_facturas_editables(a
     assert 'name="linea_referencia" value="928661615"' in html and 'name="linea_monto" value="500.00"' in html
     sin_forma = opera.get(_pendiente(41, propuesta=_propuesta(forma_pago=""))).get_data(as_text=True)
     assert "Sin forma de pago en SAP" in sin_forma
+
+
+def test_stod_se_nombra_de_pruebas_solo_mientras_el_servidor_es_el_de_pruebas(monkeypatch):
+    base = {"base": "STOD_SAPBONE", "usuario": "u", "contrasena": "c"}
+    assert configuracion.ConfiguracionStod(servidor="128.1.200.70", **base).nombre == "STOD de pruebas"
+    assert configuracion.ConfiguracionStod(servidor="SRV-STOD2022", **base).nombre == "STOD"
+    monkeypatch.delenv("CONTRASENAS_STOD_SERVIDOR", raising=False)
+    assert configuracion.nombre_stod() == "STOD"
+
+
+def test_en_produccion_la_pantalla_no_dice_stod_de_pruebas(app, opera, validar, monkeypatch):
+    monkeypatch.setattr(configuracion, "leer", lambda: configuracion.ConfiguracionStod(
+        servidor="SRV-STOD2022", base="STOD_SAPBONE", usuario="u", contrasena="c", grabar=True))
+    html = opera.get(_pendiente()).get_data(as_text=True)
+    assert "Aceptar graba en STOD<" in html and "de pruebas" not in html
+
+
+def test_la_nota_de_facturas_corregidas_sale_solo_si_hay_alguna(app, opera, validar):
+    assert "facturas corregidas a mano" not in opera.get(_pendiente()).get_data(as_text=True)
+    con = opera.get(_pendiente(41, validacion={"correcciones": _editar(total="600.00")})).get_data(as_text=True)
+    assert "facturas corregidas a mano" in con
 
 
 def test_aplicar_cambios_guarda_solo_la_factura_corregida_y_la_marca(app, opera, validar):

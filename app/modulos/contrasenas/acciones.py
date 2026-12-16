@@ -22,7 +22,7 @@ from app.core.logs import get_logger
 from app.core.permisos import solo_quien_administra
 from app.extensions import db
 
-from . import consulta, documentos, reglas, views
+from . import configuracion, consulta, documentos, reglas, views
 from .models import AnulacionContrasena, Autorizador, CambioAutorizador, Solicitud
 from .stod import StodNoDisponible
 from .stod_escritura import EscrituraBloqueada
@@ -48,7 +48,7 @@ def _buscar(stod, serie: str, numero: str) -> tuple[list[dict], str | None]:
     if not serie or not numero.isdigit():
         return [], "Escriba la serie y el número de la contraseña (ej. A y 87768)."
     if not stod:
-        return [], "STOD de pruebas no está configurado."
+        return [], "STOD no está configurado."
     try:
         resultados = stod.contrasenas_por_numero(serie, numero)
     except StodNoDisponible as exc:
@@ -116,10 +116,10 @@ def cambiar_autorizador():
                 encabezado["autorizador_codigo"], encabezado["autorizador_nombre"] = cambio["nuevo"], gerente
             s.validacion = json.dumps(validacion, ensure_ascii=False, default=str)
         db.session.commit()
-        log.info("Autorizador cambiado en STOD de pruebas", extra={"evento": "contrasenas.stod.autorizador_cambiado", "datos": {
+        log.info(f"Autorizador cambiado en {configuracion.nombre_stod()}", extra={"evento": "contrasenas.stod.autorizador_cambiado", "datos": {
             "contrasena": f"{serie}-{numero}", "id": contrasena_id, "anterior": cambio["anterior"], "nuevo": cambio["nuevo"],
             "personas": personas, "solicitud": s.id if s else None}})
-        flash(f"Autorizador de la contraseña {serie}-{numero} cambiado a {gerente} en STOD de pruebas.", "success")
+        flash(f"Autorizador de la contraseña {serie}-{numero} cambiado a {gerente} en {configuracion.nombre_stod()}.", "success")
         if personas:
             flash(f"Autorizadores: {', '.join(personas)} queda(n) con {gerente} para sus próximas OC.", "success")
         falla = views.generar_pdf_oficial(s, reutilizar=False) if s else None
@@ -139,7 +139,7 @@ def cambiar_autorizador():
             r["autorizadores"], creadores = r.get("autorizadores", []), []
         r["personas"] = [{"usuario": u, "panel": reglas.asignaciones_de(u, mapeo)} for u in creadores]
     historial = CambioAutorizador.query.order_by(CambioAutorizador.fecha.desc(), CambioAutorizador.id.desc()).limit(15).all()
-    return render_template("contrasenas/cambiar_autorizador.html", pestana="cambiar", serie=serie, numero=numero,
+    return render_template("contrasenas/cambiar_autorizador.html", stod_nombre=configuracion.nombre_stod(), pestana="cambiar", serie=serie, numero=numero,
                            resultados=resultados, error=error, historial=historial)
 
 
@@ -187,9 +187,9 @@ def anular_contrasena():
             autorizador=(f"{fila['Autorizador']} - {(fila['AutorizadorNombre'] or '').strip()}" if fila else None),
             motivo=motivo[:250], log_id=s.id if s else None, equipo=_quien()))
         db.session.commit()
-        log.info("Contraseña anulada en STOD de pruebas", extra={"evento": "contrasenas.stod.contrasena_anulada", "datos": {
+        log.info(f"Contraseña anulada en {configuracion.nombre_stod()}", extra={"evento": "contrasenas.stod.contrasena_anulada", "datos": {
             "contrasena": anulada["contrasena"], "id": contrasena_id, "motivo": motivo, "solicitud": s.id if s else None}})
-        flash(f"Contraseña {anulada['contrasena']} anulada en STOD de pruebas.", "success")
+        flash(f"Contraseña {anulada['contrasena']} anulada en {configuracion.nombre_stod()}.", "success")
         if s:
             flash(f"La solicitud #{s.id} quedó como ANULADA.", "success")
         return volver
@@ -202,5 +202,5 @@ def anular_contrasena():
         s = _solicitud_de(r["Contrasena"])
         r["solicitud"] = s.id if s else None
     historial = AnulacionContrasena.query.order_by(AnulacionContrasena.fecha.desc(), AnulacionContrasena.id.desc()).limit(15).all()
-    return render_template("contrasenas/anular.html", pestana="anular", serie=serie, numero=numero,
+    return render_template("contrasenas/anular.html", stod_nombre=configuracion.nombre_stod(), pestana="anular", serie=serie, numero=numero,
                            resultados=resultados, error=error, historial=historial)

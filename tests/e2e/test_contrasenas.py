@@ -148,7 +148,8 @@ def test_el_ojo_muestra_los_archivos_y_el_rechazo(page: Page, servidor, errores_
     rechazos.mkdir()
     _tramite_con_documentos(servidor, rechazos, ident=9021, estado="Rechazada", motivo="Faltan documentos base: Factura")
     entrar(page, servidor.url, "qa_operador")
-    page.goto(f"{servidor.url}/m/contrasenas/?desde=2026-11-16&hasta=2026-11-16")
+    # Con «estado» vacío («Todas»): sin él la lista abre solo con las aceptadas y no se ve la rechazada
+    page.goto(f"{servidor.url}/m/contrasenas/?desde=2026-11-16&hasta=2026-11-16&estado=")
 
     page.get_by_role("button", name="Ver los documentos de la solicitud 9020").click()
     ventana = page.locator("#ventana-archivos")

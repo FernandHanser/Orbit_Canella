@@ -202,7 +202,7 @@ def test_cambiar_autorizador_busca_confirma_y_graba_en_pruebas(page: Page, servi
 
     page.get_by_role("button", name="Cambiar autorizador").click()
     modal.get_by_role("button", name="Sí, cambiar").click()
-    expect(page.get_by_text("cambiado a LUIS PAZ - VENTAS en STOD de pruebas")).to_be_visible()
+    expect(page.get_by_text("cambiado a LUIS PAZ - VENTAS en STOD.")).to_be_visible()
     assert stod.grabador.llamadas[0][:3] == ("cambiar", 91234, 20)
 
 
@@ -217,7 +217,7 @@ def test_anular_exige_motivo_y_confirma(page: Page, servidor, errores_js, stod):
     page.get_by_label("Motivo de la anulación").fill("Prueba de aceptación QA")
     boton.click()
     page.locator("#modal-confirmar").get_by_role("button", name="Sí, anular").click()
-    expect(page.get_by_text("Contraseña A-87927 anulada en STOD de pruebas")).to_be_visible()
+    expect(page.get_by_text("Contraseña A-87927 anulada en STOD.")).to_be_visible()
     assert stod.grabador.llamadas == [("anular", 91234, "Prueba de aceptación QA", "ROBOT_STOD")]
 
 
