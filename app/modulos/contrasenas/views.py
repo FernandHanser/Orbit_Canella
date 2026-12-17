@@ -269,6 +269,20 @@ def paquete_json(solicitud_id: int):
         hojas, lambda n: url_for("contrasenas.paquete_miniatura", solicitud_id=s.id, n=n, compaginar=c)))
 
 
+def _marcar_impreso(s: Solicitud) -> None:
+    """La lista muestra «Impreso» (Tesorería, 17/12/2026). Si no se puede anotar, la impresión sale igual."""
+    from datetime import datetime, timezone
+    from flask_login import current_user
+    try:
+        s.impreso_en = reglas.a_hora_local(datetime.now(timezone.utc).replace(tzinfo=None))
+        s.impreso_por = current_user.usuario_stod
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        log.exception("No se anotó la impresión", extra={"evento": "contrasenas.documentos.impreso_sin_anotar",
+                                                         "datos": {"solicitud_id": s.id}})
+
+
 @bp.route("/solicitudes/<int:solicitud_id>/paquete.pdf")
 def paquete_pdf(solicitud_id: int):
     from flask import Response
@@ -284,9 +298,12 @@ def paquete_pdf(solicitud_id: int):
         return str(exc), 404
     except ValueError as exc:
         return str(exc), 400
+    pdf = documentos.armar_pdf(hojas, elegidas, notas)
     log.info("Paquete impreso", extra={"evento": "contrasenas.documentos.paquete", "datos": {
         "solicitud_id": s.id, "hojas": [n + 1 for n in elegidas], "con_notas": sorted(notas)}})
-    return en_marco(Response(documentos.armar_pdf(hojas, elegidas, notas), mimetype="application/pdf",
+    if s.estado == "Aceptada":
+        _marcar_impreso(s)
+    return en_marco(Response(pdf, mimetype="application/pdf",
                              headers={"Content-Disposition": f'inline; filename="Paquete_{s.id}.pdf"',
                                       "Cache-Control": "no-store"}))
 

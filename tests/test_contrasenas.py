@@ -1737,6 +1737,40 @@ def test_imprimir_hojas_elegidas_con_una_nota(tramite, tesoreria):
 def test_hojas_invalidas_dan_un_mensaje_claro(tramite, tesoreria, paginas):
     r = tesoreria.get(f"{DOCS}/paquete.pdf", query_string={"paginas": paginas})
     assert r.status_code == 400 and "Traceback" not in r.get_data(as_text=True)
+    assert db.session.get(Solicitud, 20).impreso_en is None   # no salió nada: no queda impreso
+
+
+def _celda_contrasena(html):
+    return re.search(r'title="Ver el detalle de la contraseña".*?</td>', html, re.S).group(0)
+
+
+@pytest.mark.parametrize("consulta", [{}, {"paginas": "1,3"}])
+def test_al_imprimir_una_aceptada_la_lista_la_muestra_impresa(tramite, tesoreria, stod_vista, monkeypatch, consulta):
+    lista = f"{INICIO}?desde=2026-12-01&hasta=2026-12-01"
+    assert "Impresa" not in _celda_contrasena(tesoreria.get(lista).get_data(as_text=True))
+    monkeypatch.setattr(reglas, "a_hora_local", lambda utc: datetime(2026, 12, 17, 9, 10))
+    assert tesoreria.get(f"{DOCS}/paquete.pdf", query_string=consulta).status_code == 200
+    s = db.session.get(Solicitud, 20)
+    assert (s.impreso_en, s.impreso_por) == (datetime(2026, 12, 17, 9, 10), "tesoreria")
+    celda = _celda_contrasena(tesoreria.get(lista).get_data(as_text=True))
+    assert "Impresa</span>" in celda and 'title="Impresa el 17/12/2026 09:10 por tesoreria"' in celda
+    assert celda.index("Generada") < celda.index("Impresa") < celda.index("A-87927")   # justo debajo del estado
+
+
+def test_imprimir_una_rechazada_no_la_marca(tramite, tesoreria):
+    db.session.get(Solicitud, 20).estado = "Rechazada"
+    db.session.commit()
+    assert tesoreria.get(f"{DOCS}/paquete.pdf").status_code == 200
+    assert db.session.get(Solicitud, 20).impreso_en is None
+
+
+def test_si_no_se_puede_anotar_la_impresion_el_pdf_sale_igual(tramite, tesoreria, monkeypatch):
+    def falla(*_a, **_k):
+        raise RuntimeError("base ocupada")
+    monkeypatch.setattr(reglas, "a_hora_local", falla)
+    r = tesoreria.get(f"{DOCS}/paquete.pdf")
+    assert r.status_code == 200 and r.mimetype == "application/pdf"
+    assert db.session.get(Solicitud, 20).impreso_en is None
 
 
 def test_miniatura_pequena_y_ampliada(tramite, tesoreria):
@@ -3091,6 +3125,23 @@ def test_deshacer_la_migracion_del_dia_no_lo_borra(app_vacia):
         _fila_sin_numero(conexion, 1, "Aceptada", 10)
     downgrade(revision=REVISION_SIN_DIA)
     assert "dia_trabajo" in {c["name"] for c in inspect(db.engine).get_columns(TABLA)}
+
+
+REVISION_SIN_IMPRESO = "3ae955fca8c3"
+
+
+def test_la_migracion_de_impreso_respeta_las_columnas_ya_agregadas_y_no_las_borra(app_vacia):
+    upgrade(revision=REVISION_SIN_IMPRESO)
+    with db.engine.begin() as conexion:
+        conexion.execute(text(f'ALTER TABLE "{TABLA}" ADD impreso_en DATETIME'))
+        _fila_sin_numero(conexion, 1, "Aceptada", 10)
+        conexion.execute(text(f"UPDATE \"{TABLA}\" SET impreso_en = '2026-12-17 09:10:00' WHERE id = 1"))
+    upgrade()
+    assert {"impreso_en", "impreso_por"} <= {c["name"] for c in inspect(db.engine).get_columns(TABLA)}
+    downgrade(revision=REVISION_SIN_IMPRESO)
+    with db.engine.connect() as conexion:
+        assert conexion.execute(text(f'SELECT impreso_en, impreso_por FROM "{TABLA}"')).one() == (
+            "2026-12-17 09:10:00", None)
 
 
 def _nueva(ident, estado):
