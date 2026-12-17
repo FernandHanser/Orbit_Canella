@@ -174,9 +174,6 @@ def tipo_emision(propuesta, estado=None):
     motivo = motivo_por_cuenta(cuentas, e.get("fecha_recepcion"))
     if motivo:
         return "MANUAL", motivo
-    if sin_correo_en_stod(propuesta):
-        # Creada sola, la contraseña no le llegaría a nadie: Tesorería la crea y la hace llegar (15/12/2026)
-        return "MANUAL", "El proveedor no tiene correo registrado en STOD."
     return "AUTOMATICA", f"Condición de pago {', '.join(sorted({t for _, t in condiciones}))}."
 
 

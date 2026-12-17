@@ -132,7 +132,9 @@ class TestArmarPropuesta:
         assert "parcial" in tipos(p, "info")
 
     def test_proveedor_sin_correo(self, stod_falso):
-        assert "correo" in tipos(armar(stod_falso(correos=[])), "info")
+        p = armar(stod_falso(correos=[]))
+        assert "correo" in tipos(p, "info")
+        assert any("se enviará a quien mandó el correo" in a["mensaje"] for a in p["alertas"])
 
     def test_empresa_no_reconocida(self, stod_falso):
         assert "empresa" in tipos(armar(stod_falso(empresa=False)), "bloqueo")
@@ -310,11 +312,12 @@ class TestTipoEmision:
         p["lineas"].append({"orden_compra": "1", "referencia": "VIEJA", "de_entrega_previa": True})
         assert reglas.tipo_emision(p)[0] == "AUTOMATICA"
 
-    def test_proveedor_sin_correo_en_stod_es_manual(self):
-        """Sin correo en STOD la contraseña no le llega al proveedor: la crea Tesorería con Aceptar (15/12/2026)."""
+    def test_proveedor_sin_correo_en_stod_tambien_se_emite_sola(self):
+        """Tesorería, 17/12/2026: sin correo en STOD la contraseña va a quien mandó el correo, así que le llega a alguien
+        y puede crearse sola (desde el 15/12/2026 quedaba para Aceptar)."""
         p = self.propuesta([("42017333", "30 dias")])
         p["encabezado"]["correos_proveedor"] = 0
-        assert reglas.tipo_emision(p) == ("MANUAL", "El proveedor no tiene correo registrado en STOD.")
+        assert reglas.tipo_emision(p)[0] == "AUTOMATICA"
 
     @pytest.mark.parametrize("correos", [1, 2, None])
     def test_con_correo_o_sin_consultarlo_no_cambia(self, correos):

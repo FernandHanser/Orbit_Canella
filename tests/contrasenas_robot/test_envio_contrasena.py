@@ -197,8 +197,26 @@ class TestEnvio:
         assert "Estimados proveedores de Canella:" in mensaje.get_body(("html",)).get_content()
         assert envio["resultado"] == "Enviada" and envio["texto"] == "copia de ORBIT"
 
-    def test_proveedor_sin_correo_queda_pendiente_de_entrega(self, app, registro, pdf, smtp, monkeypatch):
+    def test_sin_correo_en_stod_va_a_quien_mando_el_correo(self, app, registro, pdf, smtp, monkeypatch):
+        # Tesorería, 17/12/2026: el proveedor sin correo en STOD la recibe en la dirección desde la que llegaron la OC
+        # y la factura (o la persona de Canella que la reenvió), con las mismas copias de siempre
         monkeypatch.setitem(_CFG, "actual", replace(_CFG["actual"], modo="produccion"))
+        with app.test_request_context():
+            envio = ec.enviar_contrasena_al_proveedor(registro, StodCorreos(correos=[]), pdf, _CFG["actual"], "ROBOT_STOD")
+        [(_, para, cc)] = smtp
+        assert para == ["v@p.com", "tesoreria.qa@canella.com.gt", "stod@canella.com.gt"]
+        assert cc == ["stod@canella.com.gt", "usuario.qa@canella.com.gt"]
+        assert envio["resultado"] == "Enviada" and envio["destino"] == "remitente"
+
+    def test_con_correo_en_stod_no_va_al_remitente(self, app, registro, pdf, smtp, monkeypatch):
+        monkeypatch.setitem(_CFG, "actual", replace(_CFG["actual"], modo="produccion"))
+        with app.test_request_context():
+            envio = ec.enviar_contrasena_al_proveedor(registro, StodCorreos(), pdf, _CFG["actual"], "ROBOT_STOD")
+        assert "v@p.com" not in envio["para"] and envio["destino"] == "stod"
+
+    def test_sin_correo_en_stod_ni_remitente_valido_queda_pendiente_de_entrega(self, app, registro, pdf, smtp, monkeypatch):
+        monkeypatch.setitem(_CFG, "actual", replace(_CFG["actual"], modo="produccion"))
+        registro.remitente = "Desconocido"
         with app.test_request_context():
             envio = ec.enviar_contrasena_al_proveedor(registro, StodCorreos(correos=[]), pdf, _CFG["actual"], "ROBOT_STOD")
         assert smtp == [] and envio["resultado"] == ec.SIN_CORREO and envio["eml"] is None

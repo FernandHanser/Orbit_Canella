@@ -160,9 +160,10 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
 7. **Emisión automática:** graba sola, sin Aceptar, la contraseña nueva que no tiene alertas y
    cuya condición de pago no es CONTADO ni 8 días. Sin límite por día (Tesorería, 15/12/2026); un tope diario
    opcional se pone con `CONTRASENAS_EMISION_MAX_POR_DIA` mayor que 0.
-   - **Proveedor sin correo en STOD** (15/12/2026): no se crea sola, porque la contraseña no le llegaría a nadie.
-     Queda para Aceptar, y la lista muestra «Sin correo en STOD» debajo de la contraseña. Si lo registran en
-     STOD, Recalcular la vuelve a evaluar.
+   - **Proveedor sin correo en STOD** (desde el 17/12/2026, Tesorería): se crea sola como cualquier otra, porque
+     la contraseña se envía a quien mandó el correo (ver «Enviar al proveedor»). La lista sigue mostrando «Sin
+     correo en STOD» debajo de la contraseña, y al pasar el mouse dice a qué dirección va. Del 15 al 17/12/2026
+     quedaba para Aceptar, porque entonces no le llegaba a nadie.
    - **Gerente asignado desde Autorizadores** (16/12/2026): cuando se registra en la pestaña Autorizadores a quien
      hizo la OC, el panel le pone el gerente a sus solicitudes pendientes que lo esperaban. En la siguiente vuelta
      de `revisar_forma_pago` (cada minuto) el robot intenta crear cada una **una sola vez**, con las mismas reglas
@@ -576,12 +577,17 @@ rechazado no cambia. Pruebas: `test_robot_rechaza_las_solicitudes_nuevas_de_excl
 `test_persona_excluida_compara_el_nombre_exacto` y `test_excluidos_se_ven_y_se_quitan`.
 
 **Enviar al proveedor (07/12/2026).** STOD toma el correo del proveedor de su tabla «Mantenimiento de Proveedores»
-(`CPRO_ContrasenasProveedores*`, procedimiento `CPRO_ObtenerCorreoProveedor`), no de SAP; ORBIT hace lo mismo. Si al
-generar la contraseña el proveedor no estaba allí, queda «Pendiente de entrega». En el detalle de una contraseña
+(`CPRO_ContrasenasProveedores*`, procedimiento `CPRO_ObtenerCorreoProveedor`), no de SAP; ORBIT hace lo mismo. Si el
+proveedor no está allí, desde el 17/12/2026 (Tesorería) la contraseña va a **quien mandó el correo** con la OC y la
+factura: el proveedor o la persona de Canella que lo reenvió, que se la hace llegar. Sale igual que siempre (texto del
+SP de STOD, PDF oficial y las mismas copias) y el envío queda con `destino: remitente` (`stod` si fue al correo de
+STOD); el detalle lo dice debajo del resultado. Solo si el remitente tampoco es una dirección válida queda «Pendiente
+de entrega». En el detalle de una contraseña
 GENERADA, la fila «Contraseña al proveedor» muestra el último envío y el botón «Enviar al proveedor» (o «Reenviar»
 si ya salió), para quien opera: vuelve a leer los correos de STOD en ese momento y envía el mismo correo con el PDF
 oficial de siempre, según `CONTRASENAS_NOTIFICACIONES_MODO`. Cada intento queda en `envios_proveedor` con
 `origen: manual:<usuario>`. Pruebas: `test_enviar_al_proveedor_busca_el_correo_en_stod_al_pulsar`,
+`test_sin_correo_en_stod_va_a_quien_mando_el_correo`, `test_sin_correo_en_stod_ni_remitente_valido_queda_pendiente_de_entrega`,
 `test_enviar_al_proveedor_solo_con_la_contrasena_grabada` y `test_quien_supervisa_no_envia_al_proveedor`.
 
 **Gerente por departamento (07/12/2026).** Para quien tiene varios gerentes en Autorizadores (Ingrid Velásquez,
