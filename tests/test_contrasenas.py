@@ -47,6 +47,7 @@ def sin_stod_real(monkeypatch):
     monkeypatch.setattr(crystal, "_ejecutar_programa", prohibido)
 TABLA = "CONTRASENAS_SOLICITUDES"
 REVISION_ANTERIOR = "c2e8b5a41f07"
+REVISION_ADOPCION = "03faba6c56e6"
 
 
 # ---------------------------------------------------------------- acceso (RF-1, RF-2)
@@ -121,7 +122,7 @@ def test_la_migracion_adopta_la_tabla_del_prototipo_sin_tocarla(app_vacia):
         conexion.execute(text(_DDL_PROTOTIPO))
         conexion.execute(text(_FILA_PROTOTIPO))
     columnas_antes = [c["name"] for c in inspect(db.engine).get_columns(TABLA)]
-    upgrade()
+    upgrade(revision=REVISION_ADOPCION)
     assert _filas() == [(7, "proveedor@empresa.test")]
     assert [c["name"] for c in inspect(db.engine).get_columns(TABLA)] == columnas_antes
 
@@ -2888,3 +2889,129 @@ def test_el_detalle_muestra_los_documentos_junto_a_los_datos(tramite, tesoreria)
     sin_carpeta = tesoreria.get(_detallada(ident=23)).get_data(as_text=True)
     assert "visor-documento" not in sin_carpeta.split("</style>")[-1].split('id="ventana-archivos"')[0].replace(
         "contrasenas.css", "") and "Imprimir todo" not in sin_carpeta
+
+
+# ---------------------------------------------------------------- número correlativo de aceptadas y rechazadas
+# Tesorería, 16/12/2026: el panel numera a la izquierda las aceptadas y las rechazadas, cada una con su lista desde el 1.
+
+REVISION_SIN_NUMEROS = "d8f1b3c5a702"
+INDICES_NUMEROS = {f"UQ_{TABLA}_numero_aceptada", f"UQ_{TABLA}_numero_rechazada"}
+
+
+def _fila_sin_numero(conexion, ident, estado, hora, numero_aceptada=None):
+    conexion.execute(text(f'INSERT INTO "{TABLA}" (id, msg_id, sender, subject, date_received, status, numero_aceptada) '
+                          "VALUES (:i, :m, 'p@x.test', 'Trámite', :f, :e, :n)"),
+                     {"i": ident, "m": f"M{ident}", "f": datetime(2026, 12, 16, hora), "e": estado, "n": numero_aceptada})
+
+
+def _numeros():
+    with db.engine.connect() as conexion:
+        return {i: (a, r) for i, a, r in conexion.execute(
+            text(f'SELECT id, numero_aceptada, numero_rechazada FROM "{TABLA}"'))}
+
+
+def test_la_migracion_numera_por_llegada_y_respeta_las_columnas_ya_agregadas(app_vacia):
+    # En AUTOMATE_CANELLA las dos columnas se agregaron a mano (16/12/2026, 21:23), antes que esta migración
+    upgrade(revision=REVISION_SIN_NUMEROS)
+    with db.engine.begin() as conexion:
+        conexion.execute(text(f'ALTER TABLE "{TABLA}" ADD numero_aceptada INTEGER'))
+        conexion.execute(text(f'ALTER TABLE "{TABLA}" ADD numero_rechazada INTEGER'))
+        for ident, estado, hora in [(3, "Aceptada", 12), (1, "Aceptada", 10), (2, "Rechazada", 11), (4, "Rechazada", 13)]:
+            _fila_sin_numero(conexion, ident, estado, hora)
+    upgrade()
+    assert _numeros() == {1: (1, None), 3: (2, None), 2: (None, 1), 4: (None, 2)}
+    assert INDICES_NUMEROS <= {i["name"] for i in inspect(db.engine).get_indexes(TABLA)}
+
+
+def test_la_migracion_no_cambia_un_numero_ya_dado(app_vacia):
+    upgrade(revision=REVISION_SIN_NUMEROS)
+    with db.engine.begin() as conexion:
+        conexion.execute(text(f'ALTER TABLE "{TABLA}" ADD numero_aceptada INTEGER'))
+        conexion.execute(text(f'ALTER TABLE "{TABLA}" ADD numero_rechazada INTEGER'))
+        _fila_sin_numero(conexion, 1, "Aceptada", 10)
+        _fila_sin_numero(conexion, 2, "Aceptada", 11, numero_aceptada=1)
+    upgrade()
+    assert _numeros() == {2: (1, None), 1: (2, None)}
+
+
+def test_deshacer_la_migracion_de_numeros_no_los_borra(app_vacia):
+    upgrade()
+    with db.engine.begin() as conexion:
+        _fila_sin_numero(conexion, 1, "Aceptada", 10, numero_aceptada=1)
+    downgrade(revision=REVISION_SIN_NUMEROS)
+    assert _numeros() == {1: (1, None)}
+    assert not INDICES_NUMEROS & {i["name"] for i in inspect(db.engine).get_indexes(TABLA)}
+
+
+def _nueva(ident, estado):
+    s = Solicitud(id=ident, msg_id=f"N{ident}", remitente="p@x.test", asunto="Trámite",
+                  recibido=datetime(2026, 12, 16, 10, ident), estado=estado)
+    db.session.add(s)
+    return s
+
+
+def test_cada_estado_lleva_su_propia_lista_de_numeros(app):
+    nuevas = [_nueva(i, e) for i, e in enumerate(["Aceptada", "Rechazada", "Aceptada", "Aceptada", "Rechazada"], 1)]
+    for s in nuevas:
+        s.numerar()
+    db.session.commit()
+    assert [(s.numero_aceptada, s.numero_rechazada) for s in nuevas] == [(1, None), (None, 1), (2, None), (3, None),
+                                                                        (None, 2)]
+    assert [s.correlativo for s in nuevas] == [1, 1, 2, 3, 2]
+    nuevas[0].numerar()
+    assert nuevas[0].numero_aceptada == 1
+
+
+def test_la_base_no_deja_repetir_un_numero(app):
+    from sqlalchemy.exc import IntegrityError
+    a, b = _nueva(1, "Aceptada"), _nueva(2, "Aceptada")
+    a.numero_aceptada = b.numero_aceptada = 1
+    with pytest.raises(IntegrityError):
+        db.session.commit()
+    db.session.rollback()
+
+
+def test_las_pendientes_se_numeran_por_orden_de_llegada(app):
+    for ident, estado in [(3, "Aceptada"), (1, "Aceptada"), (2, "Rechazada")]:
+        _nueva(ident, estado)
+    db.session.commit()
+    assert Solicitud.numerar_pendientes() == 3
+    db.session.commit()
+    numeros = {s.id: (s.numero_aceptada, s.numero_rechazada) for s in Solicitud.query.all()}
+    assert numeros == {1: (1, None), 3: (2, None), 2: (None, 1)}
+    assert Solicitud.numerar_pendientes() == 0
+
+
+def test_en_sql_server_la_numeracion_se_aparta_hasta_confirmar(app, monkeypatch):
+    # Quien numera al mismo tiempo (el robot y quien rechaza en el panel) espera a que el otro confirme
+    from app.modulos.contrasenas import models
+    sentencias, modo = [], ["Exclusive"]
+    monkeypatch.setattr(db.session, "get_bind", lambda *a, **k: SimpleNamespace(dialect=SimpleNamespace(name="mssql")))
+    monkeypatch.setattr(db.session, "execute", lambda sql, parametros=None: sentencias.append(str(sql))
+                        or SimpleNamespace(scalar=lambda: modo[0]))
+    models.apartar_la_numeracion()
+    assert "sp_getapplock" in sentencias[0] and "@LockOwner = 'Transaction'" in sentencias[0]
+    modo[0] = "NoLock"
+    with pytest.raises(models.NumeracionOcupada):
+        models.apartar_la_numeracion()
+
+
+def test_rechazar_en_el_panel_conserva_su_numero_y_toma_el_siguiente_de_rechazadas(app, opera, validar):
+    rechazada = _nueva(30, "Rechazada")
+    rechazada.numero_rechazada = 4
+    url = _pendiente(40)
+    db.session.get(Solicitud, 40).numerar()
+    db.session.commit()
+    _accion(opera, url, "rechazar")
+    s, _ = _recargar(40)
+    assert (s.estado, s.numero_aceptada, s.numero_rechazada, s.correlativo) == ("Rechazada", 1, 5, 5)
+
+
+def test_la_lista_muestra_el_numero_a_la_izquierda(app, tesoreria, stod_vista):
+    _guardar(1, hora=15), _guardar(2, hora=16, estado="Rechazada"), _guardar(3, hora=17)
+    db.session.get(Solicitud, 1).numero_aceptada = 7
+    db.session.get(Solicitud, 2).numero_rechazada = 3
+    db.session.commit()
+    html = " ".join(tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&estado=").get_data(as_text=True).split())
+    assert "<thead><tr><th>N.º</th><th>Fecha y hora</th>" in html
+    assert re.findall(r'<td class="celda-correlativo[^"]*">([^<]*)</td>', html) == ["—", "3", "7"]

@@ -97,6 +97,16 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    - Mantener la tabla de autorizadores y la de proveedores de terceros.
    - Anular y cambiar autorizador, con los SP oficiales.
    - Revisar el control de correos.
+   - **Número de cada registro** (16/12/2026, pedido de Tesorería): la lista muestra a la izquierda («N.º») el
+     número de la solicitud en su lista; las aceptadas y las rechazadas tienen cada una la suya, desde el 1 y por
+     orden de llegada (`numero_aceptada` y `numero_rechazada` en `CONTRASENAS_SOLICITUDES`). El robot numera al
+     final de cada corrida de `revisar_buzon`, así que un correo que falla no gasta número. Un número dado no
+     cambia: si Tesorería rechaza en el panel una aceptada, conserva el suyo y recibe el siguiente de rechazadas
+     (queda un hueco en las aceptadas). En SQL Server, el robot y el panel no numeran a la vez (`sp_getapplock`,
+     solo sobre la numeración) y un índice único filtrado impide repetir un número. Las dos columnas se agregaron
+     a mano en AUTOMATE_CANELLA el 16/12/2026 a las 21:23, con respaldo previo
+     (`AUTOMATE_CANELLA_20261216_2122.bak`); la migración `d1ccf4cf63f6` las respeta, numera las 15 que ya
+     había y crea los índices.
 7. **Emisión automática:** graba sola, sin Aceptar, la contraseña nueva que no tiene alertas y
    cuya condición de pago no es CONTADO ni 8 días. Sin límite por día (Tesorería, 15/12/2026); un tope diario
    opcional se pone con `CONTRASENAS_EMISION_MAX_POR_DIA` mayor que 0.

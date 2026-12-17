@@ -326,3 +326,59 @@ def test_solo_cuentan_las_imagenes_adjuntas_no_los_logos_pegados(robot, monkeypa
                                                       _adjunto("ORDENDECOMPRA.png", tipo="image/png")]})
     _correr()
     assert vistas == [["ORDENDECOMPRA.png"]]
+
+
+def test_cada_correo_toma_el_siguiente_numero_de_su_lista(robot, monkeypatch):
+    """Tesorería, 16/12/2026: aceptadas y rechazadas se numeran aparte, por orden de llegada. Un correo que falla no
+    gasta número: lo toma cuando se vuelve a procesar."""
+    import os
+
+    def leer(pdfs):
+        nombre = os.path.basename(pdfs[0])
+        if nombre.startswith("scan"):
+            return _sin_oc_ni_factura(pdfs)
+        oc = nombre.split("-")[1].split(".")[0]
+        if oc in robot.falla_en:
+            raise RuntimeError("OCR falló")
+        return _metadata(pdfs, oc)
+    monkeypatch.setattr(correo, "extract_metadata_from_documents", leer)
+    monkeypatch.setattr(correo, "_avisar_proveedor", lambda *a, **k: None)
+    robot.buzon = BuzonFalso([_mensaje(i) for i in range(1, 5)],
+                             {"ID-1": [_adjunto("OC-1.pdf")], "ID-2": [_adjunto("scan.pdf")],
+                              "ID-3": [_adjunto("OC-3.pdf")], "ID-4": [_adjunto("OC-4.pdf")]})
+    robot.falla_en = {"3"}
+    _correr(lote="4")
+    numeros = lambda: {s.msg_id: (s.estado, s.numero_aceptada, s.numero_rechazada) for s in Solicitud.query.all()}
+    assert numeros() == {"ID-1": ("Aceptada", 1, None), "ID-2": ("Rechazada", None, 1), "ID-4": ("Aceptada", 2, None)}
+    robot.falla_en = set()
+    _correr()
+    assert numeros()["ID-3"] == ("Aceptada", 3, None)
+
+
+def test_la_solicitud_de_un_excluido_solo_toma_numero_de_rechazada(robot, monkeypatch):
+    # El robot la rechaza al crearla («No es de Tesorería»): no debe gastar un número de aceptadas
+    monkeypatch.setattr(correo, "_rechazar_excluidas", lambda solicitudes: [
+        setattr(s, "estado", "Rechazada") or s.id for s in solicitudes])
+    robot.buzon = BuzonFalso([_mensaje(1)])
+    _correr()
+    s = Solicitud.query.one()
+    assert (s.estado, s.numero_aceptada, s.numero_rechazada) == ("Rechazada", None, 1)
+
+
+def test_si_la_numeracion_esta_ocupada_la_corrida_no_falla_y_numera_en_la_siguiente(robot, monkeypatch):
+    # Lo procesado ya pudo avisar al proveedor o grabar en STOD: deshacerlo por el número lo volvería a procesar
+    from app.modulos.contrasenas.models import NumeracionOcupada
+    ocupada, original = [True], Solicitud.numerar_pendientes
+
+    def numerar():
+        if ocupada[0]:
+            raise NumeracionOcupada("ocupada")
+        return original()
+    monkeypatch.setattr(Solicitud, "numerar_pendientes", numerar)
+    robot.buzon = BuzonFalso([_mensaje(1)])
+    assert _correr().estado == "exito"
+    assert Solicitud.query.one().numero_aceptada is None
+    ocupada[0] = False
+    _correr()
+    db.session.expire_all()
+    assert Solicitud.query.one().numero_aceptada == 1
