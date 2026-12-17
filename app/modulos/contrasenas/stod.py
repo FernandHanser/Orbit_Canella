@@ -36,6 +36,11 @@ _SQL_AUTORIZADORES = (
 _SQL_EMPRESAS = ("SELECT Id_Empresa, LTRIM(RTRIM(Nombre)) AS Nombre FROM CPRO_Empresa WITH (NOLOCK) "
                  "WHERE Status <> 3 ORDER BY Id_Empresa")
 
+# Para reconocer la empresa de una OC solo cuentan las que tienen SAP: STOD de producción tiene una fila «CANELLA »
+# sin servidor (Id 8, creada el 03/09/2026) que por parecido de nombre le quitaba a Canella S.A. (Id 1) sus OC.
+_SQL_EMPRESAS_CON_SAP = ("SELECT Id_Empresa, Nombre FROM CPRO_Empresa WITH (NOLOCK) "
+                         "WHERE Status <> 3 AND LTRIM(RTRIM(ISNULL(Servidor, ''))) <> '' ORDER BY Id_Empresa")
+
 # «Rep. Diario de Contraseña» de STOD (CPRO_RepContrasenasPA en quetzales y CPRO_RepContrasenasPA$ en dólares),
 # más los códigos de contraseña y autorizador para agrupar, como reporte_diario del prototipo.
 _SQL_REPORTE = (
@@ -142,10 +147,13 @@ class ConsultasRobot:
                     pass
 
     def obtener_empresas(self) -> dict[str, int]:
-        """Catálogo de CPRO_Empresa: nombre en mayúsculas → Id_Empresa. Vacío si STOD no responde."""
+        """Catálogo de CPRO_Empresa: nombre en mayúsculas → Id_Empresa. Vacío si STOD no responde. Con dos filas del
+        mismo nombre queda la de menor Id_Empresa."""
         try:
-            return {str(f["Nombre"]).strip().upper(): f["Id_Empresa"]
-                    for f in self._consultar("SELECT Id_Empresa, Nombre FROM CPRO_Empresa")}
+            empresas: dict[str, int] = {}
+            for f in self._consultar(_SQL_EMPRESAS_CON_SAP):
+                empresas.setdefault(str(f["Nombre"]).strip().upper(), f["Id_Empresa"])
+            return empresas
         except StodNoDisponible:
             return {}
 
@@ -195,7 +203,7 @@ class ConsultasRobot:
         nombre = _normal_empresa(nombre_empresa_ocr)
         if not nombre or nombre == "EMPRESA DESCONOCIDA":
             return None
-        empresas = self._consultar("SELECT Id_Empresa, Nombre FROM CPRO_Empresa WHERE Status <> 3")
+        empresas = self._consultar(_SQL_EMPRESAS_CON_SAP)
         for e in empresas:
             if _normal_empresa(e["Nombre"]) == nombre:
                 return e

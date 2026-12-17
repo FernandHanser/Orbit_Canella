@@ -50,7 +50,7 @@ def stod_con(responder):
 
 
 def _empresas(sql):
-    if "FROM CPRO_Empresa" in sql and "Servidor" not in sql:
+    if "FROM CPRO_Empresa" in sql and "WHERE Id_Empresa = ?" not in sql:
         return ["Id_Empresa", "Nombre"], [(1, "CANELLA, S.A."), (5, "VESA")]
     return None
 
@@ -98,6 +98,22 @@ def test_empresa_por_nombre_completo_o_por_su_palabra_principal():
     assert stod.empresa_stod("Canella Sociedad Anonima")["Id_Empresa"] == 1
     assert stod.empresa_stod("EMPRESA_DESCONOCIDA") is None
     assert stod.empresa_stod("OTRA") is None
+
+
+def test_una_empresa_sin_sap_no_le_quita_sus_oc_a_canella():
+    """STOD de producción (16/12/2026): «CANELLA » (Id 8) sin servidor de SAP; INVERCA repetida, una dada de baja."""
+    def responder(sql, params):
+        filas = [(1, "CANELLA S.A.", "128.1.200.167", 0), (6, "INVERCA", "128.1.200.85", 1),
+                 (7, "INVERCA", "128.1.200.85", 3), (8, "CANELLA ", "", 1)]
+        if "Status <> 3" in sql:
+            filas = [f for f in filas if f[3] != 3]
+        if "ISNULL(Servidor, '')" in sql:
+            filas = [f for f in filas if f[2].strip()]
+        return ["Id_Empresa", "Nombre"], [(i, n) for i, n, _, _ in filas]
+    stod, _ = stod_con(responder)
+    assert stod.buscar_id_empresa("CANELLA SOCIEDAD ANONIMA") == 1
+    assert stod.empresa_stod("CANELLA SOCIEDAD ANONIMA")["Id_Empresa"] == 1
+    assert stod.buscar_id_empresa("INVERCA") == 6
 
 
 def test_datos_de_las_oc_en_sap_con_moneda_proveedor_y_centros():
