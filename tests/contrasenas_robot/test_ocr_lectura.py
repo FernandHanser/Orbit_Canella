@@ -188,6 +188,27 @@ class TestMontos:
     def test_sin_fila_totales(self):
         assert ocr._total_fila_totales("Total Q 2,000.00") is None
 
+    # Roble Blanco (rechazada N.º 30 del 17/12/2026): la fila trae subtotal, descuento y total; el mayor es el
+    # subtotal antes del descuento y la factura salía con un sobremonto igual al descuento
+    ROBLE_BLANCO = ("DESCRIPCIÓN CANTIDAD PRECIO SUBTOTAL DESCUENTO VALOR EXENTO OTROS IMPUESTOS TOTAL (GTQ) "
+                    "41000150 - CHOCOLATES 84 UN 15.00 1,260.00 126.00 1,134.00 13006118 - RON 20 UN 180.00 3,600.00 "
+                    "398.00 3,202.00 TOTALES4,860.00 524.00 4,336.00 TOTAL EN GTQ: CUATRO MIL TRESCIENTOS TREINTA Y "
+                    "SEIS CON 00/100 Certificador: GUATEFACTURAS")
+
+    def test_fila_totales_con_columna_de_descuento_toma_el_total_despues_del_descuento(self):
+        assert ocr._total_fila_totales(self.ROBLE_BLANCO) == 4336.0
+
+    def test_fila_totales_sin_columna_de_descuento_sigue_tomando_el_mayor(self):
+        # Total con IVA, IVA y base: la resta también da el último, pero sin descuento el total es el mayor
+        assert ocr._total_fila_totales("IVA TOTALES: 1,120.00 120.00 1,000.00") == 1120.0
+
+    def test_fila_totales_con_descuento_que_no_cuadra_sigue_tomando_el_mayor(self):
+        assert ocr._total_fila_totales("DESCUENTO TOTALES: 4,860.00 500.00 4,336.00") == 4860.0
+
+    def test_total_en_gtq_escrito_en_letras(self):
+        assert ocr._total_en_letras(self.ROBLE_BLANCO) == 4336.0
+        assert ocr._total_en_letras("TOTAL EN GTQ: 4,336.00 Certificador: GUATEFACTURAS") is None
+
 
 class TestNitsExcluidos:
     @pytest.mark.parametrize("nit", ["32561-9", "325619", "32581-9", "3256", "6001020-7",
