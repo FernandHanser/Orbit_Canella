@@ -152,6 +152,14 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      `128.1.200.167`). Así la fecha límite de recepción es siempre la de STOD; el SP solo lee. Si STOD no
      responde, sale la copia de ORBIT (versión del SP del 25/11/2026: el 23 del mes, el 18 en diciembre de 2026,
      sábado o domingo al viernes) y el envío queda anotado con `texto: copia de ORBIT`.
+   - **Reenvío de un trámite ya aceptado, caso 13 (16/12/2026, #7799/#7800):** el proveedor escribió a
+     proveedores-canella@ y 4 minutos después reenvió el mismo correo («Fwd:») a la dirección de Tesorería; las
+     dos llegan al mismo buzón. El segundo es DUPLICADO y el aviso de rechazo le hacía creer que su trámite no
+     pasó. Si todas las facturas repetidas del correo están en un trámite **Aceptada**, el aviso es
+     `ya_recibidos`: «Ya recibimos sus documentos: su contraseña de pago está en trámite» (o «ya fue generada»,
+     con su número de STOD), con la fecha de llegada del trámite aceptado. Se enciende con `duplicados`, se envía
+     una sola vez por factura (junto con los de duplicados) y su copia también queda en «Correo de rechazos». Si
+     el correo trae además documentos nuevos o el trámite anterior fue rechazado, sigue el aviso de duplicados.
    - **Copia de los avisos de rechazo (16/12/2026, pedido de Tesorería):** el aviso sale por SMTP desde el
      remitente de STOD y no queda en ningún buzón. Después de enviarlo en modo `produccion`, el robot guarda una
      copia en la carpeta «Correo de rechazos» del buzón de Tesorería (`CONTRASENAS_CORREO_CARPETA_RECHAZOS`; vacía =

@@ -534,7 +534,13 @@ def _avisos_del_registro(r, por_oc, metadata):
         return [("oc_pagada", r["pagos_oc"])]
     avisos = []
     if r.get("duplicadas"):
-        avisos.append(("duplicados", r["duplicadas"]))
+        # Si todo el correo es un reenvío de trámites aceptados, se le confirma al proveedor en lugar de rechazarlo
+        recibidas = _llegada_de_tramites_aceptados(r["duplicadas"]) if r.get("estado_final") == "DUPLICADO" else None
+        if recibidas:
+            avisos.append(("ya_recibidos", [dict(d, recibida=recibidas[str(d["factura"]).strip()])
+                                            for d in r["duplicadas"]]))
+        else:
+            avisos.append(("duplicados", r["duplicadas"]))
     if r.get("faltantes") and metadata.get("ImagenesAdjuntas"):
         avisos.append(("documentos_en_imagen", [[nombre] for nombre in metadata["ImagenesAdjuntas"]]))
     elif r.get("faltantes"):
@@ -636,13 +642,33 @@ def _motivo_para_no_responder(remitente, asunto, msg_id, buzon):
     return None
 
 
+_AVISOS_POR_FACTURA = ("duplicados", "ya_recibidos")
+
+
 def _facturas_ya_avisadas(destinatario):
-    """Facturas de las que ya se envió el aviso de duplicado a este remitente ("Aviso duplicados: Enviada [F1, F2]")."""
+    """Facturas de las que ya se avisó a este remitente que estaban repetidas ("Aviso duplicados: Enviada [F1, F2]"
+    o "Aviso ya_recibidos: Enviada [F1]")."""
     avisadas = set()
     for (notificacion,) in Solicitud.query.with_entities(Solicitud.notificacion).filter(
-            Solicitud.remitente == destinatario, Solicitud.notificacion.like("Aviso duplicados: Enviada [%")):
+            Solicitud.remitente == destinatario,
+            db.or_(*(Solicitud.notificacion.like(f"Aviso {tipo}: Enviada [%") for tipo in _AVISOS_POR_FACTURA))):
         avisadas.update(f.strip() for f in notificacion.split("[", 1)[1].rstrip("]").split(","))
     return avisadas
+
+
+def _llegada_de_tramites_aceptados(duplicadas):
+    """Llegada (hora de Guatemala) del primer trámite aceptado que trae cada factura repetida: {factura: "dd/mm/aaaa
+    hh:mm"}. None si alguna no está en un trámite aceptado."""
+    llegadas = {}
+    for d in duplicadas:
+        factura = str(d["factura"]).strip()
+        candidatas = (Solicitud.query.filter(Solicitud.estado == "Aceptada", Solicitud.facturas.like(f"%{factura}%"))
+                      .order_by(Solicitud.recibido, Solicitud.id))
+        previa = next((s for s in candidatas if factura in re.split(r"\s*[/,;]\s*", s.facturas or "")), None)
+        if previa is None:
+            return None
+        llegadas[factura] = (previa.recibido - timedelta(hours=6)).strftime("%d/%m/%Y %H:%M")
+    return llegadas
 
 
 def _copiar_aviso(buzon, para, aviso) -> None:
@@ -671,7 +697,8 @@ def _avisar_proveedor(email_log, destinatario, tipo, filas, asunto, fecha_correo
     (vacío por defecto: hoy ninguno se envía) y NOTIFICACIONES_MODO no es 'log'; nunca a direcciones noreply
     (facturadores electrónicos) ni al personal de Canella (CORREO_DOMINIO_INTERNO). Un fallo no afecta el trámite."""
     from . import avisos
-    if tipo not in _avisos.avisos_proveedor:
+    # El caso 13 reemplaza al aviso de duplicados cuando el trámite ya fue aceptado: se enciende con el mismo
+    if (tipo if tipo != "ya_recibidos" else "duplicados") not in _avisos.avisos_proveedor:
         log.info(f"🔕 Aviso '{tipo}' a {destinatario} desactivado (AVISOS_PROVEEDOR): {filas}")
         return
     if _avisos.modo == "log":
@@ -684,23 +711,25 @@ def _avisar_proveedor(email_log, destinatario, tipo, filas, asunto, fecha_correo
     if motivo:
         log.info(f"🔕 Aviso '{tipo}' omitido: {destinatario} {motivo}")
         return
-    if tipo == "duplicados":
+    if tipo in _AVISOS_POR_FACTURA:
         # Un solo aviso por factura a cada proveedor: si reenvía el mismo correo no se le vuelve a avisar
         avisadas = _facturas_ya_avisadas(destinatario)
         filas = [d for d in filas if str(d["factura"]) not in avisadas]
         if not filas:
-            log.info(f"🔕 Aviso 'duplicados' omitido: ya se avisó a {destinatario} de esas facturas")
+            log.info(f"🔕 Aviso '{tipo}' omitido: ya se avisó a {destinatario} de esas facturas")
             return
     try:
         # fecha_correo viene en UTC; Guatemala es UTC-6 todo el año
         fecha = (fecha_correo - timedelta(hours=6)).strftime("%d/%m/%Y %H:%M")
-        if tipo == "duplicados":
+        if tipo in _AVISOS_POR_FACTURA:
             # Contraseña de STOD de cada factura repetida, si ya tiene (solo lectura)
             en_stod = {}
             if stod_db:
                 en_stod = {str(x["Referencia"]).strip(): f"{str(x['Serie']).strip()}-{x['Numero']}"
                            for x in stod_db.contrasenas_de_facturas([d["factura"] for d in filas])}
-            aviso = avisos.aviso_duplicados(asunto, fecha, [dict(d, contrasena=en_stod.get(str(d["factura"]))) for d in filas])
+            con_contrasena = [dict(d, contrasena=en_stod.get(str(d["factura"]))) for d in filas]
+            armar = avisos.aviso_duplicados if tipo == "duplicados" else avisos.aviso_ya_recibidos
+            aviso = armar(asunto, fecha, con_contrasena)
         elif tipo == "documentos_incompletos":
             aviso = avisos.aviso_documentos_incompletos(asunto, fecha, filas)
         else:
@@ -712,7 +741,7 @@ def _avisar_proveedor(email_log, destinatario, tipo, filas, asunto, fecha_correo
         if resultado == "Enviada" and _avisos.modo == "produccion" and _avisos.envio_medio != "owa":
             _copiar_aviso(buzon, destinatario, aviso)
         # Las facturas avisadas quedan anotadas: con ellas se evita repetir el aviso (_facturas_ya_avisadas)
-        facturas = f" [{', '.join(str(d['factura']) for d in filas)}]" if tipo == "duplicados" else ""
+        facturas = f" [{', '.join(str(d['factura']) for d in filas)}]" if tipo in _AVISOS_POR_FACTURA else ""
         email_log.notificacion = f"Aviso {tipo}: {resultado}{facturas}"[:255]
     except Exception as e:
         log.error(f"❌ No se pudo enviar el aviso '{tipo}': {e}")

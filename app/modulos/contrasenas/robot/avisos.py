@@ -60,6 +60,22 @@ def aviso_duplicados(asunto_original: str = "", fecha_recibido: str = "", duplic
     return {"asunto": asunto, "html": cuerpo, "logo": LOGO_CORREO}
 
 
+ASUNTO_YA_RECIBIDOS = "Canella, S.A. - Documentos ya recibidos: su contraseña de pago está en trámite"
+ASUNTO_YA_RECIBIDOS_GENERADA = "Canella, S.A. - Documentos ya recibidos: su contraseña de pago ya fue generada"
+
+
+def aviso_ya_recibidos(asunto_original: str = "", fecha_recibido: str = "", recibidos=None) -> dict:
+    """Aviso para quien reenvía documentos de un trámite que ya fue aceptado (caso 13, #7799/#7800): el rechazo por
+    duplicado le hacía creer que su trámite no pasó. `recibidos`: [{'factura', 'oc', 'recibida', 'contrasena'}]."""
+    recibidos = recibidos or []
+    generada = bool(recibidos) and all(d.get("contrasena") for d in recibidos)
+    asunto = ((ASUNTO_YA_RECIBIDOS_GENERADA if generada else ASUNTO_YA_RECIBIDOS)
+              + (f" (Ref: {asunto_original})" if asunto_original else ""))
+    cuerpo = _plantilla("contrasenas/correo_aviso_ya_recibidos.html", asunto_original=asunto_original,
+                        fecha_recibido=fecha_recibido, recibidos=recibidos, generada=generada)
+    return {"asunto": asunto, "html": cuerpo, "logo": LOGO_CORREO}
+
+
 # Avisos por motivo de rechazo (plantilla común correos/aviso_proveedor.html). Las filas las arma el robot.
 AVISOS = {
     "monto": {
