@@ -271,12 +271,27 @@ def motivo_anterior_al_pase(recibido_utc: datetime | None, es_pruebas: bool, gra
     return None
 
 
-def ordenar(solicitudes):
-    """Por día de llegada, del más reciente al más antiguo; dentro de cada día las que ya tienen la
+# Solicitudes que todavía se están trabajando: pasan al día siguiente mientras sigan así (Tesorería, 17/12/2026)
+ESTADOS_EN_TRAMITE = ("PENDIENTE", "ERROR", "GRABANDO", "VALIDADA", "ESPERANDO_OC")
+
+
+def dia_de_llegada(recibido_utc: datetime) -> date:
+    return a_hora_local(recibido_utc).date()
+
+
+def dia_en_lista(s, hoy: date) -> date:
+    """El día en que la solicitud aparece en la lista. Mientras sigue en trámite está en el de hoy, aunque haya llegado
+    antes; ya resuelta se queda en su día de trabajo, que el robot fue pasando hasta el día en que se resolvió."""
+    dia = s.dia_trabajo or dia_de_llegada(s.recibido)
+    return hoy if s.estado_contrasena in ESTADOS_EN_TRAMITE and dia < hoy else dia
+
+
+def ordenar(solicitudes, hoy: date):
+    """Por día de la lista, del más reciente al más antiguo; dentro de cada día las que ya tienen la
     contraseña generada van al final, porque ya están completas."""
     def clave(s):
         local = a_hora_local(s.recibido)
-        return (-local.date().toordinal(), s.estado_contrasena == "GENERADA", -local.timestamp())
+        return (-dia_en_lista(s, hoy).toordinal(), s.estado_contrasena == "GENERADA", -local.timestamp())
     return sorted(solicitudes, key=clave)
 
 

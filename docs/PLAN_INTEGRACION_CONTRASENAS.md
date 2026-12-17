@@ -107,6 +107,16 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      a mano en AUTOMATE_CANELLA el 16/12/2026 a las 21:23, con respaldo previo
      (`AUTOMATE_CANELLA_20261216_2122.bak`); la migración `d1ccf4cf63f6` las respeta, numera las 15 que ya
      había y crea los índices.
+   - **Lo pendiente pasa al día siguiente** (17/12/2026, pedido de Tesorería): la lista de un día ya no es solo lo
+     que llegó ese día. Lo que sigue en trámite (`PENDIENTE`, `ERROR`, `GRABANDO`, `VALIDADA`, `ESPERANDO_OC`)
+     aparece siempre en la lista de hoy, con la etiqueta «Viene de otro día», y sale de la de su día de llegada. Lo
+     resuelto (generada, rechazada, anulada) se queda en el día en que se resolvió, también si había pasado de día:
+     así no desaparece de la lista de hoy al generarla. Cada solicitud guarda su día en `dia_trabajo`
+     (`CONTRASENAS_SOLICITUDES`): al llegar, el de llegada en hora de Guatemala; cada corrida de `revisar_buzon`
+     pasa a hoy las que siguen en trámite. Si el robot no corre, la lista igual las muestra hoy. La fecha y hora del
+     correo, la carpeta del trámite y el control de correos siguen con la llegada. El paquete del gerente toma las
+     fechas igual que la lista. La migración `3ae955fca8c3` agrega la columna si falta y da a cada solicitud su día
+     de llegada; al deshacerla la columna queda.
 7. **Emisión automática:** graba sola, sin Aceptar, la contraseña nueva que no tiene alertas y
    cuya condición de pago no es CONTADO ni 8 días. Sin límite por día (Tesorería, 15/12/2026); un tope diario
    opcional se pone con `CONTRASENAS_EMISION_MAX_POR_DIA` mayor que 0.

@@ -45,6 +45,16 @@ def sin_stod_real(monkeypatch):
     monkeypatch.setattr(stod_mod, "_conectar_pyodbc", prohibido)
     monkeypatch.setattr(stod_escritura, "_conectar_pyodbc", prohibido)
     monkeypatch.setattr(crystal, "_ejecutar_programa", prohibido)
+
+
+@pytest.fixture(autouse=True)
+def hoy_es_el_dia_de_las_pruebas(monkeypatch):
+    """Las pruebas abren la lista del 01/12/2026 con solicitudes de ese día. Con el reloj real, lo que sigue en
+    trámite estaría en el día de hoy y no en el 01/12."""
+    del_reloj = reglas.hoy_guatemala
+    monkeypatch.setattr(reglas, "hoy_guatemala", lambda ahora_utc=None: del_reloj(ahora_utc) if ahora_utc else DIA)
+
+
 TABLA = "CONTRASENAS_SOLICITUDES"
 REVISION_ANTERIOR = "c2e8b5a41f07"
 REVISION_ADOPCION = "03faba6c56e6"
@@ -296,9 +306,9 @@ def test_borde_de_medianoche():
     assert reglas.hoy_guatemala(datetime(2026, 12, 2, 5, 59)) == date(2026, 12, 1)
 
 
-def _s(ident, recibido, estado_contrasena=None, msg_id=None, estado="Aceptada"):
+def _s(ident, recibido, estado_contrasena=None, msg_id=None, estado="Aceptada", dia_trabajo=None):
     return SimpleNamespace(id=ident, recibido=recibido, estado_contrasena=estado_contrasena,
-                           msg_id=msg_id or f"M{ident}", estado=estado)
+                           msg_id=msg_id or f"M{ident}", estado=estado, dia_trabajo=dia_trabajo)
 
 
 def test_orden_por_dia_y_las_generadas_al_final_de_cada_dia():
@@ -310,7 +320,46 @@ def test_orden_por_dia_y_las_generadas_al_final_de_cada_dia():
         _s(5, datetime(2026, 12, 2, 17, 0)),
         _s(6, datetime(2026, 12, 2, 5, 0)),   # 23:00 del 01/12 en Guatemala: es del día 01/12
     ]
-    assert [f.id for f in reglas.ordenar(filas)] == [5, 4, 3, 6, 2, 1]
+    assert [f.id for f in reglas.ordenar(filas, HOY)] == [5, 4, 3, 6, 2, 1]
+
+
+# ---------------------------------------------------------------- lo pendiente pasa al día siguiente (17/12/2026)
+
+DIA_16, DIA_17, DIA_18 = date(2026, 12, 16), date(2026, 12, 17), date(2026, 12, 18)
+LLEGO_EL_16 = datetime(2026, 12, 17, 1, 40)   # 19:40 del 16/12 en Guatemala
+
+
+@pytest.mark.parametrize("estado_contrasena", reglas.ESTADOS_EN_TRAMITE)
+def test_lo_que_sigue_en_tramite_esta_en_el_dia_de_hoy(estado_contrasena):
+    s = _s(1, LLEGO_EL_16, estado_contrasena, dia_trabajo=DIA_16)
+    assert reglas.dia_en_lista(s, DIA_17) == DIA_17
+    assert reglas.dia_en_lista(s, DIA_18) == DIA_18   # y así todos los días, mientras no se resuelva
+
+
+@pytest.mark.parametrize("estado_contrasena", ["GENERADA", "RECHAZADA", "ANULADA", "COMPLETADA_EN_OTRO", None])
+def test_lo_resuelto_se_queda_en_su_dia(estado_contrasena):
+    assert reglas.dia_en_lista(_s(1, LLEGO_EL_16, estado_contrasena, dia_trabajo=DIA_16), DIA_17) == DIA_16
+
+
+def test_lo_que_paso_de_dia_y_se_genero_se_queda_en_el_dia_en_que_se_genero():
+    generada_el_17 = _s(1, LLEGO_EL_16, "GENERADA", dia_trabajo=DIA_17)
+    assert reglas.dia_en_lista(generada_el_17, DIA_18) == DIA_17
+
+
+def test_sin_dia_de_trabajo_cuenta_el_de_llegada_en_guatemala():
+    assert reglas.dia_de_llegada(LLEGO_EL_16) == DIA_16
+    assert reglas.dia_en_lista(_s(1, LLEGO_EL_16, "GENERADA"), DIA_17) == DIA_16
+    assert reglas.dia_en_lista(_s(1, LLEGO_EL_16, "PENDIENTE"), DIA_17) == DIA_17
+
+
+def test_lo_que_paso_de_dia_se_ordena_con_las_de_hoy_antes_de_las_generadas():
+    filas = [
+        _s(1, datetime(2026, 12, 17, 16, 0), "GENERADA", dia_trabajo=DIA_17),   # 10:00 del 17/12
+        _s(2, datetime(2026, 12, 17, 15, 0), "PENDIENTE", dia_trabajo=DIA_17),  # 09:00 del 17/12
+        _s(3, LLEGO_EL_16, "PENDIENTE", dia_trabajo=DIA_16),                    # pasa al 17/12
+        _s(4, datetime(2026, 12, 16, 22, 0), "GENERADA", dia_trabajo=DIA_16),   # se queda en el 16/12
+    ]
+    assert [f.id for f in reglas.ordenar(filas, DIA_17)] == [2, 3, 1, 4]
 
 
 def test_cuenta_correos_y_no_solicitudes():
@@ -522,14 +571,14 @@ DIA = date(2026, 12, 1)   # 06:00 UTC del 01/12 a 06:00 UTC del 02/12
 
 
 def _guardar(ident, hora=15, estado="Aceptada", estado_contrasena="PENDIENTE", gerente=None, contrasena=None,
-             msg_id=None, dia=1):
+             msg_id=None, dia=1, **otros):
     encabezado = {"autorizador_codigo": gerente[0], "autorizador_nombre": gerente[1]} if gerente else None
     validacion = {"stod": {"contrasena": contrasena, "serie": "A", "numero": ident}} if contrasena else None
     db.session.add(Solicitud(
         id=ident, msg_id=msg_id or f"M{ident}", remitente="p@x.test", asunto=f"Trámite {ident}",
         recibido=datetime(2026, 12, dia, hora, 0), estado=estado, estado_contrasena=estado_contrasena,
         propuesta=json.dumps({"encabezado": encabezado, "alertas": [], "lineas": []}) if encabezado else None,
-        validacion=json.dumps(validacion) if validacion else None))
+        validacion=json.dumps(validacion) if validacion else None, **otros))
     db.session.commit()
 
 
@@ -606,6 +655,55 @@ def test_sin_configuracion_de_stod_avisa_cual_falta_y_no_se_conecta(app):
         raise configuracion.ConfiguracionIncompleta("Faltan variables en .env: CONTRASENAS_STOD_BASE")
     p = consulta.pantalla({"desde": "2026-12-01"}, hoy=DIA, obtener_stod=sin_configurar)
     assert "CONTRASENAS_STOD_BASE" in p.aviso and p.gerentes == {}
+
+
+def _ids_del_dia(desde, hoy, hasta=None):
+    args = {"desde": desde.isoformat(), "hasta": (hasta or desde).isoformat()}
+    return [s.id for s in consulta.pantalla(args, hoy=hoy, obtener_stod=StodSimulado).pagina.items]
+
+
+def test_la_lista_de_hoy_trae_lo_pendiente_de_ayer_y_ayer_se_queda_con_lo_resuelto(app):
+    _guardar(1, dia=16)                                                  # pendiente del 16/12
+    _guardar(2, dia=16, estado_contrasena="GENERADA")
+    _guardar(3, dia=16, estado="Rechazada", estado_contrasena=None)
+    _guardar(4, dia=17)                                                  # llegó hoy
+    assert _ids_del_dia(DIA_17, hoy=DIA_17) == [4, 1]
+    assert _ids_del_dia(DIA_16, hoy=DIA_17) == [3, 2]
+    assert sorted(_ids_del_dia(DIA_16, hoy=DIA_17, hasta=DIA_17)) == [1, 2, 3, 4]   # una sola vez cada una
+
+
+def test_lo_que_paso_de_dia_y_se_genera_no_se_va_de_la_lista_en_que_se_genero(app):
+    _guardar(1, dia=16)
+    Solicitud.pasar_pendientes_a(DIA_17)   # el robot, al empezar el 17/12
+    db.session.get(Solicitud, 1).estado_contrasena = "GENERADA"
+    db.session.commit()
+    assert (_ids_del_dia(DIA_17, hoy=DIA_17), _ids_del_dia(DIA_16, hoy=DIA_17)) == ([1], [])
+    assert (_ids_del_dia(DIA_17, hoy=DIA_18), _ids_del_dia(DIA_18, hoy=DIA_18)) == ([1], [])
+
+
+def test_el_robot_pasa_a_hoy_solo_lo_que_sigue_en_tramite(app):
+    _guardar(1, dia=16), _guardar(2, dia=16, estado_contrasena="ERROR"), _guardar(3, dia=16, estado_contrasena="GENERADA")
+    _guardar(4, dia=16, estado="Rechazada", estado_contrasena=None), _guardar(5, dia=17)
+    assert Solicitud.pasar_pendientes_a(DIA_17) == 2
+    db.session.expire_all()
+    assert {s.id: s.dia_trabajo.day for s in Solicitud.query} == {1: 17, 2: 17, 3: 16, 4: 16, 5: 17}
+    assert Solicitud.pasar_pendientes_a(DIA_17) == 0
+
+
+def test_una_solicitud_nueva_toma_su_dia_de_llegada_en_guatemala(app):
+    _guardar(1, dia=17, hora=5)   # 23:00 del 16/12 en Guatemala
+    assert db.session.get(Solicitud, 1).dia_trabajo == DIA_16
+
+
+def test_una_fila_sin_dia_de_trabajo_sale_en_su_dia_de_llegada(app):
+    db.session.execute(text(_FILA_PROTOTIPO))   # generada, llegó el 01/12 a las 09:30 de Guatemala
+    db.session.execute(text(_FILA_PROTOTIPO.replace("(7, 'AAMk1#", "(8, 'AAMk2#").replace("'GENERADA'", "'PENDIENTE'")))
+    db.session.commit()
+    assert db.session.get(Solicitud, 7).dia_trabajo is None
+    assert (_ids_del_dia(DIA, hoy=DIA_17), _ids_del_dia(DIA_17, hoy=DIA_17)) == ([7], [8])
+    assert Solicitud.pasar_pendientes_a(DIA_17) == 1
+    db.session.expire_all()
+    assert (db.session.get(Solicitud, 7).dia_trabajo, db.session.get(Solicitud, 8).dia_trabajo) == (None, DIA_17)
 
 
 # ---------------------------------------------------------------- insignias (RF-6, RF-20)
@@ -698,6 +796,22 @@ def stod_vista(monkeypatch):
     stod = StodSimulado()
     monkeypatch.setattr(views, "fuente_stod", lambda: stod)
     return stod
+
+
+def test_la_lista_marca_lo_que_viene_de_otro_dia(app, tesoreria, stod_vista, monkeypatch):
+    monkeypatch.setattr(reglas, "hoy_guatemala", lambda ahora_utc=None: DIA_17)
+    _guardar(1, dia=16), _guardar(2, dia=17)
+    filas = tesoreria.get(f"{INICIO}?desde=2026-12-17&hasta=2026-12-17").get_data(as_text=True).split("<tr ")
+    marcadas = {ident: "Viene de otro día" in next(f for f in filas if f"Trámite {ident}<" in f) for ident in (1, 2)}
+    assert marcadas == {1: True, 2: False}
+
+
+def test_el_paquete_del_gerente_toma_las_fechas_de_la_lista(app, monkeypatch):
+    _guardar(1, dia=16, estado_contrasena="GENERADA", dia_trabajo=DIA_17, gerente=LUIS, contrasena=900)
+    stod = StodSimulado({900: dict(VIGENTE, Autorizador=20)})
+    monkeypatch.setattr(views, "fuente_stod", lambda: stod)
+    assert [s.id for s, _ in paquete_gerente.generadas_del_gerente(20, DIA_17, DIA_17)] == [1]
+    assert paquete_gerente.generadas_del_gerente(20, DIA_16, DIA_16) == []
 
 
 def test_la_lista_muestra_las_columnas_del_prototipo(app, tesoreria, stod_vista):
@@ -2858,7 +2972,7 @@ def test_la_lista_tiene_la_navegacion_del_prototipo(tramite, tesoreria, stod_vis
     assert 'data-motivo="Faltan documentos base: Orden de Compra"' in html and 'data-oc="42017399"' in html
     # Estado y gerente se aplican al elegirlos; el total cuenta correos y contraseñas del rango
     assert re.search(r'<select class="form-select" name="estado" id="f-estado" data-enviar-al-cambiar>', html)
-    assert "2 correos" in html and "(2 contraseñas) del 01/12/2026" in html
+    assert "2 correos" in html and "(2 contraseñas) de hoy" in html   # hoy, en estas pruebas, es el 01/12/2026
     assert 'data-refrescar="tabla"' in html and 'id="ventana-selector"' in html
     con_estado = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&estado=Rechazada").get_data(as_text=True)
     assert 'href="/m/contrasenas/?estado=Rechazada" class="btn btn-link">Hoy</a>' in con_estado
@@ -2941,6 +3055,42 @@ def test_deshacer_la_migracion_de_numeros_no_los_borra(app_vacia):
     downgrade(revision=REVISION_SIN_NUMEROS)
     assert _numeros() == {1: (1, None)}
     assert not INDICES_NUMEROS & {i["name"] for i in inspect(db.engine).get_indexes(TABLA)}
+
+
+REVISION_SIN_DIA = "d1ccf4cf63f6"
+
+
+def _dias():
+    with db.engine.connect() as conexion:
+        return {i: d for i, d in conexion.execute(text(f'SELECT id, dia_trabajo FROM "{TABLA}"'))}
+
+
+def test_la_migracion_da_a_cada_solicitud_su_dia_de_llegada_en_guatemala(app_vacia):
+    upgrade(revision=REVISION_SIN_DIA)
+    with db.engine.begin() as conexion:
+        _fila_sin_numero(conexion, 1, "Aceptada", 10)   # 04:00 del 16/12 en Guatemala
+        _fila_sin_numero(conexion, 2, "Aceptada", 5)    # 23:00 del 15/12 en Guatemala
+    upgrade()
+    assert _dias() == {1: "2026-12-16", 2: "2026-12-15"}
+
+
+def test_la_migracion_respeta_la_columna_ya_agregada_y_los_dias_que_tenga(app_vacia):
+    upgrade(revision=REVISION_SIN_DIA)
+    with db.engine.begin() as conexion:
+        conexion.execute(text(f'ALTER TABLE "{TABLA}" ADD dia_trabajo DATE'))
+        _fila_sin_numero(conexion, 1, "Aceptada", 10)
+        _fila_sin_numero(conexion, 2, "Aceptada", 11)
+        conexion.execute(text(f"UPDATE \"{TABLA}\" SET dia_trabajo = '2026-12-17' WHERE id = 2"))
+    upgrade()
+    assert _dias() == {1: "2026-12-16", 2: "2026-12-17"}
+
+
+def test_deshacer_la_migracion_del_dia_no_lo_borra(app_vacia):
+    upgrade()
+    with db.engine.begin() as conexion:
+        _fila_sin_numero(conexion, 1, "Aceptada", 10)
+    downgrade(revision=REVISION_SIN_DIA)
+    assert "dia_trabajo" in {c["name"] for c in inspect(db.engine).get_columns(TABLA)}
 
 
 def _nueva(ident, estado):

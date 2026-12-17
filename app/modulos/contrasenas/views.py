@@ -56,6 +56,7 @@ def inicio():
     filas = [{
         "s": s,
         "hora": reglas.a_hora_local(s.recibido),
+        "paso_de_dia": reglas.dia_en_lista(s, hoy) > reglas.dia_de_llegada(s.recibido),
         "insignia": reglas.insignia_contrasena(s.estado_contrasena, s.propuesta, s.validacion),
         "numero": reglas.numero_contrasena(s.validacion),
     } for s in p.pagina.items]

@@ -4,7 +4,7 @@
 el módulo la adopta tal como está. Los atributos van en español y apuntan a las columnas
 originales, que están en inglés, para no cambiar la tabla compartida.
 """
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy.dialects import mssql
 
@@ -18,6 +18,13 @@ _FECHA = db.DateTime().with_variant(mssql.DATETIME2(), "mssql")
 
 # Cada estado lleva su propia lista de números (Tesorería, 16/12/2026)
 _NUMERO_POR_ESTADO = {"Aceptada": "numero_aceptada", "Rechazada": "numero_rechazada"}
+
+
+def _dia_de_llegada(contexto):
+    recibido = contexto.get_current_parameters().get("date_received")
+    if isinstance(recibido, datetime):
+        return reglas.dia_de_llegada(recibido)
+    return recibido if isinstance(recibido, date) else None
 
 
 def _indice_de_numero(columna: str):
@@ -58,6 +65,9 @@ class Solicitud(db.Model):
     creado_en = db.Column("created_at", _FECHA)  # hora de Guatemala, como lo guardaba el prototipo
     numero_aceptada = db.Column(db.Integer)
     numero_rechazada = db.Column(db.Integer)
+    # Día de la lista en que se trabaja (Tesorería, 17/12/2026): el de llegada, y el robot lo pasa a hoy mientras siga
+    # en trámite. Admite vacío porque el prototipo insertaba sin él: entonces cuenta el de llegada.
+    dia_trabajo = db.Column(db.Date, default=_dia_de_llegada)
 
     @property
     def correlativo(self) -> int | None:
@@ -90,6 +100,15 @@ class Solicitud(db.Model):
         for s in pendientes:
             s.numerar()
         return len(pendientes)
+
+    @classmethod
+    def pasar_pendientes_a(cls, hoy) -> int:
+        """Pasa al día ``hoy`` las solicitudes que siguen en trámite de un día anterior. Las resueltas no se tocan:
+        se quedan en el día en que se resolvieron. Devuelve cuántas pasaron."""
+        return db.session.execute(
+            db.update(cls).where(cls.estado_contrasena.in_(reglas.ESTADOS_EN_TRAMITE),
+                                 db.or_(cls.dia_trabajo < hoy, cls.dia_trabajo.is_(None)))
+            .values(dia_trabajo=hoy), execution_options={"synchronize_session": False}).rowcount
 
 
 class NumeracionOcupada(RuntimeError):

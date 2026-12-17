@@ -2,14 +2,14 @@
 corriendo como en el Programador de tareas (``ejecutar_tarea``)."""
 import base64
 import json
-from datetime import datetime
+from datetime import date, datetime
 from types import SimpleNamespace
 
 import pytest
 
 from app.core.ejecuciones import ejecutar_tarea
 from app.extensions import db
-from app.modulos.contrasenas import configuracion, tareas, views
+from app.modulos.contrasenas import configuracion, reglas, tareas, views
 from app.modulos.contrasenas.models import CorreoProcesado, FacturaAcumulada, Solicitud
 from app.modulos.contrasenas.robot import correo
 
@@ -121,6 +121,32 @@ def test_sin_pdf_se_ignora_y_queda_anotado(robot):
     assert r.resultado["ignorados"] == 2 and Solicitud.query.count() == 0
     assert {c.msg_id for c in CorreoProcesado.query.all()} == {"ID-1", "ID-2"}
     assert _correr().estado == "sin_cambios"
+
+
+def _de_un_dia_anterior(ident, estado, estado_contrasena):
+    db.session.add(Solicitud(id=ident, msg_id=f"A{ident}", remitente="p@x.test", asunto="Trámite",
+                             recibido=datetime(2026, 12, 1, 15), estado=estado, estado_contrasena=estado_contrasena))
+
+
+def test_cada_corrida_pasa_a_hoy_lo_que_sigue_en_tramite(robot):
+    _de_un_dia_anterior(1, "Aceptada", "PENDIENTE"), _de_un_dia_anterior(2, "Rechazada", "RECHAZADA")
+    db.session.commit()
+    r = _correr()
+    assert r.estado == "exito" and r.resultado["pasadas_a_hoy"] == 1
+    db.session.expire_all()
+    assert {s.id: s.dia_trabajo for s in Solicitud.query} == {1: reglas.hoy_guatemala(), 2: date(2026, 12, 1)}
+    assert _correr().estado == "sin_cambios"
+
+
+def test_si_no_se_pueden_pasar_a_hoy_la_corrida_no_falla(robot, monkeypatch):
+    _de_un_dia_anterior(1, "Aceptada", "PENDIENTE")
+    db.session.commit()
+
+    def falla(hoy):
+        raise RuntimeError("base ocupada")
+    monkeypatch.setattr(Solicitud, "pasar_pendientes_a", falla)
+    r = _correr()
+    assert r.estado == "sin_cambios" and r.resultado["pasadas_a_hoy"] == 0
 
 
 def test_un_correo_que_falla_no_deja_nada_suyo_y_no_detiene_a_los_demas(robot):

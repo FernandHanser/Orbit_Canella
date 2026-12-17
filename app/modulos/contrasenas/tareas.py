@@ -1,7 +1,8 @@
 """Tareas del robot de contraseñas (spec 005), para el Programador de tareas:
 
 * ``revisar_buzon``: procesa los correos nuevos del buzón de Tesorería (``flask tareas ejecutar contrasenas
-  revisar_buzon``, cada minuto). Parámetro opcional ``lote`` (correos por corrida).
+  revisar_buzon``, cada minuto). Parámetro opcional ``lote`` (correos por corrida). Al terminar pasa al día de hoy,
+  en la lista, las solicitudes que siguen en trámite.
 * ``revisar_forma_pago``: vuelve a consultar en SAP la forma de pago de las solicitudes que la esperaban (cada
   minuto, 30 segundos después de ``revisar_buzon``: el módulo corre una tarea a la vez y así no se cruzan). En la
   misma vuelta intenta crear las que recibieron su gerente desde Autorizadores: así no hace falta otra tarea
@@ -13,7 +14,7 @@ from __future__ import annotations
 
 from app.extensions import db
 
-from . import configuracion, views
+from . import configuracion, reglas, views
 from .models import Solicitud
 from .robot import correo, emision
 
@@ -40,6 +41,20 @@ def _numerar(ctx) -> None:
         ctx.log.warning(f"No se pudieron numerar las solicitudes nuevas; se intenta en la siguiente corrida: {e}")
 
 
+def _pasar_pendientes_a_hoy(ctx) -> int:
+    """Lo que sigue en trámite pasa al día de hoy en la lista (Tesorería, 17/12/2026). Si no se puede, la corrida no
+    falla: la lista ya las muestra hoy y se pasan en la siguiente."""
+    try:
+        with db.session.begin_nested():
+            pasadas = Solicitud.pasar_pendientes_a(reglas.hoy_guatemala())
+    except Exception as e:
+        ctx.log.warning(f"No se pasaron al día de hoy las solicitudes pendientes; se intenta en la siguiente corrida: {e}")
+        return 0
+    if pasadas:
+        ctx.log.info(f"{pasadas} solicitud(es) pendiente(s) pasaron al día de hoy en la lista.")
+    return pasadas
+
+
 def revisar_buzon(ctx) -> dict:
     config = configuracion.leer_robot()
     config.exigir_buzon()
@@ -48,7 +63,9 @@ def revisar_buzon(ctx) -> dict:
     lote = int(ctx.parametros.get("lote") or config.lote)
     conteo = correo.revisar_buzon(fuente_buzon(config), stod, _emitir(stod, config), lote)
     _numerar(ctx)
-    if not (conteo["procesados"] or conteo["ignorados"] or conteo["con_error"] or conteo["movidos"]):
+    conteo["pasadas_a_hoy"] = _pasar_pendientes_a_hoy(ctx)
+    if not (conteo["procesados"] or conteo["ignorados"] or conteo["con_error"] or conteo["movidos"]
+            or conteo["pasadas_a_hoy"]):
         ctx.estado = "sin_cambios"
     elif conteo["con_error"]:
         ctx.estado = "advertencia"

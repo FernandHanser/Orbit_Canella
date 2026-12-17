@@ -111,7 +111,10 @@
               data-cargando-pagina="Cargando el registro…" data-cargando-detalle="{{ proveedor or 'Preparando los datos para generar la contraseña.' }}"
               {% if s.estado_contrasena == "GENERADA" %}class="fila-generada"{% endif %}>
             <td class="celda-correlativo fw-bold text-nowrap">{{ s.correlativo or "—" }}</td>
-            <td class="celda-ts">{{ f.hora.strftime("%d/%m/%Y %H:%M") }}</td>
+            <td class="celda-ts">{{ f.hora.strftime("%d/%m/%Y %H:%M") }}
+              {% if f.paso_de_dia %}<div><span class="badge bg-azure-lt mt-1" title="Llegó un día anterior y no se había terminado: pasó al día siguiente">
+                <i class="ti ti-calendar-repeat me-1"></i>Viene de otro día</span></div>{% endif %}
+            </td>
             <td class="small text-break" style="max-width: 14rem">{{ s.remitente }}</td>
             <td class="small text-break" style="min-width: 7rem; max-width: 15rem">{{ s.asunto }}</td>
             <td class="small">
