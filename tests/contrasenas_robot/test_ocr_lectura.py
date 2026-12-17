@@ -981,6 +981,68 @@ class TestVincularPorMonto:
         assert [f["orden_compra"] for f in facturas] == ["100", "100"]
 
 
+class TestRepartoEnGrupos:
+    """Plan E (Lanforita, #7829, 17/12/2026): las facturas de comisión no dicen su OC y tres de ellas son de una OC de
+    tres líneas; ninguna iguala sola un total y caían en la primera OC del correo (sobremonto en una, la otra sin
+    factura). Se reparten en grupos si hay una sola forma de que todas las OC del correo cuadren exacto."""
+
+    TOTALES = {"44018455": 10995.0, "44017875": 9500.0, "44018252": 39785.0}
+
+    def lanforita(self):
+        return [{"referencia": ref, "total": total, "orden_compra": "44018455", "vinculo": "global"}
+                for ref, total in (("105138553", "10,995.00"), ("2505329326", "6,795.00"), ("1621312096", "16,495.00"),
+                                   ("943801556", "16,495.00"), ("3020702274", "9,500.00"))]
+
+    def test_las_facturas_sin_oc_se_reparten_en_grupos_que_cuadran_exacto(self):
+        facturas, hojas = self.lanforita(), []
+        movidas = ocr.vincular_por_monto(facturas, dict(self.TOTALES), lambda fac, oc: hojas.append((fac["referencia"], oc)))
+        assert {f["referencia"]: f["orden_compra"] for f in facturas} == {
+            "105138553": "44018455", "3020702274": "44017875",
+            "2505329326": "44018252", "1621312096": "44018252", "943801556": "44018252"}
+        assert sorted((f["referencia"], antes, despues) for f, antes, despues in movidas) == [
+            ("1621312096", "44018455", "44018252"), ("2505329326", "44018455", "44018252"),
+            ("3020702274", "44018455", "44017875"), ("943801556", "44018455", "44018252")]
+        assert all(f["vinculo"] == "monto" for f, _, _ in movidas)
+        # Sus hojas también pasan a su OC, para que el PDF vaya a la carpeta de su contraseña
+        assert sorted(hojas) == sorted((f["referencia"], despues) for f, _, despues in movidas)
+
+    def test_si_hay_dos_repartos_posibles_no_se_adivina(self):
+        facturas = [{"referencia": r, "total": t, "orden_compra": "100", "vinculo": "global"}
+                    for r, t in (("F1", "200.00"), ("F2", "300.00"), ("F3", "200.00"), ("F4", "300.00"))]
+        assert ocr.vincular_por_monto(facturas, {"100": 500.0, "200": 500.0}) == []
+        assert {f["orden_compra"] for f in facturas} == {"100"}
+
+    def test_las_facturas_que_dicen_su_oc_no_se_mueven(self):
+        # El único reparto exacto movería F1 y F2, que nombran la OC 100: no se tocan
+        facturas = [{"referencia": "F1", "total": "50.00", "orden_compra": "100", "vinculo": "documento"},
+                    {"referencia": "F2", "total": "20.00", "orden_compra": "100", "vinculo": "documento"},
+                    {"referencia": "F3", "total": "100.00", "orden_compra": "100", "vinculo": "global"}]
+        assert ocr.vincular_por_monto(facturas, {"100": 100.0, "200": 70.0}) == []
+        assert {f["orden_compra"] for f in facturas} == {"100"}
+
+    def test_si_alguna_oc_no_quedaria_exacta_no_se_reparte(self):
+        # Falta la factura de la OC 300: no hay forma de que las tres cuadren y no se adivina con las otras dos
+        facturas = [{"referencia": r, "total": t, "orden_compra": "100", "vinculo": "global"}
+                    for r, t in (("F1", "100.00"), ("F2", "120.00"), ("F3", "80.00"))]
+        assert ocr.vincular_por_monto(facturas, {"100": 100.0, "200": 200.0, "300": 50.0}) == []
+        assert {f["orden_compra"] for f in facturas} == {"100"}
+
+    def test_una_factura_sin_numero_o_sin_monto_no_entra_al_reparto(self):
+        for cambio in ({"referencia": "Desconocida"}, {"total": "0.00"}):
+            facturas = self.lanforita()
+            facturas[2].update(cambio)
+            ocr.vincular_por_monto(facturas, dict(self.TOTALES))
+            assert [f["orden_compra"] for f in facturas if f["referencia"] != "3020702274"] == ["44018455"] * 4
+
+    def test_con_muchas_facturas_sin_reparto_posible_termina_pronto(self):
+        import time
+        facturas = [{"referencia": f"F{i}", "total": "2.00", "orden_compra": "100", "vinculo": "global"}
+                    for i in range(24)]
+        inicio = time.perf_counter()
+        assert ocr.vincular_por_monto(facturas, {"100": 15.0, "200": 15.0, "300": 18.0}) == []
+        assert time.perf_counter() - inicio < 5
+
+
 class TestNumeroDteEnTabla:
     """#7736 (Autoselect): «Serie / No. de DTE» en una fila y los valores debajo."""
 

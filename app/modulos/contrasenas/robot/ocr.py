@@ -1194,7 +1194,57 @@ def vincular_por_monto(facturas, totales, al_mover=None) -> list:
                 fac["nota"] = f"La factura {fac['referencia']} indica la OC {oc}; se asignó a esta OC porque su monto coincide exacto."
                 _mover(fac, destino)
                 suma_oc -= monto_fac
+
+    # PLAN E: si aún queda una OC excedida, las facturas que no nombran su OC se reparten en grupos. Cubre la OC de
+    # varias líneas con una factura por línea, en la que ninguna factura iguala sola el total (Lanforita, #7829). Solo
+    # si con el reparto TODAS las OC del correo cuadran exacto y no hay otro reparto posible: no se adivina.
+    sueltas = [f for f in facturas if f.get("vinculo") in ("global", "monto") or f["orden_compra"] not in totales]
+    excedida = any(sum(_monto(f["total"]) for f in facturas if f["orden_compra"] == oc) - (tot or 0) > 0.05
+                   for oc, tot in totales.items())
+    if sueltas and excedida and all(totales.values()) and all(
+            _monto(f["total"]) > 0 and str(f.get("referencia") or "") not in ("", "Desconocida") for f in sueltas):
+        faltante = {oc: round((tot - sum(_monto(f["total"]) for f in facturas
+                                         if f["orden_compra"] == oc and not any(f is s for s in sueltas))) * 100)
+                    for oc, tot in totales.items()}
+        reparto = _reparto_exacto_unico([round(_monto(f["total"]) * 100) for f in sueltas], faltante)
+        if reparto:
+            for fac, destino in zip(sueltas, reparto):
+                if destino != fac["orden_compra"]:
+                    log.info(f"  🔗 Plan E: Factura {fac['referencia']} (Q{fac['total']}) vinculada a OC {destino}: "
+                             "es el único reparto en que todas las OC del correo cuadran exacto")
+                    _mover(fac, destino)
     return movidas
+
+
+def _reparto_exacto_unico(montos, faltantes, limite_pasos=200_000):
+    """OC de cada monto (en centavos) si hay un solo reparto que deja cada faltante en cero (±5 centavos); None si no
+    hay, si hay más de uno o si buscarlo toma demasiado (muchas facturas): en la duda, no se adivina."""
+    ocs = list(faltantes)
+    resto = [faltantes[oc] for oc in ocs]
+    if any(r < -5 for r in resto) or abs(sum(montos) - sum(resto)) > 5 * len(ocs):
+        return None
+    orden = sorted(range(len(montos)), key=lambda i: -montos[i])
+    asignacion, hallados, pasos = [None] * len(montos), [], 0
+
+    def buscar(k):
+        nonlocal pasos
+        pasos += 1
+        if len(hallados) > 1 or pasos > limite_pasos:
+            return
+        if k == len(orden):
+            if all(abs(r) <= 5 for r in resto):
+                hallados.append([ocs[j] for j in asignacion])
+            return
+        i = orden[k]
+        for j in range(len(ocs)):
+            if montos[i] <= resto[j] + 5:
+                resto[j] -= montos[i]
+                asignacion[i] = j
+                buscar(k + 1)
+                resto[j] += montos[i]
+
+    buscar(0)
+    return hallados[0] if len(hallados) == 1 and pasos <= limite_pasos else None
 
 
 def extract_metadata_from_documents(pdf_paths: list) -> dict:

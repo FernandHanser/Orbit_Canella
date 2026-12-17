@@ -62,6 +62,14 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      cuando el correo no trae otra factura. La regla tolera lo que el OCR cambia en las escaneadas
      («Canela SA Nil: 32561-0»). Antes de activarla se revisaron solo leyendo 1,030 hojas de facturas y 1,054 de OC
      aceptadas, y 393 hojas escaneadas de la caché del OCR: solo marcó las facturas de venta de Canella.
+   - **Reparto en grupos por monto (17/12/2026).** Cuando una factura no dice su OC, el robot la une a la OC de su
+     mismo total (planes C y D). Eso no alcanza cuando una OC tiene varias líneas y llega una factura por línea:
+     ninguna iguala sola el total y todas caían en la primera OC del correo. Ejemplo, Lanforita #7829: las 3
+     comisiones de la OC 44018252 (Q39,785) quedaron en la 44018455, que salió con Q39,785 de sobremonto, y la
+     44018252 salió sin factura. Ahora, si una OC queda excedida, las facturas que no nombran su OC se reparten en
+     grupos, solo si con el reparto **todas** las OC del correo cuadran exacto y no hay otro reparto posible. Las
+     facturas que sí nombran su OC no se mueven. Si hay dos repartos posibles, falta la factura de alguna OC o el
+     cálculo se alarga demasiado, no se adivina y el trámite sigue como antes.
 3. **Consulta STOD y SAP** (servidores vinculados), solo con `SELECT`. Valida el proveedor, la
    condición de pago, los anticipos y si las facturas ya tienen contraseña.
    - Si la factura tiene una contraseña vigente del mismo proveedor, se bloquea.
