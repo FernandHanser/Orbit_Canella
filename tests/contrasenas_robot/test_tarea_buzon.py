@@ -382,3 +382,24 @@ def test_si_la_numeracion_esta_ocupada_la_corrida_no_falla_y_numera_en_la_siguie
     _correr()
     db.session.expire_all()
     assert Solicitud.query.one().numero_aceptada == 1
+
+
+def test_la_copia_del_aviso_se_guarda_como_enviada_y_leida():
+    # Exchange guarda como borrador lo que se crea sin enviarlo; con PR_MESSAGE_FLAGS = 1 queda como enviado y leído
+    from app.modulos.contrasenas.buzon import mensaje_de_copia
+    m = mensaje_de_copia(None, None, "Canella, S.A. - Aviso", "<p>Aviso</p>", "ventas@proveedor.com",
+                         "stod@canella.test", [("logo.png", b"\x89PNG", "logo_canella")])
+    assert m.banderas_mapi == 1
+    assert (m.subject, m.to_recipients[0].email_address, m.author.email_address) == (
+        "Canella, S.A. - Aviso", "ventas@proveedor.com", "stod@canella.test")
+    assert [(a.name, a.is_inline, a.content_id) for a in m.attachments] == [("logo.png", True, "logo_canella")]
+
+
+def test_la_carpeta_de_rechazos_se_configura():
+    import os
+    from unittest import mock
+    with mock.patch.dict(os.environ, {"CONTRASENAS_CARPETA": "C:/t"}, clear=False):
+        os.environ.pop("CONTRASENAS_CORREO_CARPETA_RECHAZOS", None)
+        assert configuracion.leer_robot().carpeta_rechazos == "Correo de rechazos"
+        os.environ["CONTRASENAS_CORREO_CARPETA_RECHAZOS"] = ""
+        assert configuracion.leer_robot().carpeta_rechazos == ""

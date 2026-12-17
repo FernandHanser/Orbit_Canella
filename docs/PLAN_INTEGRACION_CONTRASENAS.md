@@ -152,6 +152,12 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      `128.1.200.167`). Así la fecha límite de recepción es siempre la de STOD; el SP solo lee. Si STOD no
      responde, sale la copia de ORBIT (versión del SP del 25/11/2026: el 23 del mes, el 18 en diciembre de 2026,
      sábado o domingo al viernes) y el envío queda anotado con `texto: copia de ORBIT`.
+   - **Copia de los avisos de rechazo (16/12/2026, pedido de Tesorería):** el aviso sale por SMTP desde el
+     remitente de STOD y no queda en ningún buzón. Después de enviarlo en modo `produccion`, el robot guarda una
+     copia en la carpeta «Correo de rechazos» del buzón de Tesorería (`CONTRASENAS_CORREO_CARPETA_RECHAZOS`; vacía =
+     sin copia). La copia queda como correo enviado y leído, no como borrador, y lleva el mismo asunto, texto y
+     logo. Si la carpeta no existe o la copia falla, el aviso ya salió: solo queda una advertencia en el registro.
+     Con `CONTRASENAS_CORREO_ENVIO_MEDIO=owa` no se copia, porque el aviso ya queda en Elementos enviados.
 
 **Estado operativo** (según `docs/FUNCIONES_DESHABILITADAS.md` del prototipo):
 
@@ -406,7 +412,7 @@ pruebas; producción exige cambios de `.env` **y**, donde se indica, de código.
 | **PDF de Crystal** | `CONTRASENAS_CRYSTAL_DIR`, `CONTRASENAS_STOD_FORMATOS_DIR` | Ayudantes locales; formatos del .180 | Los mismos formatos del .180 | **Cambio de código preparado el 16/12/2026** (misma rama): `GenerarPdfContrasena.cs` y `GenerarReporteDiario.cs` aceptan `SRV-DESAIT5` y `SRV-STOD2022`. Se recompilan en el .70 el día del pase | Desarrollo, con autorización |
 | **SAP Business One** | Ninguna: se lee por los servidores vinculados de STOD (`CPRO_Empresa`) | SAP de producción, solo lectura | El que diga `CPRO_Empresa` del .180 | Confirmar que apunte a los mismos SAP | TI/DBA |
 | **Buzón** | `CONTRASENAS_OWA_SERVIDOR`, `_USUARIO`, `_CONTRASENA`, `_CORREO` | Buzón real de Tesorería, solo lectura | El oficial de proveedores (pendiente) o el mismo | Definir el buzón | TI y Tesorería |
-| **Lectura del buzón** | `CONTRASENAS_CORREO_DESDE`, `_MOVER_GENERADOS`, `_CARPETA_GENERADOS`, `_MARCAR_LEIDOS` | Desde 05/11/2026 08:12; mover y marcar apagados | Fecha de salida; mover y marcar por decidir | Fecha de salida y si se mueve o marca en el buzón | Tesorería |
+| **Lectura del buzón** | `CONTRASENAS_CORREO_DESDE`, `_MOVER_GENERADOS`, `_CARPETA_GENERADOS`, `_CARPETA_RECHAZOS`, `_MARCAR_LEIDOS` | Desde 05/11/2026 08:12; mover y marcar apagados | Fecha de salida; mover y marcar por decidir | Fecha de salida y si se mueve o marca en el buzón | Tesorería |
 | **Correos hacia afuera** | `CONTRASENAS_NOTIFICACIONES_MODO`, `_CORREO_PRUEBA`, `AVISOS_PROVEEDOR`, `ENVIAR_CONTRASENA_PROVEEDOR`, `AVISOS_MAX_POR_DIA` | Ausente = `log`; nada sale | `prueba` primero, luego `produccion` | Dirección de desvío (no existe en pruebas), qué avisos de los 12 se encienden y si se envía la contraseña | Tesorería |
 | **SMTP** | `CONTRASENAS_CORREO_SMTP_SERVIDOR`, `_REMITENTE`, `_ENVIO_MEDIO`, `CONTRASENA_REMITENTE`, `_COPIAS_CANELLA`, `_COPIAS_OTRAS_EMPRESAS` | `srv-ex2010`, remitente de STOD (sin uso por `log`) | Los mismos | Permitir el envío desde el servidor de ORBIT y confirmar remitente y copias | TI y Tesorería |
 | **Carpeta de documentos** | `CONTRASENAS_CARPETA` (en ORBIT no existe `STORAGE_PRODUCCION_ACTIVA`: se cambia la ruta) | En el .70 `E:\AUTOMATIZACION_CONTRASEÑAS`; en la PC `\\128.1.200.70\AUTOMATIZACION_CONTRASEÑAS` (la misma carpeta) | `E:\contabilidad\AUTOMATIZACION_CONTRASEÑAS` en el .70 (decisión del 13/12) | Ninguno. Cada solicitud guarda la ruta del equipo donde corrió el robot; si en otro equipo esa ruta no existe, el panel busca el mismo trámite (desde `Aceptadas\` o `Rechazadas\`) dentro del `CONTRASENAS_CARPETA` de ese equipo (`documentos.ubicar_carpeta`, 14/12/2026). Para ver desde la PC los documentos de producción, su `CONTRASENAS_CARPETA` debe apuntar a `\\128.1.200.70\AUTOMATIZACION_CONTRASEÑAS2` | — |

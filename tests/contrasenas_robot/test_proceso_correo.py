@@ -914,3 +914,60 @@ class TestFacturaSinSuOc:
                                        "nit_emisor": "COINCIDE", "vinculo": "global"}]
         [r] = es._evaluar_registros(self.metadata(), facturas, stod_falso(), datetime.now())
         assert r["estado"] == "Rechazada" and r["estado_final"] == "SOBREMONTO"
+
+
+class TestCopiaDelAvisoEnLaCarpetaDeRechazos:
+    """Tesorería, 16/12/2026: el aviso de rechazo sale por SMTP y no queda en ningún buzón. Se guarda una copia en la
+    carpeta «Correo de rechazos» del buzón de Tesorería."""
+
+    class Buzon:
+        def __init__(self, carpetas=("Correo de rechazos",), falla=None):
+            self.carpetas, self.falla, self.copias = set(carpetas), falla, []
+
+        def carpeta(self, nombre):
+            return f"carpeta:{nombre}" if nombre in self.carpetas else None
+
+        def guardar_copia(self, carpeta, asunto, html, para, remitente, imagenes):
+            if self.falla:
+                raise self.falla
+            self.copias.append((carpeta, asunto, para, remitente, [cid for _, _, cid in imagenes]))
+
+    def avisar(self, bd, monkeypatch, buzon, modo="produccion", resultado="Enviada"):
+        _avisos(monkeypatch, avisos_proveedor=frozenset({"monto"}), modo=modo, correo_prueba="prueba@canella.com.gt",
+                remitente="stod@canella.test")
+        monkeypatch.setattr(avisos, "enviar_aviso", lambda para, aviso, config: resultado)
+        bd.session.add(Solicitud(msg_id="m1", remitente="ventas@proveedor.com", asunto="s", estado="Rechazada",
+                                 recibido=datetime.now()))
+        bd.session.commit()
+        s = Solicitud.query.one()
+        es._avisar_proveedor(s, "ventas@proveedor.com", "monto", [["1", "100", "120", "+20"]], "Trámite OC 1",
+                             datetime.now(), buzon=buzon)
+        return s
+
+    def test_el_aviso_enviado_queda_copiado_en_la_carpeta(self, bd, monkeypatch):
+        buzon = self.Buzon()
+        s = self.avisar(bd, monkeypatch, buzon)
+        [(carpeta, asunto, para, remitente, imagenes)] = buzon.copias
+        assert (carpeta, para, remitente) == ("carpeta:Correo de rechazos", "ventas@proveedor.com", "stod@canella.test")
+        assert asunto.startswith("Canella, S.A. - ") and "Trámite OC 1" in asunto and imagenes == ["logo_canella"]
+        assert s.notificacion == "Aviso monto: Enviada"
+
+    @pytest.mark.parametrize("modo, resultado", [("prueba", "Enviada"), ("produccion", "Error: SMTP caído")])
+    def test_sin_aviso_real_al_proveedor_no_hay_copia(self, bd, monkeypatch, modo, resultado):
+        buzon = self.Buzon()
+        self.avisar(bd, monkeypatch, buzon, modo=modo, resultado=resultado)
+        assert buzon.copias == []
+
+    def test_sin_la_carpeta_el_aviso_sale_igual(self, bd, monkeypatch):
+        buzon = self.Buzon(carpetas=())
+        assert self.avisar(bd, monkeypatch, buzon).notificacion == "Aviso monto: Enviada" and buzon.copias == []
+
+    def test_si_la_copia_falla_el_aviso_queda_enviado(self, bd, monkeypatch):
+        s = self.avisar(bd, monkeypatch, self.Buzon(falla=ConnectionError("OWA caído")))
+        assert s.notificacion == "Aviso monto: Enviada"
+
+    def test_con_la_carpeta_vacia_en_la_configuracion_no_se_copia(self, bd, monkeypatch):
+        monkeypatch.setattr(es, "_config", replace(es._config, carpeta_rechazos=""))
+        buzon = self.Buzon()
+        self.avisar(bd, monkeypatch, buzon)
+        assert buzon.copias == []
