@@ -16,6 +16,16 @@ from . import reglas
 # y una comparación de Alembic contra la base real vería una diferencia que no existe.
 _FECHA = db.DateTime().with_variant(mssql.DATETIME2(), "mssql")
 
+# Cada estado lleva su propia lista de números (Tesorería, 16/12/2026)
+_NUMERO_POR_ESTADO = {"Aceptada": "numero_aceptada", "Rechazada": "numero_rechazada"}
+
+
+def _indice_de_numero(columna: str):
+    # Filtrado: en SQL Server un índice único solo admite un NULL, y las solicitudes de la otra lista lo llevan vacío
+    condicion = db.text(f"{columna} IS NOT NULL")
+    return db.Index(f"UQ_CONTRASENAS_SOLICITUDES_{columna}", columna, unique=True,
+                    mssql_where=condicion, sqlite_where=condicion)
+
 
 class Solicitud(db.Model):
     """Una contraseña propuesta por correo y por proveedor. Si un correo generó varias, comparten el
@@ -25,6 +35,7 @@ class Solicitud(db.Model):
     __table_args__ = (
         db.PrimaryKeyConstraint("id", name="PK_CONTRASENAS_SOLICITUDES"),
         db.UniqueConstraint("msg_id", name="UQ_CONTRASENAS_SOLICITUDES_msg_id"),
+        *(_indice_de_numero(c) for c in _NUMERO_POR_ESTADO.values()),
     )
 
     id = db.Column(db.Integer)
@@ -45,6 +56,61 @@ class Solicitud(db.Model):
     facturas = db.Column("extracted_factura", db.UnicodeText)
     carpeta = db.Column("file_path", db.Unicode(500))
     creado_en = db.Column("created_at", _FECHA)  # hora de Guatemala, como lo guardaba el prototipo
+    numero_aceptada = db.Column(db.Integer)
+    numero_rechazada = db.Column(db.Integer)
+
+    @property
+    def correlativo(self) -> int | None:
+        """El número que el panel muestra a la izquierda: el de la lista de su estado actual."""
+        atributo = _NUMERO_POR_ESTADO.get(self.estado)
+        return getattr(self, atributo) if atributo else None
+
+    def numerar(self) -> None:
+        """Le da el siguiente número de la lista de su estado, si aún no tiene uno en ella. Un número dado no cambia:
+        si una aceptada se rechaza después, conserva el suyo y recibe además el de rechazadas."""
+        atributo = _NUMERO_POR_ESTADO.get(self.estado)
+        if not atributo or getattr(self, atributo) is not None:
+            return
+        apartar_la_numeracion()
+        columna = getattr(Solicitud, atributo)
+        ultimo = db.session.execute(db.select(db.func.max(columna)).where(columna.is_not(None))).scalar()
+        setattr(self, atributo, (ultimo or 0) + 1)
+
+    @classmethod
+    def numerar_pendientes(cls) -> int:
+        """Numera por orden de llegada las que aún no tienen número en la lista de su estado. Devuelve cuántas."""
+        sin_numero = db.or_(*(db.and_(cls.estado == estado, getattr(cls, atributo).is_(None))
+                              for estado, atributo in _NUMERO_POR_ESTADO.items()))
+        if db.session.query(cls.id).filter(sin_numero).first() is None:
+            return 0
+        apartar_la_numeracion()
+        # Releídas después del candado: quien rechazó en el panel mientras tanto ya les cambió el estado
+        pendientes = (cls.query.filter(sin_numero).order_by(cls.recibido, cls.id)
+                      .execution_options(populate_existing=True).all())
+        for s in pendientes:
+            s.numerar()
+        return len(pendientes)
+
+
+class NumeracionOcupada(RuntimeError):
+    pass
+
+
+_RECURSO_NUMERACION = "CONTRASENAS_SOLICITUDES.numeracion"
+
+
+def apartar_la_numeracion() -> None:
+    """En SQL Server, quien numera al mismo tiempo (el robot al cerrar su corrida y quien rechaza en el panel) espera a
+    que el otro confirme, en lugar de leer el mismo último número. Se aparta solo la numeración, no las filas: el resto
+    del panel no espera. Se libera sola al confirmar o deshacer."""
+    if db.session.get_bind().dialect.name != "mssql":
+        return
+    parametros = {"recurso": _RECURSO_NUMERACION}
+    db.session.execute(db.text("EXEC sp_getapplock @Resource = :recurso, @LockMode = 'Exclusive', "
+                               "@LockOwner = 'Transaction', @LockTimeout = 30000"), parametros)
+    modo = db.session.execute(db.text("SELECT APPLOCK_MODE('public', :recurso, 'Transaction')"), parametros).scalar()
+    if modo != "Exclusive":
+        raise NumeracionOcupada("La numeración de solicitudes está ocupada; inténtelo de nuevo en un momento.")
 
 
 class ProveedorTercero(db.Model):

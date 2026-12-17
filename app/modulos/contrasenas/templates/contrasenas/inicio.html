@@ -101,7 +101,7 @@
   </div>
   <div class="table-responsive">
     <table class="table table-vcenter card-table">
-      <thead><tr><th>Fecha y hora</th><th>Remitente</th><th>Asunto</th><th>Proveedor / NIT</th><th>Estado</th><th>Ubicación</th><th>Contraseña STOD</th><th class="text-center">Docs</th></tr></thead>
+      <thead><tr><th>N.º</th><th>Fecha y hora</th><th>Remitente</th><th>Asunto</th><th>Proveedor / NIT</th><th>Estado</th><th>Ubicación</th><th>Contraseña STOD</th><th class="text-center">Docs</th></tr></thead>
       <tbody>
         {% for f in filas %}
           {% set s = f.s %}
@@ -110,6 +110,7 @@
           <tr data-fila-enlace="{{ detalle }}" tabindex="0" title="Ver el detalle del registro"
               data-cargando-pagina="Cargando el registro…" data-cargando-detalle="{{ proveedor or 'Preparando los datos para generar la contraseña.' }}"
               {% if s.estado_contrasena == "GENERADA" %}class="fila-generada"{% endif %}>
+            <td class="celda-correlativo fw-bold text-nowrap">{{ s.correlativo or "—" }}</td>
             <td class="celda-ts">{{ f.hora.strftime("%d/%m/%Y %H:%M") }}</td>
             <td class="small text-break" style="max-width: 14rem">{{ s.remitente }}</td>
             <td class="small text-break" style="min-width: 7rem; max-width: 15rem">{{ s.asunto }}</td>
@@ -168,7 +169,7 @@
             </td>
           </tr>
         {% else %}
-          <tr><td colspan="8" class="text-center text-secondary py-4">No hay solicitudes en estas fechas con los filtros elegidos.</td></tr>
+          <tr><td colspan="9" class="text-center text-secondary py-4">No hay solicitudes en estas fechas con los filtros elegidos.</td></tr>
         {% endfor %}
       </tbody>
     </table>

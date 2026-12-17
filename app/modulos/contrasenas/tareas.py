@@ -11,7 +11,10 @@ Con la emisión automática encendida, las dos crean en STOD de pruebas las cont
 """
 from __future__ import annotations
 
+from app.extensions import db
+
 from . import configuracion, views
+from .models import Solicitud
 from .robot import correo, emision
 
 
@@ -26,6 +29,17 @@ def _emitir(stod, config):
     return lambda s: emision.emitir_si_corresponde(s, stod, config)
 
 
+def _numerar(ctx) -> None:
+    """Numera las solicitudes nuevas al final de la corrida, justo antes de que se confirme: el candado de la
+    numeración dura un instante y un correo que falló no gasta número. Si no se puede, la corrida no falla, porque lo
+    procesado ya pudo avisar al proveedor o grabar en STOD: se numeran en la siguiente."""
+    try:
+        with db.session.begin_nested():
+            Solicitud.numerar_pendientes()
+    except Exception as e:
+        ctx.log.warning(f"No se pudieron numerar las solicitudes nuevas; se intenta en la siguiente corrida: {e}")
+
+
 def revisar_buzon(ctx) -> dict:
     config = configuracion.leer_robot()
     config.exigir_buzon()
@@ -33,6 +47,7 @@ def revisar_buzon(ctx) -> dict:
     correo.configurar(config, configuracion.leer_avisos())
     lote = int(ctx.parametros.get("lote") or config.lote)
     conteo = correo.revisar_buzon(fuente_buzon(config), stod, _emitir(stod, config), lote)
+    _numerar(ctx)
     if not (conteo["procesados"] or conteo["ignorados"] or conteo["con_error"] or conteo["movidos"]):
         ctx.estado = "sin_cambios"
     elif conteo["con_error"]:

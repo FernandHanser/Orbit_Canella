@@ -110,6 +110,7 @@ def rechazar_solicitud(s: Solicitud, motivo: str | None, stod) -> bool:
     _guardar(s, validacion)
     s.estado = "Rechazada"
     s.motivo = (f"Rechazada al validar: {motivo}" if motivo else "Rechazada al validar.")[:255]
+    s.numerar()
     return True
 
 
