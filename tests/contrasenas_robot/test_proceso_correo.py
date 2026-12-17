@@ -971,3 +971,66 @@ class TestCopiaDelAvisoEnLaCarpetaDeRechazos:
         buzon = self.Buzon()
         self.avisar(bd, monkeypatch, buzon)
         assert buzon.copias == []
+
+
+class TestAvisoDeDocumentosYaRecibidos:
+    """Caso 13 (#7799/#7800, 16/12/2026): el proveedor reenvía un trámite que ya fue aceptado. No es un rechazo: se le
+    confirma que lo recibimos y que su contraseña está en trámite."""
+    DUPLICADO = {"estado": "Rechazada", "estado_final": "DUPLICADO", "ocs": ["42017879"],
+                 "duplicadas": [{"factura": "1956925092", "oc": "42017879"}]}
+
+    def tramite(self, bd, n, estado, facturas="1956925092", recibido=datetime(2026, 12, 17, 1, 40)):
+        bd.session.add(Solicitud(msg_id=f"m{n}", remitente="ventas@proveedor.com", asunto="OT Y FACT", estado=estado,
+                                 recibido=recibido, facturas=facturas))
+        bd.session.commit()
+
+    def test_reenvio_de_un_tramite_aceptado(self, bd):
+        self.tramite(bd, 1, "Aceptada", facturas="F0 / 1956925092")
+        assert es._avisos_del_registro(self.DUPLICADO, {}, {}) == [
+            ("ya_recibidos", [{"factura": "1956925092", "oc": "42017879", "recibida": "16/12/2026 19:40"}])]
+
+    @pytest.mark.parametrize("estado, facturas", [("Rechazada", "1956925092"), ("Aceptada", "19569250921")])
+    def test_si_no_hay_un_tramite_aceptado_con_la_factura_sigue_el_rechazo(self, bd, estado, facturas):
+        self.tramite(bd, 1, estado, facturas=facturas)
+        assert es._avisos_del_registro(self.DUPLICADO, {}, {}) == [("duplicados", self.DUPLICADO["duplicadas"])]
+
+    def test_si_el_correo_trae_tambien_documentos_nuevos_sigue_el_rechazo(self, bd):
+        self.tramite(bd, 1, "Aceptada")
+        registro = dict(self.DUPLICADO, estado_final="SOBREMONTO")
+        assert es._avisos_del_registro(registro, {}, {})[0] == ("duplicados", self.DUPLICADO["duplicadas"])
+
+    def test_el_aviso_confirma_y_no_rechaza(self, app):
+        fila = {"factura": "1956925092", "oc": "42017879", "recibida": "16/12/2026 19:40"}
+        with app.app_context():
+            aviso = avisos.aviso_ya_recibidos("Fwd: OT Y FACT", "16/12/2026 19:44", [dict(fila, contrasena=None)])
+            generada = avisos.aviso_ya_recibidos("Fwd: OT Y FACT", "16/12/2026 19:44", [dict(fila, contrasena="A-96690")])
+        assert aviso["asunto"] == ("Canella, S.A. - Documentos ya recibidos: su contraseña de pago está en trámite "
+                                   "(Ref: Fwd: OT Y FACT)")
+        for texto in ("Ya recibimos sus documentos", "su trámite fue aceptado", "1956925092", "42017879",
+                      "16/12/2026 19:40", "contraseña en trámite", "cid:logo_canella"):
+            assert texto in aviso["html"]
+        assert "no será aceptado" not in aviso["html"] and "no fue aceptado" not in aviso["html"]
+        assert "ya fue generada" in generada["asunto"] and "A-96690" in generada["html"]
+
+    def test_se_envia_con_el_interruptor_de_duplicados_y_una_vez_por_factura(self, bd, monkeypatch):
+        enviados = []
+        _avisos(monkeypatch, avisos_proveedor=frozenset({"duplicados"}), modo="produccion")
+        monkeypatch.setattr(avisos, "enviar_aviso", lambda para, aviso, config: enviados.append(aviso["asunto"]) or "Enviada")
+        for n in (1, 2):
+            self.tramite(bd, n + 10, "Rechazada", facturas=None)
+        log1, log2 = Solicitud.query.order_by(Solicitud.id).all()
+        filas = [{"factura": "F1", "oc": "1", "recibida": "16/12/2026 19:40"}]
+        es._avisar_proveedor(log1, "ventas@proveedor.com", "ya_recibidos", filas, "Asunto", datetime.now())
+        assert log1.notificacion == "Aviso ya_recibidos: Enviada [F1]" and "Documentos ya recibidos" in enviados[0]
+        # Ni otro aviso igual ni el de rechazo por la misma factura
+        es._avisar_proveedor(log2, "ventas@proveedor.com", "ya_recibidos", filas, "Asunto", datetime.now())
+        es._avisar_proveedor(log2, "ventas@proveedor.com", "duplicados", filas, "Asunto", datetime.now())
+        assert len(enviados) == 1 and log2.notificacion is None
+
+    def test_sin_el_interruptor_de_duplicados_no_sale(self, bd, monkeypatch):
+        _avisos(monkeypatch, avisos_proveedor=frozenset({"monto"}), modo="produccion")
+        monkeypatch.setattr(avisos, "enviar_aviso", lambda *a: (_ for _ in ()).throw(AssertionError("no debía enviar")))
+        self.tramite(bd, 1, "Rechazada", facturas=None)
+        es._avisar_proveedor(Solicitud.query.one(), "ventas@proveedor.com", "ya_recibidos",
+                             [{"factura": "F1", "oc": "1", "recibida": "x"}], "Asunto", datetime.now())
+        assert Solicitud.query.one().notificacion is None

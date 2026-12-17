@@ -61,7 +61,7 @@ Todo lo demás está listo o se hace el mismo día del pase (§4).
 | PDF de Crystal (contraseña y reporte por gerente) | Funcionando contra STOD de pruebas |
 | Despliegue automático de `dev` al 70 | Funcionando (GitHub Actions) |
 | Robot que no queda trabado | Hecho el 13/12: si Windows corta una corrida, la siguiente vuelta la libera al momento en vez de esperar 2 horas (`app/core/candados.py`, [EJECUCIONES.md](EJECUCIONES.md#ejecuciones-interrumpidas)) |
-| Avisos al proveedor (12 casos) y correo de la contraseña | Hechos y probados: documentos_incompletos, duplicados, monto, facturas_repetidas, documentos_pendientes, nit, ilegible, falta_factura, oc_en_cero, oc_pagada, oc_otro_proveedor y documentos_en_imagen (16/12/2026). Apagados hasta la orden |
+| Avisos al proveedor (13 casos) y correo de la contraseña | Hechos y probados: documentos_incompletos, duplicados, monto, facturas_repetidas, documentos_pendientes, nit, ilegible, falta_factura, oc_en_cero, oc_pagada, oc_otro_proveedor y documentos_en_imagen (16/12/2026). El 13, ya_recibidos (16/12/2026), se enciende con duplicados. Apagados hasta la orden |
 | Firma y copias de los correos | Salen del `.env` (`CONTRASENAS_AVISOS_CONTACTO_*`, `CONTRASENAS_CONTRASENA_COPIAS_*`) |
 
 ## 2. Deshabilitado a propósito (interruptores)
