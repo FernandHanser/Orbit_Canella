@@ -75,6 +75,11 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      sus hojas, para que la revise Tesorería; no se avisa al proveedor. Si dos facturas podrían sobrar, no se
      adivina y todo sigue como antes. Caso #7723 (Compro): la OC de una factura venía de cabeza, y el sobremonto
      tumbaba las 8 OC de Yamaha, que cuadraban (Tesorería hizo dos contraseñas a mano: A-96648 y A-96655).
+   - **Empresa de la OC, solo entre las que tienen SAP** (16/12/2026, día del pase). STOD de producción tiene una
+     fila «CANELLA » (Id 8) sin servidor de SAP, creada el 03/09/2026; por parecido de nombre el robot tomaba
+     «CANELLA SOCIEDAD ANONIMA» como esa empresa y no validaba a ningún proveedor. Ahora el nombre leído se busca
+     solo entre las empresas activas (`Status <> 3`) con servidor de SAP, y con dos del mismo nombre gana la de
+     menor Id (INVERCA: la 6, no la 7 dada de baja).
 4. **Concilia cada OC** contra sus facturas (completa, parcial, sobremonto o duplicada) y arma
    una **contraseña propuesta** por gerente, moneda y proveedor, con sus alertas.
 5. **Archiva** los documentos en la carpeta de red, en el árbol de empresa, fecha, NIT,
