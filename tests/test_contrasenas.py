@@ -771,7 +771,7 @@ def test_la_lista_avisa_si_el_proveedor_no_tiene_correo_en_stod(app, tesoreria, 
                              propuesta=_sin_correo()))
     db.session.commit()
     html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
-    assert "Sin correo en STOD" in html and "Manual" in html and "Automática" not in html
+    assert "Sin correo en STOD" in html and "se envía a quien mandó el correo (ventas@proveedor.test)" in html
 
 
 def test_sin_propuesta_no_hay_insignia():
@@ -2805,12 +2805,14 @@ def test_enviar_al_proveedor_busca_el_correo_en_stod_al_pulsar(app, opera, valid
     validar.stod.correo_usuario_stod = lambda usuario: None
     assert "Enviar al proveedor" in opera.get(url).get_data(as_text=True)
     html = opera.post(f"{url}/enviar-proveedor", follow_redirects=True).get_data(as_text=True)
-    assert "Pendiente de entrega: el proveedor no tiene correo registrado en STOD" in html
+    # Sin correo en STOD va a quien mandó el correo (Tesorería, 17/12/2026)
+    assert "Solo log: no se envió" in html and "va a quien mandó el correo (ventas@proveedor.test)" in html
     correos.append("pagos@proveedor.test")      # se registró en STOD: el botón lo vuelve a buscar
     html = opera.post(f"{url}/enviar-proveedor", follow_redirects=True).get_data(as_text=True)
     assert "Solo log: no se envió" in html
     envios = _recargar(40)[1]["envios_proveedor"]
-    assert [e["para"][:1] for e in envios] == [[], ["pagos@proveedor.test"]]
+    assert [e["para"][:1] for e in envios] == [["ventas@proveedor.test"], ["pagos@proveedor.test"]]
+    assert [e["destino"] for e in envios] == ["remitente", "stod"]
     assert envios[-1]["origen"] == "manual:valida" and list(tmp_path.glob("Correo_Contrasena_STOD_*.eml"))
 
 

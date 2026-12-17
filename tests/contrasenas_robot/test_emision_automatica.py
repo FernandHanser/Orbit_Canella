@@ -123,12 +123,12 @@ def test_si_otra_persona_ya_la_esta_grabando_el_robot_no_graba(bd, encendida):
     assert _emitir(r, stod) == "manual: el registro ya no está pendiente" and stod.grabadas == []
 
 
-def test_proveedor_sin_correo_en_stod_queda_para_aceptar(bd, encendida):
-    # #7667 (A-88112) se emitió sola y no había a quién enviarle la contraseña
+def test_proveedor_sin_correo_en_stod_tambien_se_emite_sola(bd, encendida):
+    # Tesorería, 17/12/2026: la contraseña va a quien mandó el correo; antes quedaba para Aceptar (#7667, A-88112)
     stod = StodGrabador()
     r = _registro(bd, correos=[])
-    assert _emitir(r, stod) == "manual: El proveedor no tiene correo registrado en STOD."
-    assert r.estado_contrasena == "PENDIENTE" and stod.grabadas == []
+    _emitir(r, stod)
+    assert r.estado_contrasena == "GENERADA" and len(stod.grabadas) == 1
 
 
 def test_con_alertas_queda_para_aceptar(bd, encendida):

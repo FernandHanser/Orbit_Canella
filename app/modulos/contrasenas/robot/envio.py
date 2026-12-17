@@ -4,7 +4,8 @@
 Qué sale y a quién lo decide ``CONTRASENAS_NOTIFICACIONES_MODO``:
   - log        : no se envía; se guarda el correo (.eml) en la carpeta del trámite para revisarlo.
   - prueba     : se envía SOLO a NOTIFICACIONES_CORREO_PRUEBA (asunto "[PRUEBA → destinatarios reales] ...").
-  - produccion : se envía a los correos del proveedor registrados en STOD + las copias fijas de Canella.
+  - produccion : se envía a los correos del proveedor registrados en STOD + las copias fijas de Canella. Si STOD no
+                 tiene ninguno, a quien mandó el correo con la OC y la factura (Tesorería, 17/12/2026).
 ``CONTRASENAS_ENVIAR_CONTRASENA_PROVEEDOR`` encendido hace que se envíe al generar la contraseña (con Aceptar o la
 emisión automática), siempre según el modo.
 
@@ -91,7 +92,12 @@ def enviar_contrasena_al_proveedor(log_entry, stod, ruta_pdf, config: Configurac
     except Exception as ex:
         return terminar(f"Error: no se pudieron consultar los correos en STOD ({str(ex)[:150]})")
 
-    para, cc = correos.destinatarios_contrasena(datos["correos"], e.get("id_empresa"), config, correo_usuario)
+    proveedor, envio["destino"] = datos["correos"], "stod"
+    if not correos.limpiar_correos(proveedor):
+        # Tesorería, 17/12/2026: sin correo en STOD la contraseña va a la dirección desde la que llegaron la OC y la
+        # factura, sea el proveedor o la persona de Canella que la reenvió (ella se la hace llegar)
+        proveedor, envio["destino"] = [log_entry.remitente], "remitente"
+    para, cc = correos.destinatarios_contrasena(proveedor, e.get("id_empresa"), config, correo_usuario)
     envio.update(para=para, cc=cc)
     if not para:
         return terminar(SIN_CORREO)

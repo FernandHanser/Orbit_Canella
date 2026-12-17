@@ -439,8 +439,9 @@ def empleado_rechazar():
 @bp.route("/solicitudes/<int:solicitud_id>/enviar-proveedor", methods=["POST"])
 def enviar_al_proveedor(solicitud_id: int):
     """Envía (o reenvía) la contraseña grabada al proveedor con el mismo correo y PDF oficial que el envío
-    automático. Sirve cuando al generarla el proveedor no tenía correo en STOD: se registra allí y se pulsa este
-    botón. Los correos se vuelven a leer de STOD en este momento; qué sale lo decide el modo de notificaciones."""
+    automático. Sirve cuando al generarla no salió (proveedor sin correo en STOD antes del 17/12/2026, o un fallo).
+    Los correos se vuelven a leer de STOD en este momento (si no hay, va a quien mandó el correo); qué sale lo
+    decide el modo de notificaciones."""
     if not puede_operar():
         abort(403)
     s = db.session.get(Solicitud, solicitud_id) or abort(404)
