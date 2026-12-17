@@ -119,6 +119,9 @@ class ConfiguracionRobot:
     lote: int = 1
     emision_automatica: bool = False
     emision_max_por_dia: int = 0                  # 0 = sin límite
+    # Personas internas cuyos correos traen OC y factura pero son de otro trámite (anticipos de Administración,
+    # Tesorería 17/12/2026). Viven en el .env para no dejar nombres de personas en el código.
+    remitentes_otro_tramite: frozenset = frozenset()
 
     def exigir_buzon(self) -> None:
         faltan = [n for n, v in (("CONTRASENAS_OWA_SERVIDOR", self.owa_servidor), ("CONTRASENAS_OWA_USUARIO", self.owa_usuario),
@@ -147,6 +150,7 @@ def leer_robot() -> ConfiguracionRobot:
         lote=int(_valor("CONTRASENAS_CORREO_LOTE") or "1"),
         emision_automatica=_si("CONTRASENAS_EMISION_AUTOMATICA"),
         emision_max_por_dia=int(_valor("CONTRASENAS_EMISION_MAX_POR_DIA") or "0"),
+        remitentes_otro_tramite=frozenset(c.lower() for c in _lista("CONTRASENAS_CORREO_REMITENTES_OTRO_TRAMITE", ())),
     )
 
 

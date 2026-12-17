@@ -31,6 +31,14 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
 
      Revisión del 15/12/2026, solo lectura: en 30 días llegaron 2,998 correos al buzón y unos 1,276 eran de
      contraseñas o facturas. De los 474 rechazos de diciembre, la regla oculta 270; de las 349 aceptadas, ninguna.
+   - **Remitentes de otro trámite** (Tesorería, 17/12/2026): Administración manda los **anticipos** a Tesorería
+     con su OC y su factura, así que la regla de arriba los tomaba como trámite y había que rechazarlos a mano
+     (#7788–#7793 y #7831). La OC no dice «anticipo» en ningún lado: llega escaneada y en SAP es de contado,
+     igual que una normal. Lo que sí la distingue es quién la manda. Desde noviembre llegaron 18 OC de esos
+     remitentes y ninguna tuvo contraseña nunca. Los correos de las direcciones de
+     `CONTRASENAS_CORREO_REMITENTES_OTRO_TRAMITE` (en el `.env`, separadas por coma) se ignoran como los de otro
+     tema, sin descargar sus adjuntos. Si Tesorería reenvía uno de esos correos, el remitente ya es Tesorería y
+     se procesa normal.
 2. **Extrae los datos de los PDF:** texto directo con PyPDF2 y, si no hay texto, OCR con EasyOCR
    y Poppler. Obtiene NIT, empresa, OC, autorizador, facturas, totales, moneda y el número FEL.
    El Número de Autorización FEL se reconoce aunque el texto del PDF lo parta con un espacio dentro de
