@@ -68,6 +68,9 @@ class Solicitud(db.Model):
     # Día de la lista en que se trabaja (Tesorería, 17/12/2026): el de llegada, y el robot lo pasa a hoy mientras siga
     # en trámite. Admite vacío porque el prototipo insertaba sin él: entonces cuenta el de llegada.
     dia_trabajo = db.Column(db.Date, default=_dia_de_llegada)
+    # Última impresión de su paquete desde el panel (Tesorería, 17/12/2026), en hora de Guatemala
+    impreso_en = db.Column(_FECHA)
+    impreso_por = db.Column(db.Unicode(60))
 
     @property
     def correlativo(self) -> int | None:

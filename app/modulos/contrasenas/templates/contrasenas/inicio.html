@@ -136,6 +136,9 @@
                 <a href="{{ detalle }}" class="badge bg-{{ f.insignia.color }}-lt text-decoration-none" title="Ver el detalle de la contraseña"
                    data-cargando-pagina="Cargando el registro…" data-cargando-detalle="{{ proveedor or 'Preparando los datos para generar la contraseña.' }}">
                   <i class="ti ti-{{ f.insignia.icono }} me-1"></i>{{ f.insignia.texto }}</a>
+                {% if s.estado == "Aceptada" and s.impreso_en %}<div><span class="badge bg-teal-lt mt-1 text-nowrap"
+                  title="Impresa el {{ s.impreso_en.strftime('%d/%m/%Y %H:%M') }}{{ ' por ' ~ s.impreso_por if s.impreso_por }}">
+                  <i class="ti ti-printer me-1"></i>Impresa</span></div>{% endif %}
                 {% if f.numero %}<div class="small mt-1">{{ f.numero }}</div>{% endif %}
                 {% if f.insignia.emitida_automatica %}
                   <div class="small text-green mt-1" title="La creó el sistema sin el botón Aceptar: no tenía alertas y su condición de pago no es CONTADO ni 8 días"><i class="ti ti-robot me-1"></i>Emitida automáticamente</div>

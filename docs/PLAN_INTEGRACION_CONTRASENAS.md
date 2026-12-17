@@ -117,6 +117,13 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      correo, la carpeta del trámite y el control de correos siguen con la llegada. El paquete del gerente toma las
      fechas igual que la lista. La migración `3ae955fca8c3` agrega la columna si falta y da a cada solicitud su día
      de llegada; al deshacerla la columna queda.
+   - **Estado «Impresa»** (17/12/2026, pedido de Tesorería): al imprimir una aceptada desde el panel (Imprimir todo
+     o Elegir páginas, en la lista, el detalle o Documentos), la lista muestra «Impresa» en la columna Contraseña
+     STOD, justo debajo de su estado (Generada, Validar…); al pasar el mouse dice cuándo y quién (la última
+     impresión). Se anota al armar el PDF que se manda a imprimir, en
+     `impreso_en` (hora de Guatemala) e `impreso_por` (`CONTRASENAS_SOLICITUDES`). Si no se puede anotar, la
+     impresión sale igual. Las rechazadas no se marcan. Migración `9e777c0d09a2`: agrega las columnas si faltan; al
+     deshacerla quedan.
 7. **Emisión automática:** graba sola, sin Aceptar, la contraseña nueva que no tiene alertas y
    cuya condición de pago no es CONTADO ni 8 días. Sin límite por día (Tesorería, 15/12/2026); un tope diario
    opcional se pone con `CONTRASENAS_EMISION_MAX_POR_DIA` mayor que 0.
