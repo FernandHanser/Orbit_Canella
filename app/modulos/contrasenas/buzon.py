@@ -3,7 +3,7 @@
 Copia de ``owa_service.py`` del prototipo: entrega los correos y sus adjuntos con la misma forma de diccionario
 (``id``, ``internetMessageId``, ``subject``, ``receivedDateTime``, ``hasAttachments``, ``from``), para que el
 proceso del robot no cambie. Lee; mover a una carpeta y marcar como leído solo se usan si se encienden. Nunca envía
-correos.
+correos: solo guarda la copia de los avisos de rechazo que ya salieron por SMTP.
 """
 from __future__ import annotations
 
@@ -37,6 +37,34 @@ class Buzon(Protocol):
     def carpeta(self, nombre: str): ...
 
     def mover(self, msg_id: str, destino) -> bool: ...
+
+    def guardar_copia(self, carpeta, asunto: str, html: str, para: str, remitente: str, imagenes) -> None: ...
+
+
+def _registrar_banderas_mapi() -> None:
+    # Exchange guarda como borrador lo que se crea sin enviarlo. PR_MESSAGE_FLAGS = 1 (leído, sin la marca de «no
+    # enviado») lo deja como un correo enviado; solo se puede fijar al crearlo.
+    from exchangelib import ExtendedProperty, Message
+
+    class BanderasMapi(ExtendedProperty):
+        property_tag = 0x0E07
+        property_type = "Integer"
+
+    if "banderas_mapi" not in {f.name for f in Message.FIELDS}:
+        Message.register("banderas_mapi", BanderasMapi)
+
+
+def mensaje_de_copia(account, carpeta, asunto, html, para, remitente, imagenes):
+    """Copia de un correo ya enviado por SMTP, para guardarla en ``carpeta`` como enviada y leída. ``imagenes``:
+    (nombre, contenido, content_id) de las que van en línea en el HTML."""
+    from exchangelib import FileAttachment, HTMLBody, Mailbox, Message
+    _registrar_banderas_mapi()
+    mensaje = Message(account=account, folder=carpeta, subject=asunto, body=HTMLBody(html),
+                      to_recipients=[Mailbox(email_address=para)], author=Mailbox(email_address=remitente),
+                      is_read=True, banderas_mapi=1)
+    for nombre, contenido, cid in imagenes:
+        mensaje.attach(FileAttachment(name=nombre, content=contenido, is_inline=True, content_id=cid))
+    return mensaje
 
 
 class BuzonOwa:
@@ -149,3 +177,6 @@ class BuzonOwa:
             return False
         item.move(destino)
         return True
+
+    def guardar_copia(self, carpeta, asunto, html, para, remitente, imagenes) -> None:
+        mensaje_de_copia(self.account, carpeta, asunto, html, para, remitente, imagenes).save()

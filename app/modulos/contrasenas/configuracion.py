@@ -110,6 +110,7 @@ class ConfiguracionRobot:
     owa_correo: str = ""
     mover_generados: bool = False
     carpeta_generados: str = "Contraseñas generadas"
+    carpeta_rechazos: str = "Correo de rechazos"  # copia de los avisos de rechazo; vacía = sin copia
     marcar_leidos: bool = False
     dias_revision: int = 7
     desde: str = ""                               # hora de Guatemala; no se lee lo que llegó antes
@@ -138,6 +139,8 @@ def leer_robot() -> ConfiguracionRobot:
         owa_correo=_valor("CONTRASENAS_OWA_CORREO"),
         mover_generados=_si("CONTRASENAS_CORREO_MOVER_GENERADOS"),
         carpeta_generados=_valor("CONTRASENAS_CORREO_CARPETA_GENERADOS") or "Contraseñas generadas",
+        # Sin la variable, la carpeta de Tesorería; con la variable vacía, sin copia
+        carpeta_rechazos=os.environ.get("CONTRASENAS_CORREO_CARPETA_RECHAZOS", "Correo de rechazos").strip(),
         marcar_leidos=_si("CONTRASENAS_CORREO_MARCAR_LEIDOS"),
         dias_revision=int(_valor("CONTRASENAS_CORREO_DIAS_REVISION") or "7"),
         desde=_valor("CONTRASENAS_CORREO_DESDE"),

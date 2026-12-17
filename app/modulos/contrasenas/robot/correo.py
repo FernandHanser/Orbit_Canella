@@ -645,7 +645,28 @@ def _facturas_ya_avisadas(destinatario):
     return avisadas
 
 
-def _avisar_proveedor(email_log, destinatario, tipo, filas, asunto, fecha_correo, stod_db=None):
+def _copiar_aviso(buzon, para, aviso) -> None:
+    """Copia del aviso en la carpeta de rechazos del buzón de Tesorería: por SMTP no queda en ningún buzón. Un fallo
+    no afecta el aviso, que ya salió."""
+    nombre = _config.carpeta_rechazos
+    if buzon is None or not nombre:
+        return
+    try:
+        carpeta = buzon.carpeta(nombre)
+        if carpeta is None:
+            log.warning(f"⚠️ El aviso a {para} salió, pero no existe la carpeta '{nombre}' en el buzón para su copia: "
+                        "créela en Outlook (junto a la Bandeja de entrada o dentro de ella).")
+            return
+        with open(aviso["logo"], "rb") as f:
+            logo = f.read()
+        buzon.guardar_copia(carpeta, aviso["asunto"], aviso["html"], para, _avisos.remitente,
+                            [("logo.png", logo, "logo_canella")])
+        log.info(f"📁 Copia del aviso a {para} guardada en '{nombre}'.")
+    except Exception as e:
+        log.error(f"❌ El aviso a {para} salió, pero no se pudo guardar su copia en '{nombre}': {e}")
+
+
+def _avisar_proveedor(email_log, destinatario, tipo, filas, asunto, fecha_correo, stod_db=None, buzon=None):
     """Envía al proveedor el aviso `tipo` de un correo rechazado. Solo si `tipo` está en AVISOS_PROVEEDOR
     (vacío por defecto: hoy ninguno se envía) y NOTIFICACIONES_MODO no es 'log'; nunca a direcciones noreply
     (facturadores electrónicos) ni al personal de Canella (CORREO_DOMINIO_INTERNO). Un fallo no afecta el trámite."""
@@ -687,6 +708,9 @@ def _avisar_proveedor(email_log, destinatario, tipo, filas, asunto, fecha_correo
         if _avisos.modo == "prueba":
             destinatario = _avisos.correo_prueba
         resultado = avisos.enviar_aviso(destinatario, aviso, _avisos)
+        # Por OWA el aviso ya queda en Elementos enviados; en modo prueba no fue al proveedor
+        if resultado == "Enviada" and _avisos.modo == "produccion" and _avisos.envio_medio != "owa":
+            _copiar_aviso(buzon, destinatario, aviso)
         # Las facturas avisadas quedan anotadas: con ellas se evita repetir el aviso (_facturas_ya_avisadas)
         facturas = f" [{', '.join(str(d['factura']) for d in filas)}]" if tipo == "duplicados" else ""
         email_log.notificacion = f"Aviso {tipo}: {resultado}{facturas}"[:255]
@@ -941,7 +965,7 @@ def _procesar_un_correo(msg, buzon, stod, emitir=None) -> bool:
         log.info(f"🔕 No se responde a {sender_email}: {motivo}")
     for r in ([] if motivo else registros):
         for tipo, filas in _avisos_del_registro(r, r["por_oc"], r["metadata"]):
-            _avisar_proveedor(r["log"], sender_email, tipo, filas, subject, fecha_correo, stod_db)
+            _avisar_proveedor(r["log"], sender_email, tipo, filas, subject, fecha_correo, stod_db, buzon=buzon)
 
     # Limpiar temporal local
     try:
