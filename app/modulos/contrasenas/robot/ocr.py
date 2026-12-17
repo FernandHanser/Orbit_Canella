@@ -1097,9 +1097,24 @@ def _nit_proveedor_de_oc(texto_oc: str) -> str | None:
     return None
 
 
+# Factura que emitió la misma Canella (la venta de un vehículo a su cliente): un distribuidor la adjunta como respaldo
+# de la comisión que cobra (Lanforita, #7824, 17/12/2026), pero no es una factura por pagar. Trae a Canella como
+# emisora y, además, el número de transacción de la venta o un cliente que no es Canella; en las facturas de
+# proveedores Canella es la compradora y nunca trae las dos cosas (revisión de 1,019 facturas aceptadas y 393 hojas
+# escaneadas). Tolera lo que el OCR cambia en las escaneadas («Canela SA Nil: 32561-0», «Transacoon 2950601»).
+_CANELLA_EMISORA = re.compile(r'CANEL+A\s*,?\s*S\.?\s*A\.?\s*-?\s*N[I1L][T1L]\.?\s*[:;.]?\s*3256[0-9]', re.IGNORECASE)
+_TRANSACCION_DE_VENTA = re.compile(r'TRANSA[A-Z]{0,6}\s*[:;]?\s*[0-9]{7}(?![0-9])', re.IGNORECASE)
+_CLIENTE_QUE_NO_ES_CANELLA = re.compile(r'NOMBRE CLIENTE\s*:\s*(?!CANELLA)[A-ZÁÉÍÓÚÑ]', re.IGNORECASE)
+
+
+def _es_factura_de_canella(texto: str) -> bool:
+    return bool(_CANELLA_EMISORA.search(texto)
+                and (_TRANSACCION_DE_VENTA.search(texto) or _CLIENTE_QUE_NO_ES_CANELLA.search(texto)))
+
+
 def _classify_page(text: str) -> str:
     """
-    Clasifica una página de PDF como 'OC', 'FAC' o 'UNKNOWN'.
+    Clasifica una página de PDF como 'OC', 'FAC', 'RESPALDO' (factura emitida por Canella) o 'UNKNOWN'.
     """
     limpio = " ".join(text.split())
 
@@ -1107,6 +1122,9 @@ def _classify_page(text: str) -> str:
     # encabezado propio ("Orden de compra número" y "OC realizada por") es OC aunque nombre la factura
     if re.search(RE_ETIQUETA_OC, limpio, re.IGNORECASE) and re.search(r'OC realizada p', limpio, re.IGNORECASE):
         return 'OC'
+
+    if _es_factura_de_canella(limpio):
+        return 'RESPALDO'
 
     # Priodidad 1: Factura (puede contener la palabra OC referenciada, pero sigue siendo factura)
     if re.search(r'N[uú]mero de Autorizaci[oó]n|N[uú]mero Autorizacion|DOCUMENTO TR.?BUTARIO|Factura No\.|FACTURA\s+ELECTR[OÓ]NICA|FACTURA\s+CA.?BIARIA|Serie.*N[uú]mero', limpio, re.IGNORECASE):
@@ -1236,10 +1254,14 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
             # Solo cuenta como ilegible si además no se reconoció como OC ni como factura
             if idx in ilegibles_pdf and tipo == 'UNKNOWN':
                 paginas_ilegibles.append(f"{os.path.basename(pdf_path)} (página {idx + 1})")
-            entry = {"pdf": pdf_path, "idx": idx, "tipo": tipo if tipo != 'UNKNOWN' else 'UNK',
-                     "texto": page_text, "oc": None, "ref": None}
+            # La factura de Canella se guarda y se imprime como cualquier anexo del trámite
+            entry = {"pdf": pdf_path, "idx": idx, "tipo": tipo if tipo in ('OC', 'FAC') else 'UNK',
+                     "texto": page_text, "oc": None, "ref": None, "respaldo": tipo == 'RESPALDO'}
             paginas.append(entry)
-            if tipo == 'OC':
+            if tipo == 'RESPALDO':
+                tipo_anterior = 'RESPALDO'
+                log.info("  Página clasificada como FACTURA EMITIDA POR CANELLA (respaldo del proveedor: no se cobra)")
+            elif tipo == 'OC':
                 oc_pages.append(page_text)
                 oc_entries.append(entry)
                 tiene_oc = True
@@ -1492,7 +1514,7 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
         }
     # ----------------------------------------------------
 
-    entradas_a_buscar = fac_entries if fac_entries else [e for e in paginas if e["tipo"] != 'OC']
+    entradas_a_buscar = fac_entries if fac_entries else [e for e in paginas if e["tipo"] != 'OC' and not e["respaldo"]]
 
     # OCs adjuntas en cada PDF, para emparejar facturas que no mencionan su OC
     ocs_por_pdf = {}

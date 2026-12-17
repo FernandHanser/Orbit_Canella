@@ -54,6 +54,14 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    - **Serie y número en tabla.** Si la factura trae la serie y el número en una tabla («Serie | No. de DTE» en una
      fila y los valores debajo), se lee la hoja respetando las columnas, y solo cuando el número no está junto a su
      etiqueta. Caso #7736, Autoselect: el número 402148585 se perdía y el correo salía «falta la factura».
+   - **Factura emitida por Canella (17/12/2026).** Los distribuidores que cobran comisiones (Lanforita, #7824)
+     adjuntan como respaldo la factura de venta del vehículo que Canella le hizo al cliente. El robot la tomaba
+     como factura por pagar y el trámite salía con sobremonto (Q1,013,700 en #7824). Ahora una hoja con Canella
+     como **emisora** («Canella, S.A. Nit.: 32561-9») y, además, el número de transacción de la venta o un
+     «NOMBRE CLIENTE» que no es Canella se guarda con el trámite como anexo, pero no se cobra. Esto vale también
+     cuando el correo no trae otra factura. La regla tolera lo que el OCR cambia en las escaneadas
+     («Canela SA Nil: 32561-0»). Antes de activarla se revisaron solo leyendo 1,030 hojas de facturas y 1,054 de OC
+     aceptadas, y 393 hojas escaneadas de la caché del OCR: solo marcó las facturas de venta de Canella.
 3. **Consulta STOD y SAP** (servidores vinculados), solo con `SELECT`. Valida el proveedor, la
    condición de pago, los anticipos y si las facturas ya tienen contraseña.
    - Si la factura tiene una contraseña vigente del mismo proveedor, se bloquea.
