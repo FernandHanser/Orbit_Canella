@@ -383,6 +383,52 @@ class TestClasificarPagina:
         assert ocr._classify_page("FACTURA ELECTRONICA ... ORDEN DE COMPRA 42017333") == "FAC"
 
 
+class TestFacturaEmitidaPorCanella:
+    """Lanforita, 17/12/2026 (#7824): el distribuidor cobra comisiones y adjunta como respaldo la factura de venta del
+    vehículo que Canella le emitió al cliente. El robot la tomaba como factura por pagar (Q1,013,700 de sobremonto)."""
+    VENTA = ("DOCUMENTO TRIBUTARIO ELECTRÓNICO FACTURA Transacción: 2954861 IH - 1237 ISUZU HUEHUETENANGO - Tels.: "
+             "Canella, S.A. Nit.: 32561-9 GUATEMALA : 31/01/2026 13:55 NOMBRE CLIENTE: PEREZ,LOPEZ,,JUAN VENDEDOR : "
+             "ISUZU - VENTAS Forma de Pago: Credito Serie: 5718BEA0 Número: 2152615503 No. Autorización: "
+             "5718BEA0-804E-4E4F-A15E-1ED3FF353237 Camión Nuevo Marca Isuzu 219,900.00 Total: Q219,900.00")
+    # La misma factura escaneada, como la lee el OCR
+    VENTA_ESCANEADA = ("DOCUMENTO TRIBUTARIO ELECTRONICO Transacoon 2950601 CCcH 90125 CANella Serie: 5549CZACTRFO: "
+                       "578961661 No Autorzscion: 5549C.368-2282-408F-B025-IEDJFF3JODC2 CANELLA S.A Tøls : 23185900 "
+                       "Canela SA Nil: 32561-0 GUATEMALA 27/01/2020 16,J2 Oporador: cosucan MONURE LLENIL PEREZ JUAN")
+    COMISION = ("Canella S.A. 3256197a. Avenida 8-65 zona 4, Guatemala DISTRIBUIDOR DE PRUEBA Nombre cliente: Dirección: "
+                "Fecha: 14/12/2,026 Nit: EF0B956C 105138553No. factura: Serie: Documento Tributario Electronico "
+                "FACTURANit: 2169134 IMPORTADORA DE PRUEBA Codigo cantidad concepto Unitario Total 10,995.00 1.00 "
+                "COMISION POR VENTA DE CAMION NUEVO 10,995.00 Numero autorización: EF0B956C-0644-4979-9202-D8DD72CFD6BC")
+
+    @pytest.mark.parametrize("texto", [VENTA, VENTA_ESCANEADA])
+    def test_la_factura_que_emite_canella_es_respaldo(self, texto):
+        assert ocr._classify_page(texto) == "RESPALDO"
+
+    @pytest.mark.parametrize("texto", [
+        COMISION,
+        # Canella como compradora, con el nombre y el NIT juntos (formato de CCG)
+        "FACTURA Serie: 1A2B3C4D Número: 123456789 Nombre: Canella, S.A. Nit: 325619 Dirección: 7 Avenida 8-65 Zona 4",
+        # Proveedor que imprime su propio número de transacción
+        ("DOCUMENTO TRIBUTARIO ELECTRÓNICO NIT CLIENTE: C000287 TRANSACCION: 1465444 FACTURA RAZON SOCIAL: CANELLA "
+         "SOCIEDAD ANONIMA NIT: 325619"),
+    ])
+    def test_la_factura_de_un_proveedor_a_canella_sigue_siendo_factura(self, texto):
+        assert ocr._classify_page(texto) == "FAC"
+
+    def test_no_se_cobra_ni_aunque_no_venga_otra_factura(self, bd, monkeypatch):
+        paginas = {"OC.pdf": [TestCuidareFacturaConOtraOculta.OC], "VENTA.pdf": [self.VENTA]}
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
+        m = ocr.extract_metadata_from_documents(["C:/t/OC.pdf", "C:/t/VENTA.pdf"])
+        assert m["FacturasIndividuales"] == [] and not m.get("FacturasSinNumero")
+        assert [p["tipo"] for ps in m["PaginasPorOC"].values() for p in ps] == ["OC", "UNK"]
+
+    def test_junto_a_la_factura_del_proveedor_solo_se_cobra_la_del_proveedor(self, bd, monkeypatch):
+        paginas = {"OC.pdf": [TestCuidareFacturaConOtraOculta.OC], "FAC.pdf": [TestCuidareFacturaConOtraOculta.FACTURA],
+                   "VENTA.pdf": [self.VENTA, self.VENTA_ESCANEADA]}
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
+        m = ocr.extract_metadata_from_documents(["C:/t/OC.pdf", "C:/t/FAC.pdf", "C:/t/VENTA.pdf"])
+        assert [f["referencia"] for f in m["FacturasIndividuales"]] == ["2615232144"]
+
+
 class TestGerenteDePersona:
     MAPEO = [SimpleNamespace(persona="Laura Gomar", gerente="JUAN PEREZ - COMPRAS"),
              SimpleNamespace(persona="Melisa Rubio", gerente="ANA LOPEZ - REPUESTOS"),
