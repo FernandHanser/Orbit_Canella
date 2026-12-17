@@ -823,6 +823,10 @@ def _procesar_un_correo(msg, buzon, stod, emitir=None) -> bool:
 
     msg_id = msg["id"]
     subject = msg.get("subject") or "(Sin asunto)"   # OWA da None si el correo no trae asunto
+    remitente = (msg.get("from", {}).get("emailAddress", {}).get("address") or "").strip().lower()
+    if remitente and remitente in _config.remitentes_otro_tramite:
+        log.info(f"📧 Ignorado: '{subject}' (lo manda {remitente}, remitente de otro trámite)")
+        return False
     if not msg.get("hasAttachments"):
         _ignorar_sin_pdf(msg_id, subject)
         return False

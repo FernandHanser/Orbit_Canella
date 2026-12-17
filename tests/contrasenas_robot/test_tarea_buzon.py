@@ -2,6 +2,7 @@
 corriendo como en el Programador de tareas (``ejecutar_tarea``)."""
 import base64
 import json
+from dataclasses import replace
 from datetime import date, datetime
 from types import SimpleNamespace
 
@@ -289,6 +290,21 @@ class TestCorreoDeOtroTramite:
         s = Solicitud.query.one()
         assert s.estado == "Rechazada" and s.motivo.startswith("Faltan documentos base")
 
+    @pytest.mark.parametrize("remitente", ["anticipos@canella.test", "Anticipos@Canella.TEST"])
+    def test_lo_que_manda_un_remitente_de_otro_tramite_se_ignora_aunque_traiga_oc_y_factura(self, robot, remitente):
+        """Tesorería, 17/12/2026: los anticipos de Administración llegan con su OC y su factura, pero no son un
+        trámite de contraseña. Ni se leen sus adjuntos."""
+        robot.config = replace(robot.config, remitentes_otro_tramite=frozenset({"anticipos@canella.test"}))
+        descargados = []
+        robot.buzon.adjuntos = lambda msg_id: descargados.append(msg_id) or [_adjunto("OC-1.pdf")]
+        robot.buzon.mensajes = [dict(_mensaje(1), subject="OC 1 - HONORARIOS RENOVACION",
+                                     **{"from": {"emailAddress": {"address": remitente}}}), _mensaje(2)]
+        r = _correr()
+        assert r.resultado["ignorados"] == 1 and r.resultado["procesados"] == 1
+        assert [s.msg_id for s in Solicitud.query.all()] == ["ID-2"] and descargados == ["ID-2"]
+        assert {c.msg_id for c in CorreoProcesado.query.all()} == {"ID-1", "ID-2"}
+        assert _correr().estado == "sin_cambios"
+
     def test_no_cuenta_para_el_lote(self, otro, monkeypatch):
         def leer(pdfs):
             return _metadata(pdfs, "9") if "OC-9" in pdfs[0] else _sin_oc_ni_factura(pdfs)
@@ -429,3 +445,13 @@ def test_la_carpeta_de_rechazos_se_configura():
         assert configuracion.leer_robot().carpeta_rechazos == "Correo de rechazos"
         os.environ["CONTRASENAS_CORREO_CARPETA_RECHAZOS"] = ""
         assert configuracion.leer_robot().carpeta_rechazos == ""
+
+
+def test_los_remitentes_de_otro_tramite_se_configuran():
+    import os
+    from unittest import mock
+    with mock.patch.dict(os.environ, {"CONTRASENAS_CARPETA": "C:/t"}, clear=False):
+        os.environ.pop("CONTRASENAS_CORREO_REMITENTES_OTRO_TRAMITE", None)
+        assert configuracion.leer_robot().remitentes_otro_tramite == frozenset()
+        os.environ["CONTRASENAS_CORREO_REMITENTES_OTRO_TRAMITE"] = " Uno@Canella.test, ,dos@canella.test "
+        assert configuracion.leer_robot().remitentes_otro_tramite == {"uno@canella.test", "dos@canella.test"}
