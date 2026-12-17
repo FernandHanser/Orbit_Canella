@@ -40,10 +40,9 @@ def _filtros():
 
 
 def generadas_del_gerente(codigo: int, desde, hasta) -> list[tuple[Solicitud, dict]]:
-    """Solicitudes del rango (por la fecha en que llegó el correo, como la lista) cuya contraseña sigue vigente en
-    STOD con este gerente, con su fila de STOD."""
-    inicio, fin = reglas.limites_utc(desde, hasta)
-    solicitudes = Solicitud.query.filter(Solicitud.recibido >= inicio, Solicitud.recibido < fin).all()
+    """Solicitudes del rango (por su día en la lista, como la lista) cuya contraseña sigue vigente en STOD con este
+    gerente, con su fila de STOD."""
+    solicitudes = consulta.solicitudes_del_rango(desde, hasta, reglas.hoy_guatemala())
     try:
         stod = views.fuente_stod()
     except ConfiguracionIncompleta as exc:

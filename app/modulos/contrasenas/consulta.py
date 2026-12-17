@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from app.core.paginacion import POR_PAGINA, PaginaLista
+from app.extensions import db
 
 from . import configuracion, reglas
 from .configuracion import ConfiguracionIncompleta
@@ -160,13 +161,22 @@ def _entero(texto) -> int | None:
         return None
 
 
+def solicitudes_del_rango(desde: date, hasta: date, hoy: date) -> list:
+    """Las solicitudes cuyo día en la lista cae en el rango: las que siguen en trámite, en el día de hoy."""
+    inicio, fin = reglas.limites_utc(desde, hasta)
+    condiciones = [Solicitud.dia_trabajo.between(desde, hasta),
+                   db.and_(Solicitud.dia_trabajo.is_(None), Solicitud.recibido >= inicio, Solicitud.recibido < fin)]
+    if desde <= hoy <= hasta:
+        condiciones.append(Solicitud.estado_contrasena.in_(reglas.ESTADOS_EN_TRAMITE))
+    candidatas = Solicitud.query.filter(db.or_(*condiciones)).order_by(Solicitud.recibido.desc(), Solicitud.id).all()
+    return [s for s in candidatas if desde <= reglas.dia_en_lista(s, hoy) <= hasta]
+
+
 def pantalla(args: Mapping[str, str], hoy: date, obtener_stod: Callable[[], FuenteStod]) -> Pantalla:
     """Lista de solicitudes del rango con sus filtros. Las tarjetas y las opciones de gerente cuentan
     todo el rango; la tabla, solo lo filtrado."""
     desde, hasta = reglas.rango(args.get("desde"), args.get("hasta"), hoy)
-    inicio, fin = reglas.limites_utc(desde, hasta)
-    todas = (Solicitud.query.filter(Solicitud.recibido >= inicio, Solicitud.recibido < fin)
-             .order_by(Solicitud.recibido.desc(), Solicitud.id).all())
+    todas = solicitudes_del_rango(desde, hasta, hoy)
 
     g, aviso = _gerentes_con_aviso(todas, obtener_stod)
 
@@ -183,7 +193,7 @@ def pantalla(args: Mapping[str, str], hoy: date, obtener_stod: Callable[[], Fuen
     lista = [s for s in todas if not estado or s.estado == estado]
     if gerente:
         lista = [s for s in lista if g.gerentes.get(s.id, (None,))[0] == gerente["codigo"]]
-    lista = reglas.ordenar(lista)
+    lista = reglas.ordenar(lista, hoy)
 
     return Pantalla(
         desde=desde, hasta=hasta, estado=estado, gerente=gerente, opciones=opciones,

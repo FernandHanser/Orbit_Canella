@@ -68,8 +68,6 @@ def _marcar_leido(buzon, msg_id: str) -> bool:
         return False
     return buzon.marcar_leido(msg_id)
 
-# Registros que todavía se están trabajando: mientras alguno siga así, su correo se queda en la bandeja
-_ESTADOS_EN_TRAMITE = ("PENDIENTE", "ERROR", "GRABANDO", "VALIDADA", "ESPERANDO_OC")
 _aviso_sin_carpeta = False
 
 
@@ -92,7 +90,7 @@ def mover_correos_generados(buzon):
     for correo_id in correos:
         registros = Solicitud.query.filter(or_(Solicitud.msg_id == correo_id,
                                                Solicitud.msg_id.startswith(correo_id + "#", autoescape=True))).all()
-        if any(r.estado_contrasena in _ESTADOS_EN_TRAMITE for r in registros):
+        if any(r.estado_contrasena in reglas.ESTADOS_EN_TRAMITE for r in registros):
             continue   # otra contraseña del mismo correo todavía no se termina
         try:
             movido = buzon.mover(correo_id, destino)
