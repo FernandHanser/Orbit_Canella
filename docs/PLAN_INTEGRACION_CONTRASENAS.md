@@ -70,6 +70,15 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      grupos, solo si con el reparto **todas** las OC del correo cuadran exacto y no hay otro reparto posible. Las
      facturas que sí nombran su OC no se mueven. Si hay dos repartos posibles, falta la factura de alguna OC o el
      cálculo se alarga demasiado, no se adivina y el trámite sigue como antes.
+   - **Total con columna de descuento (17/12/2026).** De la fila «TOTALES» de la factura se toma el monto mayor,
+     porque casi siempre es «descuento, impuestos, total». Algunas facturas (Roble Blanco, certificador
+     Guatefacturas, rechazada N.º 30 del 17/12) traen «subtotal, descuento, total»: el mayor es el subtotal antes del
+     descuento y la factura salía con un sobremonto igual al descuento (Q524). Ahora, si la factura tiene columna de
+     descuento y el primer monto menos un descuento de la fila da exacto el último, el total es el último. Sin esa
+     columna se sigue tomando el mayor, porque «total con IVA, IVA, base» también resta exacto. Además, «TOTAL EN
+     GTQ: CUATRO MIL… CON 00/100» se reconoce como total en letras, que solo se usa de respaldo. Antes de
+     publicarlo se comparó la regla vieja con la nueva, solo leyendo: no cambia ningún total en las 1,076 facturas
+     aceptadas ni en las 418 hojas escaneadas de la caché del OCR.
 3. **Consulta STOD y SAP** (servidores vinculados), solo con `SELECT`. Valida el proveedor, la
    condición de pago, los anticipos y si las facturas ya tienen contraseña.
    - Si la factura tiene una contraseña vigente del mismo proveedor, se bloquea.

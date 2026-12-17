@@ -454,6 +454,9 @@ def _total_en_letras(texto: str) -> float | None:
     if not m:
         m = re.search(r'([A-Z ]{5,200}?)\s+(?:QUETZAL|DOLAR)', plano)
     if not m:
+        # "TOTAL EN GTQ: CUATRO MIL ... CON 00/100", sin la palabra LETRAS ni QUETZALES (Guatefacturas, #7845)
+        m = re.search(r'TOTAL\s+EN\s+(?:GTQ|USD)\W*([A-Z][A-Z ]{4,200}?)(?:\bCON\b|/100|$)', plano)
+    if not m:
         return None
     total, grupo, palabras = 0, 0, 0
     for n_palabra, palabra in enumerate(re.findall(r'[A-Z]+', m.group(1))):
@@ -892,12 +895,21 @@ def _total_estructurado(texto: str) -> tuple:
 
 def _total_fila_totales(texto: str) -> float | None:
     """Total de la fila resumen de una factura FEL: 'TOTALES: 0.00 0.00 2,000.00' -> 2000.0.
-    Es el mayor de los montos seguidos a la etiqueta TOTALES; None si no hay fila o todo es 0."""
+    Es el mayor de los montos seguidos a la etiqueta TOTALES; None si no hay fila o todo es 0.
+
+    Con columna de descuento la fila puede empezar por el subtotal antes del descuento, que es el mayor
+    ('TOTALES 4,860.00 524.00 4,336.00', Roble Blanco #7845: sobremonto igual al descuento). Si la factura tiene esa
+    columna y el primero menos un descuento de la fila da exacto el último, el total es el último. Sin la columna no:
+    'total con IVA, IVA, base' también resta exacto y ahí el total es el mayor."""
     m = re.search(r'\bTOTALES\s*:?\s*((?:Q\s*)?[0-9][0-9,]*\.[0-9]{2}(?:\s+(?:Q\s*)?[0-9][0-9,]*\.[0-9]{2})*)(?![0-9])',
                   texto or '', re.IGNORECASE)
     if not m:
         return None
-    mayor = max(float(v.replace(',', '')) for v in re.findall(r'[0-9][0-9,]*\.[0-9]{2}', m.group(1)))
+    montos = [float(v.replace(',', '')) for v in re.findall(r'[0-9][0-9,]*\.[0-9]{2}', m.group(1))]
+    if len(montos) >= 3 and montos[-1] > 0 and re.search(r'\bDESCUENTOS?\b', texto, re.IGNORECASE) and any(
+            d > 0 and abs(montos[0] - d - montos[-1]) <= 0.02 for d in montos[1:-1]):
+        return montos[-1]
+    mayor = max(montos)
     return mayor if mayor > 0 else None
 
 
