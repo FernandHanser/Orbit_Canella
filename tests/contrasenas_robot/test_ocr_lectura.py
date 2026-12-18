@@ -1093,3 +1093,37 @@ class TestNumeroDteEnTabla:
         self._pdf(monkeypatch, "  Serie    No. de DTE\n  Fecha    Página 1 de 1\n")
         assert ocr._numero_dte_de_tabla("f.pdf", 0, self.PLANO) == ""
 
+
+class TestTotalSoloEnLetras:
+    """#7883 (TBWA, rechazada N.º 46 del 18/12): las etiquetas de la factura van todas arriba y los montos aparte
+    («Q.4,471.88»), así que ninguna línea con TOTAL trae el monto y la factura quedaba en Q0. El total en letras se
+    descartaba porque no cuadraba con el total de la OC escaneada, mal leído (4,452.00 en lugar de 4,471.88)."""
+    OC = ("Canella, S.A. NIT: 32561-9 PBX: 2338-5900 OC realizada por: PERSONAL Luis Cardenas Orden de compra "
+          "número: 34015666 Código de Proveedor: P001936 NIT: 4518817-3 Nombre: PUBLICISTAS ASOCIADOS, S.A. "
+          "Sub Total Sin IVA GTQ 3,975.00 IVA 477.00 TOTAL GTQ 4,452.00 Comentarios: Convivio CANELLA 2026")
+    FACTURA = ("FACTURA CAMBIARIA\nNo.Serie\nFecha:GUATEMALA, GUATEMALALibre de protesto\n"
+               "Megaprint S. A.  NIT: 50510231Certificador:Esta factura no es comprobante de pago\n"
+               "Código de Autorización:TOTALTotal en letras:\nSujeto a Pagos Trimestrales ISRCANTIDAD TOTALIMPUESTOS\n"
+               "DESCUENTOS\nIVA\nTDPIVA\nTDPNIT: 45188173RIOT TBWA GUATEMALA\nPUBLICISTAS ASOCIADOS, SOCIEDAD ANONIMA\n"
+               "PRECIO U.(CON IVA)\n1Valor por Adaptación de materiales digitales para Pantallas Convivio\n"
+               "CANELLA 2026Q.4,452.00 Q.4,471.88 Q.477.00 Q.19.88\nQ.0.00 Q.0.00EAB8E649\n18-12-2026669862689\n"
+               "CANELLA, S.A.\n7 AVENIDA 8-65 ZONA 4325619\nQ.4,471.88CUATRO MIL CUATROCIENTOS SETENTA Y UNO QUETZALES\n"
+               "CON 88/100\nEAB8E649-27ED-4B21-90EB-6417E4ED5558ABONO MONTO\n1 Q.4,471.88FECHA DE VENCIMIENTO\n"
+               "17-01-2027Q.19.88Q.477.00")
+
+    def _factura(self, monkeypatch, factura):
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: [factura, self.OC])
+        return ocr.extract_metadata_from_documents(["C:/t/OC-34015666.pdf"])["FacturasIndividuales"][0]
+
+    def test_sin_total_en_numeros_vale_el_de_letras_si_la_factura_lo_escribe(self, bd, monkeypatch):
+        f = self._factura(monkeypatch, self.FACTURA)
+        assert (f["referencia"], f["total"], f["orden_compra"]) == ("669862689", "4,471.88", "34015666")
+
+    def test_si_la_factura_no_escribe_ese_monto_en_numeros_no_se_usa(self, bd, monkeypatch):
+        f = self._factura(monkeypatch, self.FACTURA.replace("Q.4,471.88", "Q.4,471.00"))
+        assert f["total"] == "0.00"
+
+    def test_con_total_en_numeros_no_cambia_nada(self, bd, monkeypatch):
+        # Se leyó un total en números que no es el de letras: siguen mandando las reglas de siempre
+        f = self._factura(monkeypatch, self.FACTURA.replace("ISRCANTIDAD TOTALIMPUESTOS", "ISR\nTOTAL 500.00"))
+        assert f["total"] == "500.00"
