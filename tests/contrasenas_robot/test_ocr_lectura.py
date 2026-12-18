@@ -1304,3 +1304,46 @@ class TestChasisEnOcYFactura:
         leidas = self._leer(monkeypatch, vins)
         assert leidas["2427340860"] == ("44022721", "documento")
         assert leidas["2022654253"][1] != "documento"
+
+
+class TestEtiquetaNoDte:
+    """Perinola (rechazadas N.º 65 y 70 del 18/12/2026): factura escaneada de ecofactura con el número en «No. DTE:».
+    Ninguna regla lo leía y el escaneo cambió dos letras de la autorización (4→A, B→8): sin número, se pidió la
+    factura al proveedor dos veces."""
+    FACTURA = ("PERINOLA PERINOLA, SOCIEDAD ANONIMA perinola 15 AVENIDA VISTA HERMOSA III, 05-50, OFICINA 510, ZONA 15 "
+               "E-mail: hola@grupoperinola.com NIT. 5150723-4 NOMBRE Y DIRECCION DEL CLIENTE NIT  325619 FACTURA CANELLA "
+               "SOCIEDAD ANONIMA FECHA: 17/12/2026 03.35,03 NUMERO DE AUTORIZACIÓN FF74AEAC-78E3-4578-9F15-181268015289 "
+               "7 AVENIDA 8-65 ZONA 4 GUATEMALA, GUATEMALA SERIE: FF74AE4C TEL : No. DTE: 2028160379 Sujeto a pago directo "
+               "ISR MONEDA: GTQ UNIDAD DE VALOR CANTIDAD DESCRIPCION MEDIDA UNITARIO TOTAL 1.00 Consultoría de "
+               "Arquitectura Funcional y Acompañamiento Funcional, Unidades 10,740 21 10,740.21 Sistema CRM Canella "
+               "TOTAL EN LETRAS: DIEZ MIL SETECIENTOS CUARENTA QUETZALES CON VEINTIUN CENTAVOS TOTAL 10,740.21 "
+               "DATOS DEL CERTIFICADOR OPERADORA ECONOMICA, $. A. NIT.: 6428116-7")
+    OC = ("Canella Numero de Identificacion: 1158 - Canella; S.A- Departamento: FINANZAS OC realizada por: SERV COMPART "
+          "Carmen Lucia NIT: 32561-9 PBX: 2338-5900 Orden de compra número: 38000235 Código de Proveedor: P003417 "
+          "Nombre:PERINOLA, SOCIEDAD ANONIMA NIT: 5150723-4 1 00 Consultoría de Arquitectura 1158 61060101-09-00 "
+          "Honoranos y Servicios, 10,740 21 10,740 21 Total de Articulos:1 Sub Total Sin IVA GTQ 9,589.47 IVA 1,150.74 "
+          "TOTAL GTQ 10,740.21 Comentarios;Consultoría de Arquitectura Funcional Condiciones de Pago:15 días")
+
+    def _leer(self, monkeypatch, factura):
+        paginas = {"OC.pdf": [self.OC], "FAC.pdf": [factura]}
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
+        return ocr.extract_metadata_from_documents(["C:/t/OC.pdf", "C:/t/FAC.pdf"])
+
+    def test_la_factura_se_lee_por_su_no_dte(self, bd, monkeypatch):
+        m = self._leer(monkeypatch, self.FACTURA)
+        assert m["FacturasSinNumero"] == []
+        f = m["FacturasIndividuales"][0]
+        assert (f["referencia"], f["total"], f["orden_compra"]) == ("2028160379", "10,740.21", "38000235")
+        # La autorización mal leída (457B leído 4578) confirma el número al corregir la confusión B↔8
+        assert f["numero_verificado"] is True and f["numero_autorizacion"] is None
+
+    @pytest.mark.parametrize("etiqueta", ["No. DTE: ", "No.DTE:", "N° DTE ", "No. de DTE: "])
+    def test_variantes_de_la_etiqueta(self, etiqueta):
+        assert ocr.re.search(ocr.RE_FACTURA_NO_DTE, f"SERIE: FF74AE4C {etiqueta}2028160379", ocr.re.IGNORECASE).group(1) \
+            == "2028160379"
+
+    def test_si_la_autorizacion_da_otro_numero_se_alerta(self, bd, monkeypatch):
+        m = self._leer(monkeypatch, self.FACTURA.replace("No. DTE: 2028160379", "No. DTE: 2028160397"))
+        f = m["FacturasIndividuales"][0]
+        assert f["referencia"] == "2028160397"
+        assert f["numero_verificado"] is False and f["numero_autorizacion"] == 2028160376

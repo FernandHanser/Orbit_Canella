@@ -111,6 +111,11 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      Cada OC trae en Comentarios el chasís del vehículo y su factura lo repite. Ahora, si la factura no dice su OC ni
      la OC nombra la factura, se une a la única OC del trámite cuyo chasís (VIN de 17 caracteres; el escaneo puede
      leer O por 0) está escrito en la factura. Un chasís que aparece en dos OC no decide.
+   - **Etiqueta «No. DTE:» (18/12/2026).** Las facturas de ecofactura escriben el número como «No. DTE: 2028160379» y
+     ninguna regla lo leía. En un escaneo el robot lo sacaba de la autorización, y si el escaneo cambiaba una letra
+     (Perinola: 4 por A y B por 8) la factura quedaba sin número: rechazadas N.º 63, 65 y 70 del 18/12, con dos
+     avisos al proveedor. Ahora se lee «No. DTE» y se compara con la autorización como cualquier número leído:
+     si no coincide ni corrigiendo las confusiones del escaneo, queda la alerta para revisar.
 3. **Consulta STOD y SAP** (servidores vinculados), solo con `SELECT`. Valida el proveedor, la
    condición de pago, los anticipos y si las facturas ya tienen contraseña.
    - Si la factura tiene una contraseña vigente del mismo proveedor, se bloquea.
