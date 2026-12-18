@@ -211,8 +211,45 @@ def _conciliar_una_oc(metadata, oc, facturas, total_oc, nombre_proveedor, simbol
         monto_esperado_oc=Decimal(str(total_oc)),
         orden_compra_global=oc,
         simbolo_moneda=simbolo,
-        simular=simular
+        simular=simular,
+        acumulado_externo=(metadata.get("EnStodPorOC") or {}).get(oc, Decimal('0.00'))
     )
+
+
+def _en_stod_por_oc(metadata, facturas_individuales, stod_db):
+    """{oc: monto} de las facturas de cada OC que ya están en contraseñas vigentes de STOD del mismo proveedor y que
+    el robot no registró (hechas a mano en Tesorería, p. ej. antes del pase). Sin ellas una entrega parcial salía
+    «faltan …» por lo ya tramitado (Cofiño #7860, rechazada N.º 34 del 17/12). No cuenta las facturas de este correo
+    (las vigila _ocs_con_contrasena) ni las que el robot ya registró. Solo SELECT; si STOD no responde, {}."""
+    from decimal import Decimal
+    ocs = [str(oc) for oc in (metadata.get("OCTotales") or {})]
+    if not ocs:
+        return {}
+    try:
+        filas = stod_db.contrasenas_de_ocs(ocs)
+    except Exception as e:
+        log.warning(f"No se pudieron consultar en STOD las contraseñas de las OC: {e}")
+        return {}
+
+    def solo_nit(nit):
+        return re.sub(r"[^0-9K]", "", str(nit or "").upper())
+
+    def misma(ref_stod, refs):
+        return any(ref_stod == r or ref_stod.endswith("-" + r) for r in refs if r)
+    del_correo = {str(f.get("referencia") or "").strip() for f in facturas_individuales}
+    montos = {}
+    for fila in filas:
+        oc, ref = str(fila.get("OrdenCompra") or "").strip(), str(fila.get("Referencia") or "").strip()
+        if oc not in ocs or solo_nit(fila.get("Proveedor")) != solo_nit(metadata.get("NIT")) or misma(ref, del_correo):
+            continue
+        registradas = {f.numero_factura for f in FacturaAcumulada.query.filter_by(orden_compra=oc).all()}
+        if misma(ref, registradas):
+            continue
+        montos[oc] = montos.get(oc, Decimal('0.00')) + Decimal(str(fila.get("Total") or 0))
+    if montos:
+        log.info(f"  Ya en contraseñas de STOD (no registradas por el robot): "
+                 f"{ {oc: f'{m:,.2f}' for oc, m in montos.items()} }")
+    return montos
 
 
 def _conciliar_por_oc(metadata, facturas_individuales, nombre_proveedor, simbolo, simular=False):
@@ -1131,8 +1168,9 @@ def _evaluar_registros(metadata, facturas_individuales, stod_db, fecha_correo):
     else:
         nombre_proveedor = datos_comprobante.get("nombre", "Desconocido")
         facturas_individuales, apartadas = _apartar_facturas_sin_su_oc(metadata, facturas_individuales)
+        metadata["EnStodPorOC"] = _en_stod_por_oc(metadata, facturas_individuales, stod_db)
         # 1. Evaluar cada OC SIN grabar nada, para decidir el estado de cada contraseña completa
-        por_oc = _conciliar_por_oc(metadata, facturas_individuales, nombre_proveedor, simbolo, simular=True)
+        por_oc =_conciliar_por_oc(metadata, facturas_individuales, nombre_proveedor, simbolo, simular=True)
         ya_con_contrasena = _ocs_con_contrasena(por_oc, metadata, stod_db)
         repetidas = _ocs_con_numero_de_otro_proveedor(por_oc, metadata, stod_db, omitir=ya_con_contrasena)
         _marcar_numero_de_otro_proveedor(por_oc, repetidas)

@@ -95,6 +95,13 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      siguiente libre), como lo hace Tesorería (#7422: la 2977579024 de Dual chocaba con A-58522 de INVEROC y
      Tesorería la grabó como 29775790241 en A-96496). La propuesta lo avisa sin frenar la emisión. En las
      empresas que graban SERIE-NÚMERO no aplica: la serie ya distingue el número.
+   - **Entregas parciales ya tramitadas (18/12/2026).** Para saber cuánto lleva una OC se suman, además de las
+     facturas que registró el robot, las que ya están en contraseñas vigentes de STOD de esa OC y del mismo
+     proveedor (p. ej. hechas a mano antes del pase), sin contar dos veces las del robot ni las del correo. Caso
+     Cofiño, rechazada N.º 34 del 17/12: la OC 44021165 (Q357,120) tenía Q283,350 en A-95497 y A-95971, y la
+     factura nueva de Q73,770 la completaba exacta, pero salía «faltan Q283,350». Si STOD no responde, solo cuenta
+     lo del robot. Revisado solo leyendo contra los 100 trámites desde el pase: ninguno aceptado cambia, y entre
+     los rechazados solo Cofiño pasa a aceptado.
    - **El número de cada OC lo confirma SAP** (#7435: la capa de texto del escáner decía 26414154 y la OC es
      la 26014154):
      - Si la OC no existe en SAP, se busca una OC del mismo proveedor (NIT) que esté abierta, tenga el mismo total

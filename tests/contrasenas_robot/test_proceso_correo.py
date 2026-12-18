@@ -1034,3 +1034,57 @@ class TestAvisoDeDocumentosYaRecibidos:
         es._avisar_proveedor(Solicitud.query.one(), "ventas@proveedor.com", "ya_recibidos",
                              [{"factura": "F1", "oc": "1", "recibida": "x"}], "Asunto", datetime.now())
         assert Solicitud.query.one().notificacion is None
+
+
+class TestContrasenasAnterioresEnStod:
+    """Cofiño (rechazada N.º 34 del 17/12): la OC 44021165 (Q357,120) ya tenía 3 facturas en contraseñas hechas a mano
+    antes del pase (A-95497 y A-95971, Q283,350). La nueva (Q73,770) la completaba exacta, pero el robot solo sumaba lo
+    que él había registrado y la rechazó: «faltan Q283,350»."""
+    METADATA = {"NIT": "33291-7", "OrdenCompra": "44021165", "FacturaReferencia": "1056917138", "Empresa": "CANELLA",
+                "Autorizador": "GERENTE", "OCTotales": {"44021165": 357120.0}}
+    FACTURAS = [{"referencia": "1056917138", "total": "73,770.00", "orden_compra": "44021165", "nit_emisor": "COINCIDE"}]
+
+    def previa(self, ref, total, numero=95497, nit="33291-7"):
+        return {"Contrasena": numero, "Serie": "A", "Numero": numero, "Proveedor": nit, "Referencia": ref,
+                "Total": total, "OrdenCompra": 44021165}
+
+    def anteriores(self, **cambios):
+        return [self.previa("1411992869", 28335.0, **cambios), self.previa("18694350", 158676.0, **cambios),
+                self.previa("2689878047", 96339.0, 95971, **cambios)]
+
+    def evaluar(self, stod):
+        return es._evaluar_registros(dict(self.METADATA), [dict(f) for f in self.FACTURAS], stod, datetime.now())
+
+    def test_las_contrasenas_anteriores_de_la_oc_cuentan(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(duplicados=self.anteriores()))
+        assert r["estado"] == "Aceptada" and r["ocs"] == ["44021165"]
+        assert [f["referencia"] for f in r["facturas"]] == ["1056917138"]
+        assert [f.numero_factura for f in FacturaBacklog.query.all()] == ["1056917138"]
+
+    def test_sin_contrasenas_anteriores_sigue_faltando(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso())
+        assert r["estado"] == "Rechazada" and r["estado_final"] == "PENDIENTE_COMPLEMENTO"
+
+    def test_las_de_otro_proveedor_no_cuentan(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(duplicados=self.anteriores(nit="1111111-1")))
+        assert r["estado"] == "Rechazada"
+
+    def test_lo_que_ya_registro_el_robot_no_se_cuenta_dos_veces(self, bd, stod_falso):
+        # Las facturas que el robot ya registró también están en STOD (él grabó su contraseña)
+        for ref, total, n in (("1411992869", 28335, 1), ("18694350", 158676, 2), ("2689878047", 96339, 3)):
+            es._conciliar_una_oc(self.METADATA, "44021165", [{"referencia": ref, "total": str(total)}], 357120.0,
+                                 "PROV", "Q", simular=False)
+        [r] = self.evaluar(stod_falso(duplicados=self.anteriores()))
+        assert r["estado"] == "Aceptada"
+
+    def test_si_la_suma_se_pasa_es_sobremonto(self, bd, stod_falso):
+        anteriores = self.anteriores() + [self.previa("999", 500.0)]
+        [r] = self.evaluar(stod_falso(duplicados=anteriores))
+        assert r["estado"] == "Rechazada" and r["estado_final"] == "SOBREMONTO"
+
+    def test_si_stod_no_responde_solo_cuenta_el_backlog(self, bd, stod_falso):
+        class StodCaido(stod_falso):
+            def contrasenas_de_ocs(self, ocs):
+                raise ConnectionError("STOD no responde")
+        [r] = self.evaluar(StodCaido(duplicados=self.anteriores()))
+        assert r["estado"] == "Rechazada" and r["estado_final"] == "PENDIENTE_COMPLEMENTO"
