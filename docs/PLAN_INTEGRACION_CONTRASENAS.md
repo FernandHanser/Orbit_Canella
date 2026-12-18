@@ -201,6 +201,8 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      `impreso_en` (hora de Guatemala) e `impreso_por` (`CONTRASENAS_SOLICITUDES`). Si no se puede anotar, la
      impresión sale igual. Las rechazadas no se marcan. Migración `9e777c0d09a2`: agrega las columnas si faltan; al
      deshacerla quedan.
+     La fila de una contraseña generada se ve en azul claro; al imprimirse pasa a amarillo claro (18/12/2026),
+     para distinguir de un vistazo las que faltan por imprimir.
    - **Buscar por OC** (18/12/2026, pedido de Tesorería): la lista tiene el campo «N.º de OC» junto a los demás
      filtros. Busca, en aceptadas y rechazadas, entre las OC que el robot leyó de cada correo (`extracted_oc`), con
      las fechas, el estado y el gerente elegidos. Basta parte del número, y lo que no es dígito se ignora

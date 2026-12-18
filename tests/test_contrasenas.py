@@ -1809,6 +1809,15 @@ def test_al_imprimir_una_aceptada_la_lista_la_muestra_impresa(tramite, tesoreria
     assert celda.index("Generada") < celda.index("Impresa") < celda.index("A-87927")   # justo debajo del estado
 
 
+def test_la_fila_impresa_pasa_de_azul_a_amarillo(tramite, tesoreria):
+    lista = f"{INICIO}?desde=2026-12-01&hasta=2026-12-01"
+    html = tesoreria.get(lista).get_data(as_text=True)
+    assert 'class="fila-generada"' in html and "fila-impresa" not in html
+    assert tesoreria.get(f"{DOCS}/paquete.pdf").status_code == 200
+    html = tesoreria.get(lista).get_data(as_text=True)
+    assert 'class="fila-impresa"' in html and "fila-generada" not in html
+
+
 def test_imprimir_una_rechazada_no_la_marca(tramite, tesoreria):
     db.session.get(Solicitud, 20).estado = "Rechazada"
     db.session.commit()
