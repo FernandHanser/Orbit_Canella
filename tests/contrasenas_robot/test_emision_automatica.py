@@ -450,9 +450,9 @@ class TestGerenteAsignado:
         monkeypatch.setattr(configuracion, "leer_robot", lambda: encendida.robot)
         monkeypatch.setattr(views, "fuente_stod", lambda: stod)
         ctx = SimpleNamespace(parametros={}, estado="exito")
-        assert tareas.revisar_forma_pago(ctx) == {"con_forma_de_pago": [], "con_gerente_asignado": [r.id]}
+        assert tareas.revisar_forma_pago(ctx) == {"creadas_en_stod": [], "con_forma_de_pago": [], "con_gerente_asignado": [r.id]}
         assert r.estado_contrasena == "GENERADA" and ctx.estado == "exito"
-        assert tareas.revisar_forma_pago(ctx) == {"con_forma_de_pago": [], "con_gerente_asignado": []}
+        assert tareas.revisar_forma_pago(ctx) == {"creadas_en_stod": [], "con_forma_de_pago": [], "con_gerente_asignado": []}
         assert ctx.estado == "sin_cambios"
 
     def test_con_la_emision_apagada_la_tarea_no_las_toca(self, bd, encendida, monkeypatch):
