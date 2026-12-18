@@ -105,6 +105,8 @@ class Pantalla:
     vigentes: dict[int, dict]
     aviso: str | None
     reportes: list[dict] = field(default_factory=list)
+    oc: str | None = None
+    otras: list[dict] = field(default_factory=list)   # dónde está la OC buscada, si no aparece en la tabla
 
 
 def reportes_del_gerente(solicitudes, g: Gerentes, codigo: int) -> list[dict]:
@@ -161,6 +163,23 @@ def _entero(texto) -> int | None:
         return None
 
 
+def _oc_buscada(texto) -> str | None:
+    """Solo los dígitos de lo escrito («OC 44022721» → "44022721"); sin dígitos no se busca."""
+    return re.sub(r"\D", "", str(texto or "")) or None
+
+
+def _tiene_oc(s, oc: str) -> bool:
+    return any(oc in numero for numero in re.findall(r"\d+", s.ordenes_compra or ""))
+
+
+def donde_esta_la_oc(oc: str, hoy: date, maximo: int = 10) -> list[dict]:
+    """Las solicitudes de cualquier fecha con la OC, de la más reciente a la más antigua."""
+    candidatas = (Solicitud.query.filter(Solicitud.ordenes_compra.contains(oc))
+                  .order_by(Solicitud.recibido.desc(), Solicitud.id).limit(maximo * 3).all())
+    return [{"estado": s.estado, "numero": s.correlativo, "dia": reglas.dia_en_lista(s, hoy)}
+            for s in candidatas if _tiene_oc(s, oc)][:maximo]
+
+
 def solicitudes_del_rango(desde: date, hasta: date, hoy: date) -> list:
     """Las solicitudes cuyo día en la lista cae en el rango: las que siguen en trámite, en el día de hoy."""
     inicio, fin = reglas.limites_utc(desde, hasta)
@@ -193,9 +212,13 @@ def pantalla(args: Mapping[str, str], hoy: date, obtener_stod: Callable[[], Fuen
     lista = [s for s in todas if not estado or s.estado == estado]
     if gerente:
         lista = [s for s in lista if g.gerentes.get(s.id, (None,))[0] == gerente["codigo"]]
+    oc = _oc_buscada(args.get("oc"))
+    if oc:
+        lista = [s for s in lista if _tiene_oc(s, oc)]
     lista = reglas.ordenar(lista, hoy)
 
     return Pantalla(
+        oc=oc, otras=donde_esta_la_oc(oc, hoy) if oc and not lista else [],
         desde=desde, hasta=hasta, estado=estado, gerente=gerente, opciones=opciones,
         pagina=PaginaLista(lista, _entero(args.get("pagina")) or 1, POR_PAGINA),
         conteos=reglas.contar_correos(todas), correos_tabla=reglas.correos_distintos(lista),
