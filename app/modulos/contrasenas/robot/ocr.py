@@ -1124,9 +1124,33 @@ def _es_factura_de_canella(texto: str) -> bool:
                 and (_TRANSACCION_DE_VENTA.search(texto) or _CLIENTE_QUE_NO_ES_CANELLA.search(texto)))
 
 
+# Boleta Declaraguate de la SAT (SAT-2311 IVA de traspaso, SAT-8028 / SAT-8611 privativos): el gestor de traspasos y
+# placas (Erna Alejandra González Rodas, #7896, rechazada N.º 54 del 18/12) cobra con una sola OC sus honorarios, que
+# factura, y los impuestos que pagó por Canella, que solo tienen su boleta. Tesorería graba la factura por el total de
+# la OC (factura + boletas) y SAP la registra igual. Cada hoja trae la boleta dos veces (original y la parte que
+# corta el banco), así que se cuenta una vez por su número de formulario.
+_BOLETA_DECLARAGUATE = re.compile(r'BOLETA\s*DECLARA\s*GUATE', re.IGNORECASE)
+
+
+def _boleta_declaraguate(texto: str) -> dict | None:
+    """``{"numero", "monto", "codigo", "concepto"}`` de una boleta Declaraguate (monto None si no se lee), o None si
+    la hoja no es una boleta."""
+    if not _BOLETA_DECLARAGUATE.search(texto or ''):
+        return None
+    numero = re.search(r'N[uú]mero\s*:[.\s]*([0-9][0-9 ]{6,24}[0-9])', texto, re.IGNORECASE)
+    monto = re.search(r'Monto\s+a\s+pagar\s*Q\.?\s*([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2})(?![0-9])', texto, re.IGNORECASE)
+    codigo = re.search(r'C[oó]digo\s*:[.\s]*(SAT-[0-9]{3,5})', texto, re.IGNORECASE)
+    concepto = re.search(r'Nombre\s*:[.\s]*([^\n]*?)\s*$', texto, re.IGNORECASE | re.MULTILINE)
+    return {"numero": re.sub(r'\D', '', numero.group(1)) if numero else None,
+            "monto": float(monto.group(1).replace(',', '')) if monto else None,
+            "codigo": codigo.group(1).upper() if codigo else None,
+            "concepto": concepto.group(1).strip() if concepto else None}
+
+
 def _classify_page(text: str) -> str:
     """
-    Clasifica una página de PDF como 'OC', 'FAC', 'RESPALDO' (factura emitida por Canella) o 'UNKNOWN'.
+    Clasifica una página de PDF como 'OC', 'FAC', 'RESPALDO' (factura emitida por Canella), 'BOLETA' (boleta
+    Declaraguate de la SAT) o 'UNKNOWN'.
     """
     limpio = " ".join(text.split())
 
@@ -1137,6 +1161,9 @@ def _classify_page(text: str) -> str:
 
     if _es_factura_de_canella(limpio):
         return 'RESPALDO'
+
+    if _BOLETA_DECLARAGUATE.search(limpio):
+        return 'BOLETA'
 
     # Priodidad 1: Factura (puede contener la palabra OC referenciada, pero sigue siendo factura)
     if re.search(r'N[uú]mero de Autorizaci[oó]n|N[uú]mero Autorizacion|DOCUMENTO TR.?BUTARIO|Factura No\.|FACTURA\s+ELECTR[OÓ]NICA|FACTURA\s+CA.?BIARIA|Serie.*N[uú]mero', limpio, re.IGNORECASE):
@@ -1259,6 +1286,79 @@ def _reparto_exacto_unico(montos, faltantes, limite_pasos=200_000):
     return hallados[0] if len(hallados) == 1 and pasos <= limite_pasos else None
 
 
+def _hay_reparto_exacto(montos, faltantes, limite_pasos=200_000) -> bool:
+    """True si los montos (en centavos) se pueden repartir entre los faltantes dejándolos todos en cero (±5 centavos).
+    A diferencia de _reparto_exacto_unico no exige un solo reparto: boletas del mismo monto se intercambian sin
+    cambiar lo que suma cada OC, que es lo único que se graba."""
+    resto = sorted(faltantes, reverse=True)
+    orden, pasos = sorted(montos, reverse=True), 0
+
+    def buscar(k):
+        nonlocal pasos
+        pasos += 1
+        if pasos > limite_pasos:
+            return False
+        if k == len(orden):
+            return all(abs(r) <= 5 for r in resto)
+        probados = set()
+        for j, r in enumerate(resto):
+            if r in probados or orden[k] > r + 5:
+                continue
+            probados.add(r)
+            resto[j] -= orden[k]
+            if buscar(k + 1):
+                return True
+            resto[j] += orden[k]
+        return False
+    return buscar(0)
+
+
+def _sumar_boletas(facturas, totales, boletas) -> list:
+    """Suma las boletas Declaraguate del correo a la factura de cada OC a la que le faltan, como lo graba Tesorería
+    (una línea por OC: la factura por el total de la OC). Solo si cada OC incompleta tiene una sola factura, ninguna
+    está excedida, todas las boletas tienen monto legible y con ellas TODAS las OC cuadran exacto; si no, no se toca
+    nada y el trámite sigue como antes. Devuelve ``[(factura, monto de boletas sumado)]``."""
+    unicas = list({b["numero"] or id(b): b for b in boletas}.values())
+    if not unicas:
+        return []
+    if any(b["monto"] is None for b in unicas):
+        log.warning("  Boletas Declaraguate: alguna no tiene monto legible; no se suman.")
+        return []
+
+    def monto(f):
+        try:
+            return float(str(f["total"]).replace(',', ''))
+        except ValueError:
+            return 0.0
+    faltan = {}
+    for oc, total in totales.items():
+        if not total:
+            continue
+        propias = [f for f in facturas if f["orden_compra"] == oc]
+        falta = round(float(total) - sum(monto(f) for f in propias), 2)
+        if falta < -0.05:
+            return []
+        if falta > 0.05:
+            if len(propias) != 1:
+                return []
+            faltan[oc] = (propias[0], falta)
+    suma = round(sum(b["monto"] for b in unicas), 2)
+    if not faltan or abs(suma - sum(f for _, f in faltan.values())) > 0.05 or not _hay_reparto_exacto(
+            [round(b["monto"] * 100) for b in unicas], [round(f * 100) for _, f in faltan.values()]):
+        log.info(f"  Boletas Declaraguate por Q{suma:,.2f}: no completan las OC; no se suman.")
+        return []
+    sumadas = []
+    for oc, (fac, falta) in faltan.items():
+        fac["total_factura"] = fac["total"]
+        fac["boletas_monto"] = falta
+        fac["boletas"] = [dict(b) for b in unicas] if len(faltan) == 1 else []
+        fac["total"] = f"{monto(fac) + falta:,.2f}"
+        log.info(f"  Factura {fac['referencia']}: se suman Q{falta:,.2f} de boletas Declaraguate (OC {oc} queda en "
+                 f"Q{fac['total']})")
+        sumadas.append((fac, falta))
+    return sumadas
+
+
 def extract_metadata_from_documents(pdf_paths: list) -> dict:
     """
     Recibe una lista de rutas de PDFs adjuntos de un correo.
@@ -1318,9 +1418,15 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
                 paginas_ilegibles.append(f"{os.path.basename(pdf_path)} (página {idx + 1})")
             # La factura de Canella se guarda y se imprime como cualquier anexo del trámite
             entry = {"pdf": pdf_path, "idx": idx, "tipo": tipo if tipo in ('OC', 'FAC') else 'UNK',
-                     "texto": page_text, "oc": None, "ref": None, "respaldo": tipo == 'RESPALDO'}
+                     "texto": page_text, "oc": None, "ref": None, "respaldo": tipo in ('RESPALDO', 'BOLETA')}
             paginas.append(entry)
-            if tipo == 'RESPALDO':
+            if tipo == 'BOLETA':
+                entry["boleta"] = _boleta_declaraguate(page_text)
+                tipo_anterior = 'BOLETA'
+                b = entry["boleta"]
+                log.info(f"  Página clasificada como BOLETA DECLARAGUATE ({b['codigo'] or 'sin código'}, "
+                         f"{'Q' + format(b['monto'], ',.2f') if b['monto'] is not None else 'monto no legible'})")
+            elif tipo == 'RESPALDO':
                 tipo_anterior = 'RESPALDO'
                 log.info("  Página clasificada como FACTURA EMITIDA POR CANELLA (respaldo del proveedor: no se cobra)")
             elif tipo == 'OC':
@@ -1888,6 +1994,9 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
         if entrada:
             entrada["oc"] = destino
     vincular_por_monto(facturas_individuales, oc_totales_finales, _hoja_a_su_oc)
+    for _, monto in _sumar_boletas(facturas_individuales, oc_totales_finales,
+                                   [e["boleta"] for e in paginas if e.get("boleta")]):
+        totales_encontrados.append(f"{monto:,.2f}")
 
     # TOTAL de OC dudoso (TOTAL leído ≠ Subtotal+IVA): gana el candidato que cuadra con sus facturas
     for oc, candidatos in oc_candidatos.items():

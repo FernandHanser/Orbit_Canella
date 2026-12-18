@@ -85,6 +85,18 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      cuadraba con el total de la OC, y la OC escaneada se leyó mal (Q4,452.00 en lugar de Q4,471.88). Ahora, si no
      se leyó ningún total en números, vale el total en letras cuando la factura escribe ese mismo monto en números.
      No depende de la OC. En las 1,076 facturas aceptadas no cambia ningún total.
+   - **Boletas Declaraguate (18/12/2026).** El gestor de traspasos y placas (Erna Alejandra González Rodas) cobra
+     con una sola OC sus honorarios, que factura, y los impuestos que pagó por Canella (SAT-2311 IVA de traspaso,
+     SAT-8028 y SAT-8611 privativos), que solo traen su boleta. Tesorería graba la factura por el **total de la
+     OC** (factura + boletas) y SAP la registra igual. El robot ignoraba las boletas y rechazaba el trámite
+     (rechazada N.º 54 del 18/12: factura Q2,700, 18 boletas Q2,880, OC Q5,580). Ahora la hoja «BOLETA
+     DECLARAGUATE» se guarda como anexo, se lee su «Monto a pagar» y su número de formulario (cada hoja trae la
+     boleta dos veces y se cuenta una), y las boletas se suman a la factura de la OC a la que le falta. Solo si
+     cada OC incompleta tiene una sola factura, ninguna está excedida, todas las boletas tienen monto legible y con
+     ellas **todas** las OC del correo cuadran exacto; si no, no se toca nada. La propuesta avisa de cuánto es la
+     factura y cuánto las boletas. Revisado solo leyendo: ningún trámite aceptado trae boletas; de los rechazados
+     con boletas, la OC 42017948 cuadra, la 42017440 ya cuadraba sin ellas y la 42017902 sigue sin cuadrar por
+     Q15 (la OC dice IVA Q1,198.02 y la boleta Q1,183.02), así que se revisa a mano.
 3. **Consulta STOD y SAP** (servidores vinculados), solo con `SELECT`. Valida el proveedor, la
    condición de pago, los anticipos y si las facturas ya tienen contraseña.
    - Si la factura tiene una contraseña vigente del mismo proveedor, se bloquea.
