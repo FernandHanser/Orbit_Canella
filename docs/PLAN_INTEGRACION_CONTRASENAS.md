@@ -166,6 +166,10 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    - Imprimir el paquete de Tesorería y el paquete del gerente.
    - Ver el reporte por gerente.
    - Ver, como en la pantalla de STOD, la condición de pago y la forma de pago que trae SAP.
+   - **Proveedor sin forma de pago en SAP** (18/12/2026, pedido de Tesorería; antes bloqueaba Aceptar): la
+     contraseña no se crea sola y queda para revisar, pero quien valida la puede crear con Aceptar (STOD no pide la
+     forma de pago al grabar). Si no la acepta nadie, `revisar_forma_pago` la crea cuando Cuentas por pagar registre
+     la forma de pago. Las propuestas guardadas con el bloqueo pasan a revisar al leerlas.
    - **Corregir el número, la OC y el monto de una factura** que el robot leyó mal (16/12/2026; antes solo se podía
      quitarla). Lo corregido se comprueba como lo leído: que el número no sea el de una OC ni tenga otra contraseña
      vigente, que la OC exista en SAP y sea del proveedor, y que las facturas de cada OC sumen su total en SAP (si no,

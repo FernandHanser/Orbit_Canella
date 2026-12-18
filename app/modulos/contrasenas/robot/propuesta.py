@@ -196,9 +196,9 @@ def armar_contrasena_propuesta(registro, metadata, datos_comprobante, stod, line
     if not codigo_proveedor or not encabezado["proveedor_nombre"]:
         alerta("bloqueo", f"El proveedor NIT {nit} no se validó en STOD.", "proveedor")
     elif not str(encabezado.get("forma_pago") or "").strip():
-        # Regla de Tesorería: sin forma de pago en SAP no se crea la contraseña; se espera a que Cuentas por pagar la
-        # registre. El robot lo vuelve a consultar solo (email_service.revisar_forma_de_pago_pendiente)
-        alerta("bloqueo", ALERTA_SIN_FORMA_DE_PAGO, "forma_pago")
+        # Regla de Tesorería: sin forma de pago en SAP la contraseña no se crea sola; se espera a que Cuentas por pagar
+        # la registre (el robot lo vuelve a consultar, revisar_forma_de_pago_pendiente) o a que quien valida la acepte
+        alerta("revisar", ALERTA_SIN_FORMA_DE_PAGO, "forma_pago")
     if datos_comprobante.get("nota_proveedor"):   # NIT de la OC comparado con el proveedor de la OC en SAP
         alerta(datos_comprobante["nota_proveedor"]["nivel"], datos_comprobante["nota_proveedor"]["mensaje"], "proveedor_sap")
     no_en_sap = metadata.get("OCsNoEnSAP")

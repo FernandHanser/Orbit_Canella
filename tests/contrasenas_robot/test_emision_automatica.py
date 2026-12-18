@@ -213,7 +213,8 @@ def test_solo_marcada_como_revisada_si_se_emite(bd, encendida):
 
 
 class TestFormaDePago:
-    """Regla de Tesorería: sin forma de pago en SAP no se crea la contraseña; se espera a que la registren."""
+    """Regla de Tesorería: sin forma de pago en SAP la contraseña no se crea sola; se espera a que la registren o
+    a que quien valida la acepte (18/12/2026)."""
 
     def _sin_forma(self, bd):
         from app.modulos.contrasenas.robot.propuesta import armar_contrasena_propuesta
@@ -231,9 +232,9 @@ class TestFormaDePago:
         bd.session.commit()
         return r, p
 
-    def test_sin_forma_de_pago_queda_bloqueada(self, bd, encendida):
+    def test_sin_forma_de_pago_queda_en_revision_y_no_se_crea_sola(self, bd, encendida):
         r, p = self._sin_forma(bd)
-        assert p["estado"] == "BLOQUEADA" and any(a["tipo"] == "forma_pago" and a["nivel"] == "bloqueo" for a in p["alertas"])
+        assert p["estado"] == "REVISAR" and any(a["tipo"] == "forma_pago" and a["nivel"] == "revisar" for a in p["alertas"])
         stod = StodGrabador()
         assert _emitir(r, stod).startswith("manual") and stod.grabadas == []
 
