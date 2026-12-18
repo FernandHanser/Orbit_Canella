@@ -432,6 +432,10 @@ def numero_oc(texto: str) -> str | None:
 # regla se toma el primer "No." de la página, que puede ser de la descripción ("Arrendamiento No. 202859").
 # No toma "Orden de Compra No: 32001948" (cartas del proveedor que citan la OC).
 RE_FACTURA_NO_OCR = r'(?<!COMPRA\s)(?<!COMPRA)\bN[oº°]\s*\.?\s*[:=;]\s*([0-9]{8,20})'
+# Número de factura con la etiqueta "No. DTE:" (ecofactura). En un escaneo es el único lugar donde queda escrito: si
+# la autorización sale mal leída no hay otra forma de obtenerlo (Perinola, rechazadas N.º 65 y 70 del 18/12/2026).
+# Las comprobaciones con la autorización se hacen igual que con cualquier número leído.
+RE_FACTURA_NO_DTE = r'\bN[oº°]\s*\.?\s*(?:DE\s+)?DTE\s*[:.;=]?\s*([0-9]{8,20})'
 
 _UNIDADES = {"CERO": 0, "UN": 1, "UNO": 1, "UNA": 1, "DOS": 2, "TRES": 3, "CUATRO": 4, "CINCO": 5, "SEIS": 6,
              "SIETE": 7, "OCHO": 8, "NUEVE": 9, "DIEZ": 10, "ONCE": 11, "DOCE": 12, "TRECE": 13, "CATORCE": 14,
@@ -1758,7 +1762,7 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
         # Se toma la primera coincidencia con un número de DTE válido (8+ dígitos); si
         # ninguna lo tiene, se conserva la primera para que FIX 1 la descarte y lo registre.
         reglas_factura = list(reglas_json.get('factura_regex', [])) + [r'(?:\b|[I|l])N[UÚ]MERO\s*[:.]?\s*([0-9]{8,20})',
-                                                                       RE_FACTURA_NO_OCR]
+                                                                       RE_FACTURA_NO_OCR, RE_FACTURA_NO_DTE]
         ref = None
         for regex_factura in reglas_factura:
             m_fac = re.search(regex_factura, texto_fac, re.IGNORECASE)
