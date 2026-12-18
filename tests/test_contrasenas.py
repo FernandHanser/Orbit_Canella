@@ -1809,13 +1809,34 @@ def test_al_imprimir_una_aceptada_la_lista_la_muestra_impresa(tramite, tesoreria
     assert celda.index("Generada") < celda.index("Impresa") < celda.index("A-87927")   # justo debajo del estado
 
 
-def test_la_fila_impresa_pasa_de_azul_a_amarillo(tramite, tesoreria):
+def test_la_fila_pasa_a_amarillo_solo_al_imprimir_el_paquete_completo(tramite, tesoreria):
     lista = f"{INICIO}?desde=2026-12-01&hasta=2026-12-01"
     html = tesoreria.get(lista).get_data(as_text=True)
     assert 'class="fila-generada"' in html and "fila-impresa" not in html
+    # Algunas hojas no completan el paquete: queda «Impresa», pero la fila sigue azul
+    assert tesoreria.get(f"{DOCS}/paquete.pdf", query_string={"paginas": "1,3"}).status_code == 200
+    html = tesoreria.get(lista).get_data(as_text=True)
+    assert "Impresa</span>" in html and 'class="fila-generada"' in html and "fila-impresa" not in html
     assert tesoreria.get(f"{DOCS}/paquete.pdf").status_code == 200
     html = tesoreria.get(lista).get_data(as_text=True)
     assert 'class="fila-impresa"' in html and "fila-generada" not in html
+
+
+def test_elegir_todas_las_hojas_tambien_completa_el_paquete(tramite, tesoreria):
+    total = len(tesoreria.get(f"{DOCS}/paquete.json").get_json()["hojas"])
+    paginas = ",".join(str(n) for n in range(total, 0, -1))
+    assert tesoreria.get(f"{DOCS}/paquete.pdf", query_string={"paginas": paginas}).status_code == 200
+    assert db.session.get(Solicitud, 20).paquete_impreso_en is not None
+
+
+def test_sin_contrasena_generada_imprimir_no_pinta_la_fila(tramite, tesoreria):
+    db.session.get(Solicitud, 20).estado_contrasena = "PENDIENTE"
+    db.session.commit()
+    assert tesoreria.get(f"{DOCS}/paquete.pdf").status_code == 200
+    s = db.session.get(Solicitud, 20)
+    assert s.impreso_en is not None and s.paquete_impreso_en is None
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01").get_data(as_text=True)
+    assert "fila-impresa" not in html and "fila-generada" not in html
 
 
 def test_imprimir_una_rechazada_no_la_marca(tramite, tesoreria):
@@ -3214,6 +3235,16 @@ def test_la_migracion_de_impreso_respeta_las_columnas_ya_agregadas_y_no_las_borr
     with db.engine.connect() as conexion:
         assert conexion.execute(text(f'SELECT impreso_en, impreso_por FROM "{TABLA}"')).one() == (
             "2026-12-17 09:10:00", None)
+
+
+def test_la_migracion_del_paquete_impreso_agrega_la_columna_y_no_la_borra(app_vacia):
+    upgrade(revision="9e777c0d09a2")
+    with db.engine.begin() as conexion:
+        _fila_sin_numero(conexion, 1, "Aceptada", 10)
+    upgrade()
+    assert "paquete_impreso_en" in {c["name"] for c in inspect(db.engine).get_columns(TABLA)}
+    downgrade(revision="9e777c0d09a2")
+    assert "paquete_impreso_en" in {c["name"] for c in inspect(db.engine).get_columns(TABLA)}
 
 
 def _nueva(ident, estado):

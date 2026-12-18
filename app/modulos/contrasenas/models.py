@@ -71,6 +71,8 @@ class Solicitud(db.Model):
     # Última impresión de su paquete desde el panel (Tesorería, 17/12/2026), en hora de Guatemala
     impreso_en = db.Column(_FECHA)
     impreso_por = db.Column(db.Unicode(60))
+    # Última impresión del paquete completo con la contraseña generada (Tesorería, 18/12/2026): la fila pasa a amarillo
+    paquete_impreso_en = db.Column(_FECHA)
 
     @property
     def correlativo(self) -> int | None:
