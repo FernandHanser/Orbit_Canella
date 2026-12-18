@@ -22,7 +22,7 @@
     {% set activa = p.estado == estado %}
     <div class="col-sm-6">
       <a class="card card-sm card-link tarjeta-filtro{% if activa %} border-primary border-2{% endif %}"
-         href="{{ url_for('contrasenas.inicio', desde=p.desde.isoformat(), hasta=p.hasta.isoformat(), estado="" if activa else estado) }}"
+         href="{{ url_for('contrasenas.inicio', desde=p.desde.isoformat(), hasta=p.hasta.isoformat(), estado="" if activa else estado, oc=p.oc) }}"
          {% if activa %}aria-current="true"{% endif %}>
         <div class="card-body">
           <div class="subheader">{{ titulo }} · {{ "hoy" if de_hoy else rango }}</div>
@@ -52,7 +52,7 @@
           {% for e in ("Aceptada", "Rechazada") %}<option value="{{ e }}"{% if p.estado == e %} selected{% endif %}>{{ e }}s</option>{% endfor %}
         </select>
       </div>
-      <div class="col-sm-4">
+      <div class="col-sm-4 col-xl filtro-gerente">
         <label class="form-label" for="f-gerente">Gerente autorizador</label>
         <select class="form-select" name="gerente" id="f-gerente" data-enviar-al-cambiar>
           <option value="">Todos</option>
@@ -62,6 +62,10 @@
             </option>
           {% endfor %}
         </select>
+      </div>
+      <div class="col-sm-2 col-xl-auto">
+        <label class="form-label" for="f-oc">N.º de OC</label>
+        <input class="form-control campo-oc" type="search" name="oc" id="f-oc" value="{{ p.oc or '' }}" inputmode="numeric" autocomplete="off">
       </div>
       <div class="col-auto">
         <button type="submit" class="btn btn-primary"><i class="ti ti-filter me-1"></i>Filtrar</button>
@@ -97,6 +101,9 @@
   <div class="card-body border-bottom py-2 small text-secondary">
     {{ p.correos_tabla }} correo{{ "" if p.correos_tabla == 1 else "s" }}
     ({{ p.pagina.total }} contraseña{{ "" if p.pagina.total == 1 else "s" }}) {{ "de hoy" if de_hoy else "del " ~ rango }}
+    {%- if p.oc %} con la OC {{ p.oc }} ·
+      <a href="{{ url_for('contrasenas.inicio', desde=p.desde.isoformat(), hasta=p.hasta.isoformat(), estado=p.estado or '', gerente=p.gerente.codigo if p.gerente else None) }}">Quitar búsqueda</a>
+    {%- endif %}
     {%- if p.conteos.mixtos %} · {{ p.conteos.mixtos }} correo{{ "" if p.conteos.mixtos == 1 else "s" }} con contraseñas aceptadas y rechazadas{% endif %}
   </div>
   <div class="table-responsive">
@@ -175,7 +182,15 @@
             </td>
           </tr>
         {% else %}
-          <tr><td colspan="9" class="text-center text-secondary py-4">No hay solicitudes en estas fechas con los filtros elegidos.</td></tr>
+          <tr><td colspan="9" class="text-center text-secondary py-4">
+            {% if p.oc and p.otras %}
+              La OC {{ p.oc }} no está en estas fechas con los filtros elegidos. Está en:
+              {% for o in p.otras %}
+                <a href="{{ url_for('contrasenas.inicio', desde=o.dia.isoformat(), hasta=o.dia.isoformat(), estado=o.estado, oc=p.oc) }}">{{ o.estado }}{{ " N.º " ~ o.numero if o.numero }} del {{ o.dia.strftime("%d/%m/%Y") }}</a>{{ " · " if not loop.last }}
+              {% endfor %}
+            {% elif p.oc %}Ningún correo registrado tiene la OC {{ p.oc }}.
+            {% else %}No hay solicitudes en estas fechas con los filtros elegidos.{% endif %}
+          </td></tr>
         {% endfor %}
       </tbody>
     </table>

@@ -52,7 +52,7 @@ def inicio():
     if request.headers.get("X-Contrasenas-Refresco") != "1":
         log.info("Lista de solicitudes consultada", extra={"evento": "contrasenas.lista.consultada", "datos": {
             "desde": p.desde.isoformat(), "hasta": p.hasta.isoformat(), "estado": p.estado,
-            "gerente": p.gerente["codigo"] if p.gerente else None, "pagina": p.pagina.page}})
+            "gerente": p.gerente["codigo"] if p.gerente else None, "oc": p.oc, "pagina": p.pagina.page}})
     filas = [{
         "s": s,
         "hora": reglas.a_hora_local(s.recibido),

@@ -182,6 +182,13 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      `impreso_en` (hora de Guatemala) e `impreso_por` (`CONTRASENAS_SOLICITUDES`). Si no se puede anotar, la
      impresión sale igual. Las rechazadas no se marcan. Migración `9e777c0d09a2`: agrega las columnas si faltan; al
      deshacerla quedan.
+   - **Buscar por OC** (18/12/2026, pedido de Tesorería): la lista tiene el campo «N.º de OC» junto a los demás
+     filtros. Busca, en aceptadas y rechazadas, entre las OC que el robot leyó de cada correo (`extracted_oc`), con
+     las fechas, el estado y el gerente elegidos. Basta parte del número, y lo que no es dígito se ignora
+     («OC 44022721»). Las tarjetas conservan la búsqueda al pasar de aceptadas a rechazadas y siguen contando todo
+     el rango; «Quitar búsqueda» la quita. Si en esas fechas no está, la lista dice en qué día y con qué N.º aparece
+     (hasta 10, de la más reciente), con enlace a ese día; si ningún correo la tiene, lo dice. Un correo cuya OC el
+     robot no pudo leer no aparece en la búsqueda. La OC buscada queda en el registro de consultas (`oc`).
 7. **Emisión automática:** graba sola, sin Aceptar, la contraseña nueva que no tiene alertas y
    cuya condición de pago no es CONTADO ni 8 días. Sin límite por día (Tesorería, 15/12/2026); un tope diario
    opcional se pone con `CONTRASENAS_EMISION_MAX_POR_DIA` mayor que 0.

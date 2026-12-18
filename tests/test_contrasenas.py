@@ -628,6 +628,35 @@ def test_filtro_por_gerente_y_combinado_con_estado(app):
     assert p.gerente is None and len(p.pagina.items) == 3
 
 
+def test_buscar_por_oc_en_aceptadas_y_rechazadas(app):
+    # Tesorería (18/12/2026): buscar el correo de una OC, con las mismas fechas y el estado elegido
+    _guardar(1, ordenes_compra="44022721 / 44022605"), _guardar(2, estado="Rechazada", ordenes_compra="44022721")
+    _guardar(3, ordenes_compra="42017948"), _guardar(4)
+    assert sorted(s.id for s in _pantalla(oc="44022721").pagina.items) == [1, 2]
+    assert [s.id for s in _pantalla(oc="44022721", estado="Rechazada").pagina.items] == [2]
+    assert [s.id for s in _pantalla(oc="44022721", estado="Aceptada").pagina.items] == [1]
+    assert [s.id for s in _pantalla(oc="4402260").pagina.items] == [1]   # basta parte del número
+    p = _pantalla(oc=" OC 42017948 ")
+    assert [s.id for s in p.pagina.items] == [3] and p.oc == "42017948" and p.correos_tabla == 1
+    assert p.conteos == {"aceptados": 3, "rechazados": 1, "mixtos": 0}   # las tarjetas siguen contando todo
+    p = _pantalla(oc="sin número")
+    assert p.oc is None and len(p.pagina.items) == 4
+
+
+def test_si_la_oc_no_esta_en_la_lista_dice_donde_esta(app):
+    _guardar(1, ordenes_compra="44022721")
+    _guardar(2, estado="Rechazada", estado_contrasena=None, ordenes_compra="42017948", numero_rechazada=7)
+    _guardar(3, dia=2, estado="Rechazada", estado_contrasena=None, ordenes_compra="42017948", numero_rechazada=54)
+    _guardar(4, dia=2, estado="Rechazada", estado_contrasena=None, ordenes_compra="142017948")
+    p = _pantalla(oc="42017948", estado="Aceptada")
+    assert p.pagina.items == []
+    assert p.otras == [{"estado": "Rechazada", "numero": 54, "dia": date(2026, 12, 2)},
+                       {"estado": "Rechazada", "numero": None, "dia": date(2026, 12, 2)},
+                       {"estado": "Rechazada", "numero": 7, "dia": DIA}]
+    assert _pantalla(oc="99999999").otras == []
+    assert _pantalla(oc="44022721").otras == []   # con resultados no hace falta buscar en otras fechas
+
+
 def test_paginacion(app):
     for i in range(1, 21):
         _guardar(i, hora=8 + i % 12)
@@ -869,7 +898,7 @@ def test_consultar_la_lista_queda_en_el_log(app, tesoreria, stod_vista):
     evento = next(e for e in _eventos(app) if e["evento"] == "contrasenas.lista.consultada")
     assert evento["usuario"] == "tesoreria"
     assert evento["datos"] == {"desde": "2026-12-01", "hasta": "2026-12-01", "estado": "Aceptada",
-                               "gerente": None, "pagina": 1}
+                               "gerente": None, "oc": None, "pagina": 1}
 
 
 # ---------------------------------------------------------------- pantalla de detalle (RF-12 a RF-17)
@@ -1073,6 +1102,29 @@ def test_el_filtro_de_gerente_se_aplica_al_elegirlo_y_filtrar_sigue_funcionando(
     assert re.search(r'<script src="/m/contrasenas/static/contrasenas\.js[^"]*"></script>', html)
     assert "Filtrar" in html
     assert tesoreria.get("/m/contrasenas/static/contrasenas.js").status_code == 200
+
+
+def test_buscar_por_oc_desde_la_lista(app, tesoreria, stod_vista):
+    _guardar(1, ordenes_compra="44022721"), _guardar(2, estado="Rechazada", ordenes_compra="44022721"), _guardar(3)
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&estado=Rechazada&oc=44022721").get_data(as_text=True)
+    assert re.search(r'<input[^>]*name="oc"[^>]*value="44022721"', html)
+    assert "Trámite 2" in html and "Trámite 1" not in html and "Trámite 3" not in html
+    assert "con la OC 44022721" in html
+    # Con la tarjeta se pasa a las aceptadas sin perder la búsqueda
+    assert _enlace_tarjeta(html, "Correos aceptados")[0] == \
+        "/m/contrasenas/?desde=2026-12-01&hasta=2026-12-01&estado=Aceptada&oc=44022721"
+    quitar = re.search(r'href="([^"]+)"[^>]*>Quitar búsqueda<', html).group(1).replace("&amp;", "&")
+    assert quitar == "/m/contrasenas/?desde=2026-12-01&hasta=2026-12-01&estado=Rechazada"
+
+
+def test_sin_resultados_la_lista_enlaza_el_dia_donde_esta_la_oc(app, tesoreria, stod_vista):
+    _guardar(1, dia=2, estado="Rechazada", estado_contrasena=None, ordenes_compra="42017948", numero_rechazada=54)
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&estado=Aceptada&oc=42017948").get_data(as_text=True)
+    assert "La OC 42017948 no está en estas fechas con los filtros elegidos" in html
+    enlace = re.search(r'href="([^"]+)"[^>]*>Rechazada N\.º 54 del 02/12/2026<', html).group(1).replace("&amp;", "&")
+    assert enlace == "/m/contrasenas/?desde=2026-12-02&hasta=2026-12-02&estado=Rechazada&oc=42017948"
+    html = tesoreria.get(f"{INICIO}?desde=2026-12-01&hasta=2026-12-01&oc=99999999").get_data(as_text=True)
+    assert "Ningún correo registrado tiene la OC 99999999" in html
 
 
 # ================================================================ spec 004: control de correos (RF-1 a RF-7)
