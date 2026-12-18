@@ -179,6 +179,16 @@ class TestMontos:
     def test_pie_de_oc_sin_total_etiquetado(self):
         assert ocr._total_estructurado("Sub Total GTQ 500.00 IVA 60.00") == (None, 560.0)
 
+    def test_pie_de_oc_con_las_etiquetas_antes_de_los_montos(self):
+        # Transexpress (rechazada N.º 66 del 18/12/2026): sin leer este pie se tomaba el valor CIF de una línea
+        texto = ("IVA Sobre el valor CIF de Q207.98 según póliza OEA-6412931 Iva Pagado por cobrar 24.96 24.96 "
+                 "Total de Articulos:3 Sub Total Sin IVA\nIVA\nTOTAL\n117.84\n11.14\n 128.98 Comentarios:CLU26/23892")
+        assert ocr._total_estructurado(texto) == (128.98, 128.98)
+        assert ocr._total_estructurado("Sub Total Sin IVA IVA TOTAL 8,325.89 999.11 9,325.00") == (9325.0, 9325.0)
+
+    def test_pie_en_columnas_que_no_suma_no_se_usa(self):
+        assert ocr._total_estructurado("Sub Total Sin IVA IVA TOTAL 117.84 11.14 207.98") == (None, None)
+
     def test_fila_totales_toma_el_mayor(self):
         assert ocr._total_fila_totales("Descuentos TOTALES: 0.00 0.00 2,000.00 Total en letras") == 2000.0
 
@@ -1212,3 +1222,85 @@ class TestBoletasDeclaraguate:
         boletas = [{"numero": "1", "monto": 300.0}, {"numero": "2", "monto": 300.0}]
         assert ocr._sumar_boletas([f1, f2], {"1": 550.0, "2": 1400.0}, boletas) == []
         assert (f1["total"], f2["total"]) == ("450.00", "900.00")
+
+class TestCuentaAjena:
+    """Transexpress (rechazada N.º 66 del 18/12/2026): el FEL es el servicio del agente aduanal y el IVA de la
+    importación va como cuenta ajena. Se paga la suma, que es el total de la OC, y el valor CIF de la póliza, mayor,
+    no es el total."""
+    FACTURA = ("NIT: 325619 CANELLA, S.A. **CIENTO CUATRO QUETZALES CON 02/100**ImporteNombre: Doctos. TOTAL FACTURA"
+               "Dirección: ConceptoFactura Electrónica 128401902Serie:2CAE2B92 No.:FEL Documento Tributario Electrónico "
+               "Q 104.02INFILE, S.A. 12521337NIT:CERTIFICADOR: 2CAE2B92-07A7-41EE-972F-1034B9601A72 Número de "
+               "Autorización: NIT: 4325648TELEFACSIMIL, SOCIEDAD ANÓNIMA.TRANS EXPRESS Peso Total Q 128.98 TOTAL "
+               "CANCELARIVA Sobre el valor CIF de Q207.98 según poliza OEA-6412931 Q 24.96 **CIENTO VEINTIOCHO CON "
+               "98/100**TOTAL CUENTA AJENA Q 24.96 Gestion y Desconsolidacion S/Mov.# 1692311049 Q 57.42 Q 57.42 "
+               "Q 0.00 Peso Contado S/Mov.# 1692311049 Costo Lb. $5.30 Q 46.60 Q 46.60 Q 0.00")
+    OC = ("Canella, S.A. NIT: 32561-9 PBX: 2338-5900 Orden de compra número: 21003424 Código de Proveedor: P000883 "
+          "NIT: 432564-8 Nombre:TELEFACSIMIL S. A. 1.00 - Gestión y Desconsolidación S/Mov.# 1692311049 - 1801 "
+          "21010107-00-00 Gastos de Importacion por liquidar 57.42 57.42 1.00 - Peso Contado 0.600 Lbs. "
+          "S/Mov.#1692311049 Costo Lb. $5.30 - 1801 21010107-00-00 Gastos de Importacion por liquidar 46.60 46.60 "
+          "1.00 - IVA Sobre el valor CIF de Q207.98 según póliza OEA-6412931 - 1801 11040101-00-00 Iva Pagado por "
+          "cobrar 24.96 24.96 Total de Articulos:3 Sub Total Sin IVA IVA TOTAL 117.84 11.14 128.98 "
+          "Comentarios:CLU26/23892 CANON Autorizado.")
+
+    def test_total_es_la_factura_mas_la_cuenta_ajena(self):
+        assert ocr._total_con_cuenta_ajena(self.FACTURA) == 128.98
+
+    def test_si_la_suma_no_esta_escrita_no_se_usa(self):
+        assert ocr._total_con_cuenta_ajena(self.FACTURA.replace("Q 128.98", "Q 128.99")) is None
+
+    def test_sin_cuenta_ajena_no_aplica(self):
+        assert ocr._total_con_cuenta_ajena("TOTAL Q 104.02 CIENTO CUATRO QUETZALES CON 02/100") is None
+
+    def test_la_factura_y_su_oc_por_el_total_a_cancelar(self, bd, monkeypatch):
+        paginas = {"OC.pdf": [self.OC], "FAC.pdf": [self.FACTURA]}
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
+        m = ocr.extract_metadata_from_documents(["C:/t/OC.pdf", "C:/t/FAC.pdf"])
+        assert m["OCTotales"] == {"21003424": 128.98}
+        f = m["FacturasIndividuales"][0]
+        assert (f["referencia"], f["total"], f["orden_compra"]) == ("128401902", "128.98", "21003424")
+
+
+class TestChasisEnOcYFactura:
+    """Auto Select (rechazada N.º 69 del 18/12/2026): tres OC iguales de tapicería, cada una con el chasís de su
+    vehículo en Comentarios. Las facturas no dicen su OC pero traen el chasís."""
+    VINS = {"44022605": "MPATFS87JVT001829", "44022610": "MPATFS87JVG001561", "44022721": "MPATFS87JVG001573"}
+    FACTURAS = {"2022654253": ("B1C263B4", "MPATFS87JVT001829"), "3119005985": ("C3CBC3ED", "MPATFS87JVG001561"),
+                "2427340860": ("2A16618C", "MPATFS87JVG001573")}
+
+    @staticmethod
+    def _oc(numero, vin):
+        escaneado = vin[:11] + "OO" + vin[13:]   # el escaneo lee O en lugar de 0
+        return ("Canella, S.A. NIT: 32561-9 Orden de compra número: " + numero + " Código de Proveedor: P000089 "
+                "Nombre:AUTOSELECT S. A- NIT: 758452-0 1.00 ADV-055007 Tapicería de cuero Pick Up Isuzu Accesorios "
+                "1102 11080702-00-00 Accesorios AutomovileslCamiones 4,633.20 4,633.20 Total de Articulos:1 Sub Total "
+                "Sin IVA GTQ 4,136.79 IVA 496.41 TOTAL GTQ 4,633.20 Comentarios:" + escaneado +
+                " CUERO NEGRO, LOGO ISUZU REPUJADO Autorizado.")
+
+    @staticmethod
+    def _factura(numero, serie, vin):
+        return ("Documento Tributario Electrónico Factura AUTOSELECT, S.A. NIT: 758452-0 CANELLA, S.A. 32561-9 "
+                f"Serie: {serie} NUMERO: {numero} 17-27-DMAX-02-P-N TAPICERIA P 2F NEGRO ISUZU DMAX 1 4,633.20 "
+                "4,633.20 CUATRO MIL SEISCIENTOS TREINTA Y TRES CON 20/100 QUETZALES TOTAL EN LETRAS: Sub-Total Total: "
+                f"4,633.20 4,633.20{vin} GRISSiNo. CHASIS: DATOS DEL VEHICULO")
+
+    def _leer(self, monkeypatch, vins):
+        paginas = {f"OC-{oc}.pdf": [self._oc(oc, vin)] for oc, vin in vins.items()}
+        paginas.update({f"FAC-{n}.pdf": [self._factura(n, s, v)] for n, (s, v) in self.FACTURAS.items()})
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
+        m = ocr.extract_metadata_from_documents([f"C:/t/{n}" for n in paginas])
+        return {f["referencia"]: (f["orden_compra"], f["vinculo"]) for f in m["FacturasIndividuales"]}
+
+    def test_chasis_de_la_oc_aunque_el_escaneo_lea_o_por_cero(self):
+        assert ocr._chasis_de_oc(self._oc("44022605", self.VINS["44022605"])) == {"MPATFS87JVT001829"}
+        assert ocr._chasis_de_oc("Comentarios: ACCESORIOSVARIOSX PICKUP2026ISUZUDMAX") == set()
+
+    def test_cada_factura_va_a_la_oc_de_su_chasis(self, bd, monkeypatch):
+        assert self._leer(monkeypatch, self.VINS) == {"2022654253": ("44022605", "documento"),
+                                                      "3119005985": ("44022610", "documento"),
+                                                      "2427340860": ("44022721", "documento")}
+
+    def test_un_chasis_que_esta_en_dos_oc_no_decide(self, bd, monkeypatch):
+        vins = dict(self.VINS, **{"44022610": self.VINS["44022605"]})
+        leidas = self._leer(monkeypatch, vins)
+        assert leidas["2427340860"] == ("44022721", "documento")
+        assert leidas["2022654253"][1] != "documento"

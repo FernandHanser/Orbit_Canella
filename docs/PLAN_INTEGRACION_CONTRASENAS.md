@@ -97,6 +97,20 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      factura y cuánto las boletas. Revisado solo leyendo: ningún trámite aceptado trae boletas; de los rechazados
      con boletas, la OC 42017948 cuadra, la 42017440 ya cuadraba sin ellas y la 42017902 sigue sin cuadrar por
      Q15 (la OC dice IVA Q1,198.02 y la boleta Q1,183.02), así que se revisa a mano.
+   - **Agente aduanal con cuenta ajena (18/12/2026).** Transexpress (Telefacsimil) factura en FEL solo su
+     servicio; el IVA de la importación que pagó por Canella va como «TOTAL CUENTA AJENA» y se cobra junto
+     («TOTAL CANCELAR»). Tesorería graba la suma, que es el total de la OC (A-96227: Q950.90). El robot tomaba el
+     mayor monto de la hoja, y cuando el valor CIF de la póliza tiene tres cifras («CIF de Q207.98») lo tomaba por
+     total de la factura y de la OC (rechazada N.º 66 del 18/12: sobremonto de Q79). Ahora, con cuenta ajena, el
+     total de la factura es el total en letras más la cuenta ajena, si esa suma está escrita en la factura. Y en la
+     OC se lee también el pie sin moneda con las etiquetas antes de los montos («Sub Total Sin IVA IVA TOTAL 117.84
+     11.14 128.98»), solo si subtotal + IVA da el total. Revisado solo leyendo: las tres facturas aceptadas con
+     cuenta ajena dan lo que grabó Tesorería, y ninguna OC aceptada cambia de total.
+   - **Chasís en la OC y en la factura (18/12/2026).** Auto Select mandó tres facturas iguales (Q4,633.20) para
+     tres OC iguales, sin que la factura diga su OC: el robot las cargaba todas a una (rechazada N.º 69 del 18/12).
+     Cada OC trae en Comentarios el chasís del vehículo y su factura lo repite. Ahora, si la factura no dice su OC ni
+     la OC nombra la factura, se une a la única OC del trámite cuyo chasís (VIN de 17 caracteres; el escaneo puede
+     leer O por 0) está escrito en la factura. Un chasís que aparece en dos OC no decide.
 3. **Consulta STOD y SAP** (servidores vinculados), solo con `SELECT`. Valida el proveedor, la
    condición de pago, los anticipos y si las facturas ya tienen contraseña.
    - Si la factura tiene una contraseña vigente del mismo proveedor, se bloquea.

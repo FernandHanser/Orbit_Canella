@@ -871,6 +871,15 @@ def _total_estructurado(texto: str) -> tuple:
     """Lee el pie de una OC de Canella: 'Sub Total Sin IVA GTQ X  IVA Y  TOTAL GTQ Z'.
     Devuelve (total_etiquetado, subtotal + iva); cualquiera puede ser None."""
     monto = r'([0-9][0-9.,]*[.,][0-9]{2})'
+    # Pie sin moneda, con las tres etiquetas antes de sus montos: "Sub Total Sin IVA IVA TOTAL 117.84 11.14 128.98".
+    # Sin leerlo se tomaba el mayor monto de la hoja, y una línea "IVA Sobre el valor CIF de Q207.98" (Transexpress,
+    # rechazada N.º 66 del 18/12/2026) pasaba por el total de la OC
+    m_columnas = re.search(r'Sub\s*-?\s*Total\s*Sin\s*IVA\s*IVA\s*TOTAL\s*' + monto + r'\s+' + monto + r'\s+' + monto,
+                           texto, re.IGNORECASE)
+    if m_columnas:
+        sub, iva, total = (_a_numero(x) for x in m_columnas.groups())
+        if None not in (sub, iva, total) and abs(sub + iva - total) <= 0.01:
+            return total, total
     m_sub = re.search(r'Sub\s*-?\s*Total[^0-9]{0,25}?' + monto, texto, re.IGNORECASE)
     m_iva = re.search(r'(?<![A-Za-z])\[?IVA\b[^0-9]{0,10}?' + monto, texto[m_sub.end():] if m_sub else '', re.IGNORECASE)
     m_tot = re.search(r'(?<!Sub )(?<!Sub)(?<!Sub-)\bTOTAL\s*(?:GTQ|USD|Q|\$)\s*' + monto, texto, re.IGNORECASE)
@@ -929,6 +938,44 @@ def _total_con_descuento(texto: str) -> float | None:
         if descuento > 0 and abs(subtotal - descuento - total) <= 0.02:
             return total
     return None
+
+
+def _total_con_cuenta_ajena(texto: str) -> float | None:
+    """Total a cancelar de la factura de un agente aduanal (Transexpress): el FEL es solo su servicio y el IVA de la
+    importación, que pagó por Canella, va aparte como «TOTAL CUENTA AJENA». Se paga la suma, que es el total de la OC
+    y como lo graba Tesorería (A-96227: 222.52 + 728.38 = 950.90). Solo si esa suma está escrita en la factura; si no,
+    None. Sin esto se tomaba el mayor monto de la hoja, que puede ser el valor CIF de la póliza (rechazada N.º 66 del
+    18/12/2026: «CIF de Q207.98» en lugar de «Q 128.98»)."""
+    m = re.search(r'TOTAL\s+CUENTA\s+AJENA\s*:?\s*Q\.?\s*([0-9][0-9,]*\.[0-9]{2})', texto or '', re.IGNORECASE)
+    servicio = _total_en_letras(texto or '') if m else None
+    if not servicio:
+        return None
+    total = round(servicio + float(m.group(1).replace(',', '')), 2)
+    escrito = r'(?<![0-9,.])(?:' + re.escape(f"{total:,.2f}") + '|' + re.escape(f"{total:.2f}") + r')(?![0-9])'
+    return total if re.search(escrito, texto) else None
+
+
+_CAMBIOS_EN_CHASIS = str.maketrans("IOQ", "100")
+
+
+def _chasis_de_oc(texto: str) -> set:
+    """Números de chasís (VIN de 17 caracteres) escritos en una OC, p. ej. en Comentarios. El VIN no usa I, O ni Q:
+    las que lea el escaneo son 1 y 0 («MPATFS87JVTOO1829»). Se exigen letras y dígitos y que termine en 4 dígitos,
+    como todo VIN, para no tomar otra palabra larga."""
+    vins = set()
+    for v in re.findall(r'(?<![A-Z0-9])[A-Z0-9]{17}(?![A-Z0-9])', (texto or '').upper()):
+        v = v.translate(_CAMBIOS_EN_CHASIS)
+        if v[-4:].isdigit() and sum(c.isalpha() for c in v) >= 3:
+            vins.add(v)
+    return vins
+
+
+def _ocs_con_chasis_de_factura(chasis_por_oc: dict, texto_factura: str) -> list:
+    """OCs cuyo chasís está escrito en la factura. Sirve cuando varias OC del trámite tienen el mismo total y la factura
+    no dice su OC, pero cada una es de un vehículo (Auto Select, rechazada N.º 69 del 18/12/2026: tres tapicerías
+    iguales). En la factura el chasís puede venir pegado a un monto («4,633.20MPATFS87JVT001829»)."""
+    texto = (texto_factura or '').upper().translate(_CAMBIOS_EN_CHASIS)
+    return [oc for oc, vins in chasis_por_oc.items() if any(v in texto for v in vins)]
 
 
 def _normal_nombre(t):
@@ -1698,6 +1745,11 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
     for e in oc_entries:
         if e.get("oc"):
             texto_por_oc[e["oc"]] = texto_por_oc.get(e["oc"], "") + " " + e["texto"]
+    # Un chasís que está en dos OC no dice de cuál es la factura: solo cuentan los de una sola OC
+    chasis_por_oc = {oc: _chasis_de_oc(texto) for oc, texto in texto_por_oc.items()}
+    repetidos = {v for oc, vins in chasis_por_oc.items() for v in vins
+                 if sum(v in otros for otros in chasis_por_oc.values()) > 1}
+    chasis_por_oc = {oc: vins - repetidos for oc, vins in chasis_por_oc.items() if vins - repetidos}
 
     for entrada in entradas_a_buscar:
         texto_fac = entrada["texto"]
@@ -1795,6 +1847,11 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
             log.warning(f"  Total de factura: se usa {con_descuento:,.2f} (después del descuento) en lugar de "
                         f"{max_monto_encontrado:,.2f}")
             max_monto_encontrado = con_descuento
+        con_cuenta_ajena = _total_con_cuenta_ajena(texto_fac)
+        if con_cuenta_ajena and abs(con_cuenta_ajena - max_monto_encontrado) >= 0.005:
+            log.warning(f"  Total de factura: se usa {con_cuenta_ajena:,.2f} (factura más cuenta ajena) en lugar de "
+                        f"{max_monto_encontrado:,.2f}")
+            max_monto_encontrado = con_cuenta_ajena
 
         total_fac = f"{max_monto_encontrado:,.2f}" if max_monto_encontrado > 0 else None
 
@@ -1815,6 +1872,7 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
         )
         ocs_mismo_pdf = ocs_por_pdf.get(entrada["pdf"], [])
         ocs_que_la_nombran = _ocs_que_nombran_factura(texto_por_oc, ref, _serie_dte(texto_fac))
+        ocs_de_su_chasis = _ocs_con_chasis_de_factura(chasis_por_oc, texto_fac) if chasis_por_oc else []
         if posiciones_oc:
             oc_de_esta_factura = min(posiciones_oc)[1]
             log.info(f"  🔗 Plan A: Factura vinculada a OC {oc_de_esta_factura} (número de OC adjunta encontrado en la factura)")
@@ -1823,6 +1881,9 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
             # Sirve cuando varias OC tienen el mismo total y la factura no indica su OC.
             oc_de_esta_factura = ocs_que_la_nombran[0]
             log.info(f"  🔗 Plan A1: Factura vinculada a OC {oc_de_esta_factura} (la OC menciona la factura)")
+        elif len(ocs_de_su_chasis) == 1:
+            oc_de_esta_factura = ocs_de_su_chasis[0]
+            log.info(f"  🔗 Plan A2: Factura vinculada a OC {oc_de_esta_factura} (el chasís de la OC está en la factura)")
         elif len(ocs_mismo_pdf) == 1:
             # Plan B: el PDF trae una sola OC -> la factura es de esa OC (pareja Factura+OC en el mismo PDF)
             oc_de_esta_factura = ocs_mismo_pdf[0]
