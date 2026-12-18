@@ -177,7 +177,7 @@ def donde_esta_la_oc(oc: str, hoy: date, maximo: int = 10) -> list[dict]:
     candidatas = (Solicitud.query.filter(Solicitud.ordenes_compra.contains(oc))
                   .order_by(Solicitud.recibido.desc(), Solicitud.id).limit(maximo * 3).all())
     return [{"estado": s.estado, "numero": s.correlativo, "dia": reglas.dia_en_lista(s, hoy)}
-            for s in candidatas if _tiene_oc(s, oc)][:maximo]
+            for s in candidatas if _tiene_oc(s, oc) and reglas.visible(s)][:maximo]
 
 
 def solicitudes_del_rango(desde: date, hasta: date, hoy: date) -> list:
@@ -188,7 +188,7 @@ def solicitudes_del_rango(desde: date, hasta: date, hoy: date) -> list:
     if desde <= hoy <= hasta:
         condiciones.append(Solicitud.estado_contrasena.in_(reglas.ESTADOS_EN_TRAMITE))
     candidatas = Solicitud.query.filter(db.or_(*condiciones)).order_by(Solicitud.recibido.desc(), Solicitud.id).all()
-    return [s for s in candidatas if desde <= reglas.dia_en_lista(s, hoy) <= hasta]
+    return [s for s in candidatas if desde <= reglas.dia_en_lista(s, hoy) <= hasta and reglas.visible(s)]
 
 
 def pantalla(args: Mapping[str, str], hoy: date, obtener_stod: Callable[[], FuenteStod]) -> Pantalla:
@@ -230,8 +230,8 @@ def control(args: Mapping[str, str], hoy: date) -> dict:
     """Control de correos del mes (spec 004, RF-3 a RF-7): una sola consulta a la base."""
     anio, mes = reglas.mes_elegido(args.get("mes"), hoy)
     inicio, fin = reglas.limites_mes_utc(anio, mes)
-    filas = (Solicitud.query.filter(Solicitud.recibido >= inicio, Solicitud.recibido < fin)
-             .order_by(Solicitud.recibido).all())
+    filas = [s for s in Solicitud.query.filter(Solicitud.recibido >= inicio, Solicitud.recibido < fin)
+             .order_by(Solicitud.recibido).all() if reglas.visible(s)]
     return reglas.control_mes(filas, anio, mes, hoy, _entero(args.get("dia")), args.get("estado"))
 
 

@@ -2,7 +2,7 @@
 simulado: nunca se conecta a STOD ni genera un PDF real. Recalcular desde el detalle va con T7."""
 import json
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +10,7 @@ import pytest
 from app.modulos.contrasenas import configuracion, views
 from app.modulos.contrasenas.models import Solicitud
 from app.modulos.contrasenas.robot import emision
-from app.modulos.contrasenas.robot.correo import revisar_forma_de_pago_pendiente
+from app.modulos.contrasenas.robot.correo import revisar_contrasenas_creadas_en_stod, revisar_forma_de_pago_pendiente
 
 from .conftest import StodFalso
 
@@ -464,3 +464,58 @@ class TestGerenteAsignado:
         monkeypatch.setattr(views, "fuente_stod", lambda: stod)
         assert tareas.revisar_forma_pago(SimpleNamespace(parametros={}, estado="exito"))["con_gerente_asignado"] == []
         assert r.estado_contrasena == "PENDIENTE" and stod.grabadas == []
+
+
+
+# ---------------------------------------------------------------- Contraseña creada a mano en STOD
+
+class TestCreadaEnStod:
+    """Aceptada N.º 84 del 18/12/2026: llegó a las 12:55 sin forma de pago y a las 15:23 alguien creó A-96770 directo
+    en STOD. El registro ya está procesado: deja de verse en el panel, sin borrarse."""
+    LLEGADA_UTC = datetime(2026, 12, 18, 18, 55)
+    DIA = date(2026, 12, 18)
+
+    def _pendiente(self, bd):
+        r = _registro(bd)
+        r.recibido = self.LLEGADA_UTC
+        bd.session.commit()
+        return r
+
+    @staticmethod
+    def _en_stod(referencia="123456", proveedor="5596357-9", fecha=datetime(2026, 12, 18, 15, 23)):
+        return StodFalso(duplicados=[{"Contrasena": 131088, "Serie": "A", "Numero": 96770, "Proveedor": proveedor,
+                                      "Fecha": fecha, "Referencia": referencia, "Total": 1120.0,
+                                      "OrdenCompra": 42017333}])
+
+    def test_se_marca_y_deja_de_verse_en_el_panel(self, bd):
+        from app.modulos.contrasenas import consulta
+        r = self._pendiente(bd)
+        assert [s.id for s in consulta.solicitudes_del_rango(self.DIA, self.DIA, self.DIA)] == [r.id]
+        assert revisar_contrasenas_creadas_en_stod(self._en_stod()) == [r.id]
+        bd.session.commit()
+        bd.session.refresh(r)
+        assert r.estado_contrasena == "CREADA_EN_STOD"
+        assert json.loads(r.validacion)["creada_en_stod"]["contrasenas"] == ["A-96770"]
+        assert consulta.solicitudes_del_rango(self.DIA, self.DIA, self.DIA) == []
+        assert consulta.donde_esta_la_oc("42017333", self.DIA) == []
+
+    def test_factura_guardada_como_serie_y_numero(self, bd):
+        r = self._pendiente(bd)
+        assert revisar_contrasenas_creadas_en_stod(self._en_stod(referencia="FAC-123456")) == [r.id]
+
+    @pytest.mark.parametrize("cambio", [
+        {"fecha": datetime(2026, 12, 18, 12, 0)},   # ya estaba en STOD al llegar: es un reenvío y se ve
+        {"proveedor": "1234567-8"},                 # la factura está en la contraseña de otro proveedor
+        {"referencia": "999999"},                   # otra factura
+    ])
+    def test_no_se_marca(self, bd, cambio):
+        r = self._pendiente(bd)
+        assert revisar_contrasenas_creadas_en_stod(self._en_stod(**cambio)) == []
+        bd.session.refresh(r)
+        assert r.estado_contrasena == "PENDIENTE"
+
+    def test_solo_las_pendientes(self, bd):
+        r = self._pendiente(bd)
+        r.estado_contrasena = "GENERADA"
+        bd.session.commit()
+        assert revisar_contrasenas_creadas_en_stod(self._en_stod()) == []

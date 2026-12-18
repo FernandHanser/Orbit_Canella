@@ -182,6 +182,14 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      contraseña no se crea sola y queda para revisar, pero quien valida la puede crear con Aceptar (STOD no pide la
      forma de pago al grabar). Si no la acepta nadie, `revisar_forma_pago` la crea cuando Cuentas por pagar registre
      la forma de pago. Las propuestas guardadas con el bloqueo pasan a revisar al leerlas.
+   - **Contraseña creada a mano en STOD** (18/12/2026, pedido de Tesorería): si mientras un registro aceptado espera
+     (sin forma de pago, por validar…) alguien crea la contraseña directo en STOD, Aceptar la bloquea como duplicada
+     y el registro se quedaba pendiente para siempre (aceptada N.º 84 del 18/12, A-96770). Ahora `revisar_forma_pago`
+     revisa cada minuto los pendientes: si todas sus facturas están en contraseñas vigentes de STOD del mismo
+     proveedor creadas después de que llegó el correo, el registro pasa a «Creada en STOD» y deja de verse en el panel
+     (lista, tarjetas, búsqueda por OC y control de correos). No se borra: queda en la base con la contraseña de STOD,
+     y su N.º del día no se reutiliza. Si la factura ya estaba en STOD cuando llegó el correo, es un reenvío y sigue a
+     la vista. Solo consulta STOD.
    - **Corregir el número, la OC y el monto de una factura** que el robot leyó mal (16/12/2026; antes solo se podía
      quitarla). Lo corregido se comprueba como lo leído: que el número no sea el de una OC ni tenga otra contraseña
      vigente, que la OC exista en SAP y sea del proveedor, y que las facturas de cada OC sumen su total en SAP (si no,
