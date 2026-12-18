@@ -1339,6 +1339,32 @@ def _vincular_con_totales_de_sap(metadata):
         _mover_hojas_de_factura(metadata.get("PaginasPorOC") or {}, fac["referencia"], anterior, nueva)
 
 
+def _confirmar_totales_con_letras(metadata, datos) -> list:
+    """Factura escaneada cuyo total en números no se pudo leer: si su total en letras, aun con palabras destrozadas,
+    da exactamente lo que le falta a su OC según SAP, se usa ese monto. Solo se confirma el monto de SAP, nunca se
+    deduce: al leer los documentos el total de la OC escaneada también puede estar mal (Globustek, rechazada N.º 71
+    del 18/12/2026: «SEISC/E/VIOS» y la OC leída Q3.65; se tomó una línea de Q2,761.00 por total y se rechazó la OC
+    de Q3,651.00 por faltante). Devuelve las referencias corregidas."""
+    from .ocr import total_en_letras_confirma
+    facturas = metadata.get("FacturasIndividuales") or []
+    confirmadas = []
+    for oc, d in datos.items():
+        total_sap = float(d.get("total") or 0)
+        de_la_oc = [f for f in facturas if str(f.get("orden_compra")) == str(oc)]
+        if total_sap <= 0 or abs(sum(_monto_factura(f.get("total")) for f in de_la_oc) - total_sap) <= 0.05:
+            continue
+        for fac in de_la_oc:
+            falta = round(total_sap - sum(_monto_factura(f.get("total")) for f in de_la_oc if f is not fac), 2)
+            if falta > 0 and abs(falta - _monto_factura(fac.get("total"))) > 0.05 \
+                    and total_en_letras_confirma(fac.get("texto"), falta):
+                log.info(f"Factura {fac.get('referencia')}: total Q{falta:,.2f}, confirmado por su total en letras y el "
+                         f"de la OC {oc} en SAP (en números se leyó Q{fac.get('total')})")
+                fac["total"] = f"{falta:,.2f}"
+                confirmadas.append(fac.get("referencia"))
+                break
+    return confirmadas
+
+
 def _apartar_facturas_sin_su_oc(metadata, facturas):
     """Una factura que no nombra su OC (vínculo «global»: a falta de otra se le puso la OC del correo) y que deja esa
     OC con sobremonto se aparta para revisión si, sin ella, la OC cuadra exacto: no debe tumbar las demás OC.
@@ -1451,7 +1477,8 @@ def _completar_con_sap(metadata, stod_db):
             log.info(f"OC {oc}: total {d['total']:,.2f} según SAP (no se pudo leer en la OC)")
             totales[oc] = d["total"]
             total_corregido = True
-    if total_corregido:
+    confirmadas = _confirmar_totales_con_letras(metadata, datos)
+    if total_corregido or confirmadas:
         _vincular_con_totales_de_sap(metadata)
     faltantes = ocs - set(datos)
     if faltantes:

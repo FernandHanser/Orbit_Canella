@@ -448,10 +448,8 @@ _UNIDADES = {"CERO": 0, "UN": 1, "UNO": 1, "UNA": 1, "DOS": 2, "TRES": 3, "CUATR
              "OCHOCIENTOS": 800, "NOVECIENTOS": 900}
 
 
-def _total_en_letras(texto: str) -> float | None:
-    """Lee el "TOTAL EN LETRAS" de una factura electrónica (FEL):
-    'CIENTO CINCUENTA Y CUATRO MIL OCHENTA QUETZALES CON 50/100' -> 154080.50.
-    Sirve de respaldo cuando el OCR no puede leer el total en números."""
+def _segmento_en_letras(texto: str) -> tuple:
+    """(texto sin tildes en mayúsculas, coincidencia cuyo grupo 1 son las palabras del total en letras, o None)."""
     import unicodedata
     plano = unicodedata.normalize("NFKD", texto.upper().replace("¡", "I")).encode("ascii", "ignore").decode()
     m = re.search(r'TOTAL\s+EN\s+LETRAS\W*(.{5,200}?)(?:\bQUETZAL|\bDOLAR|\bCON\b|/100|\bEXACTOS?\b|$)', plano)
@@ -460,10 +458,16 @@ def _total_en_letras(texto: str) -> float | None:
     if not m:
         # "TOTAL EN GTQ: CUATRO MIL ... CON 00/100", sin la palabra LETRAS ni QUETZALES (Guatefacturas, #7845)
         m = re.search(r'TOTAL\s+EN\s+(?:GTQ|USD)\W*([A-Z][A-Z ]{4,200}?)(?:\bCON\b|/100|$)', plano)
-    if not m:
-        return None
-    total, grupo, palabras = 0, 0, 0
-    for n_palabra, palabra in enumerate(re.findall(r'[A-Z]+', m.group(1))):
+    return plano, m
+
+
+_PALABRAS_DE_GRUPO = ("MIL", "MILLON", "MILLONES", "Y")
+
+
+def _palabras_en_letras(segmento: str) -> list[str]:
+    """Palabras del total en letras, con lo que el escaneo deforma corregido solo cuando no hay duda."""
+    palabras = []
+    for n_palabra, palabra in enumerate(re.findall(r'[A-Z]+', segmento)):
         # El OCR suele anteponer una "I" o "L" por un borde de tabla ("ISETECIENTOS")
         if palabra not in _UNIDADES and palabra[1:] in _UNIDADES and palabra[0] in "IL":
             palabra = palabra[1:]
@@ -473,32 +477,105 @@ def _total_en_letras(texto: str) -> float | None:
             sufijos = [p for p in list(_UNIDADES) + ["MIL"] if palabra.endswith(p)]
             if sufijos:
                 palabra = max(sufijos, key=len)
+        # Palabra partida por el escaneo con una coma o un espacio ("CUARE,NTA", Globustek, 18/12/2026): se junta
+        # solo si los dos pedazos no son palabras y juntos forman exactamente una
+        anterior = palabras[-1] if palabras else None
+        if anterior and anterior not in _UNIDADES and anterior not in _PALABRAS_DE_GRUPO \
+                and palabra not in _UNIDADES and anterior + palabra in _UNIDADES:
+            palabras[-1] = anterior + palabra
+            continue
+        palabras.append(palabra)
+    return palabras
+
+
+def _valor_de_palabras(palabras: list[str]) -> tuple:
+    """(monto sin centavos, palabras de número reconocidas) de las palabras del total en letras."""
+    total, grupo, reconocidas = 0, 0, 0
+    for palabra in palabras:
         if palabra in _UNIDADES:
             grupo += _UNIDADES[palabra]
-            palabras += 1
+            reconocidas += 1
         elif palabra == "MIL":
             total += (grupo or 1) * 1000
-            grupo, palabras = 0, palabras + 1
+            grupo, reconocidas = 0, reconocidas + 1
         elif palabra in ("MILLON", "MILLONES"):
             total += (grupo or 1) * 1_000_000
-            grupo, palabras = 0, palabras + 1
-        elif palabra != "Y":
-            continue
-    total += grupo
-    if not palabras or total <= 0:
-        return None
+            grupo, reconocidas = 0, reconocidas + 1
+    return total + grupo, reconocidas
+
+
+def _centavos_en_letras(plano: str, m) -> float:
     # "CON 50/100", "QUETZALES 68/100" (sin CON, #6986) o "CON 23" (sin /100, #7021)
     centavos = re.search(r'(?:CON\s*)?([0-9OIl]{2})\s*/\s*100|CON\s*([0-9]{2})(?![0-9/])', plano[m.end() - 6:m.end() + 40])
     if centavos:
-        total += int((centavos.group(1) or centavos.group(2)).replace("O", "0").replace("I", "1").replace("l", "1")) / 100
-    else:
-        # Centavos escritos en palabras: "... QUETZALES CON NOVENTA CENTAVOS" (Perinola #5406)
-        en_palabras = re.search(r'\bCON\s+([A-Z ]{3,40}?)\s+CENTAVO', plano[m.end() - 6:m.end() + 80])
-        if en_palabras:
-            valores = [_UNIDADES[p] for p in en_palabras.group(1).split() if p in _UNIDADES]
-            if valores and sum(valores) < 100:
-                total += sum(valores) / 100
-    return round(float(total), 2)
+        return int((centavos.group(1) or centavos.group(2)).replace("O", "0").replace("I", "1").replace("l", "1")) / 100
+    # Centavos escritos en palabras: "... QUETZALES CON NOVENTA CENTAVOS" (Perinola #5406)
+    en_palabras = re.search(r'\bCON\s+([A-Z ]{3,40}?)\s+CENTAVO', plano[m.end() - 6:m.end() + 80])
+    if en_palabras:
+        valores = [_UNIDADES[p] for p in en_palabras.group(1).split() if p in _UNIDADES]
+        if valores and sum(valores) < 100:
+            return sum(valores) / 100
+    return 0.0
+
+
+def _total_en_letras(texto: str) -> float | None:
+    """Lee el "TOTAL EN LETRAS" de una factura electrónica (FEL):
+    'CIENTO CINCUENTA Y CUATRO MIL OCHENTA QUETZALES CON 50/100' -> 154080.50.
+    Sirve de respaldo cuando el OCR no puede leer el total en números."""
+    plano, m = _segmento_en_letras(texto)
+    if not m:
+        return None
+    total, reconocidas = _valor_de_palabras(_palabras_en_letras(m.group(1)))
+    if not reconocidas or total <= 0:
+        return None
+    return round(float(total + _centavos_en_letras(plano, m)), 2)
+
+
+def _vocabulario_tolerante() -> dict:
+    """Palabras de número, y las decenas pegadas a su unidad («TREINTAYCINCO»), con las palabras que representan."""
+    vocabulario = {p: [p] for p in list(_UNIDADES) + ["MIL"]}
+    for decena in [p for p, v in _UNIDADES.items() if v in (30, 40, 50, 60, 70, 80, 90)]:
+        for unidad in [p for p, v in _UNIDADES.items() if 1 <= v <= 9]:
+            vocabulario[decena + "Y" + unidad] = [decena, unidad]
+    return vocabulario
+
+
+def _palabras_parecidas(tramo: str) -> list[str] | None:
+    """Palabras de número que representa un tramo ilegible, o None si no se parece con claridad a una sola: la que
+    más se le parece debe ganar por buen margen a cualquiera de otro valor (SESENTA y SETENTA no se separan)."""
+    from difflib import SequenceMatcher
+    vocabulario = _vocabulario_tolerante()
+    puntajes = sorted(((SequenceMatcher(None, tramo, v).ratio(), v) for v in vocabulario), reverse=True)
+    puntaje, mejor = puntajes[0]
+    valor = _valor_de_palabras(vocabulario[mejor])[0]
+    rival = next((p for p, v in puntajes[1:] if _valor_de_palabras(vocabulario[v])[0] != valor), 0.0)
+    return vocabulario[mejor] if puntaje >= 0.7 and puntaje - rival >= 0.15 else None
+
+
+def total_en_letras_confirma(texto: str, esperado: float) -> bool:
+    """True si el total en letras de la factura da ``esperado`` (un monto que viene de otra fuente, el total de la
+    OC en SAP) cambiando cada tramo ilegible por la palabra de número que más se le parece. Solo confirma: una
+    palabra legible nunca se cambia, los centavos deben coincidir y basta un tramo dudoso para no confirmar (si se
+    saltara, el monto quedaría corto sin que nadie lo note). Globustek, rechazada N.º 71 del 18/12/2026: «TRES MIL
+    SEISC/E/VIOS CINCUENTA Y UNO» con la OC en Q3,651.00."""
+    plano, m = _segmento_en_letras(texto or "")
+    if not m or not esperado:
+        return False
+    palabras, tramo = [], ""
+    for palabra in _palabras_en_letras(m.group(1)) + [None]:
+        if palabra is not None and palabra not in _UNIDADES and palabra not in _PALABRAS_DE_GRUPO:
+            tramo += palabra
+            continue
+        if len(tramo) >= 2:
+            parecidas = _palabras_parecidas(tramo)
+            if parecidas is None:
+                return False
+            palabras += parecidas
+        tramo = ""
+        if palabra is not None:
+            palabras.append(palabra)
+    total, reconocidas = _valor_de_palabras(palabras)
+    return bool(reconocidas) and abs(total + _centavos_en_letras(plano, m) - float(esperado)) < 0.005
 
 
 # NIT que aparecen en las facturas pero NO son del emisor: comprador (Canella) y certificadores FEL
