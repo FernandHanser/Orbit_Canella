@@ -20,8 +20,9 @@ ZONA_GUATEMALA = timezone(timedelta(hours=-6))
 # CONTADO u 8 días se revisan a mano; las demás se crean automáticamente.
 CONDICIONES_MANUALES = ("CONTADO", "8 DIAS")
 
-ALERTA_SIN_FORMA_DE_PAGO = ("El proveedor no tiene forma de pago en SAP (cheque o transferencia). La contraseña se crea "
-                            "cuando Cuentas por pagar la registre en SAP: el sistema lo revisa solo cada minuto.")
+ALERTA_SIN_FORMA_DE_PAGO = ("El proveedor no tiene forma de pago en SAP (cheque o transferencia), por eso la contraseña no "
+                            "se crea sola. Puede crearla con Aceptar; si no, se crea cuando Cuentas por pagar la registre "
+                            "en SAP (el sistema lo revisa solo cada minuto).")
 
 
 def json_cargar(texto):
@@ -58,13 +59,21 @@ def estado(alertas):
 
 
 def exigir_forma_de_pago(propuesta):
-    """Las propuestas armadas antes de la regla de la forma de pago (01/12/2026) no traen su alerta: si el
-    proveedor no tiene forma de pago, se agrega en memoria al revisarlas. Devuelve la misma propuesta."""
+    """Sin forma de pago en SAP la contraseña no se crea sola, pero quien valida la puede aceptar (Tesorería,
+    18/12/2026; antes bloqueaba). En memoria, al revisarlas: a las propuestas armadas antes de la regla (01/12/2026)
+    se les agrega la alerta, y la que se guardó como bloqueo pasa a revisar con el texto vigente. Devuelve la misma
+    propuesta."""
     e = (propuesta or {}).get("encabezado") or {}
     alertas = propuesta.setdefault("alertas", []) if propuesta else []
-    if propuesta and e.get("codigo_proveedor") and not str(e.get("forma_pago") or "").strip() \
+    if not propuesta:
+        return propuesta
+    for a in alertas:
+        if a.get("tipo") == "forma_pago" and a.get("nivel") == "bloqueo":
+            a.update(nivel="revisar", mensaje=ALERTA_SIN_FORMA_DE_PAGO)
+    if e.get("codigo_proveedor") and not str(e.get("forma_pago") or "").strip() \
             and not any(a.get("tipo") == "forma_pago" for a in alertas):
-        alertas.append({"nivel": "bloqueo", "tipo": "forma_pago", "referencia": None, "mensaje": ALERTA_SIN_FORMA_DE_PAGO})
+        alertas.append({"nivel": "revisar", "tipo": "forma_pago", "referencia": None, "mensaje": ALERTA_SIN_FORMA_DE_PAGO})
+    if any(a.get("tipo") == "forma_pago" for a in alertas):
         propuesta["estado"] = estado(alertas)
     return propuesta
 

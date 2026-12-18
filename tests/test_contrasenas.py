@@ -239,11 +239,22 @@ def test_gerente_que_no_salio_del_panel_queda_manual():
     assert reglas.tipo_emision(p)[0] == "AUTOMATICA"
 
 
-def test_proveedor_sin_forma_de_pago_se_ve_bloqueada_aunque_la_propuesta_no_traiga_la_alerta():
+def test_proveedor_sin_forma_de_pago_queda_en_revision_aunque_la_propuesta_no_traiga_la_alerta():
     p = _propuesta_emision([("42017333", "30 dias")])
     p["encabezado"].update(codigo_proveedor="P000123", forma_pago=None)
     p["alertas"] = []
-    assert reglas.estado_propuesta(json.dumps(p), None) == "BLOQUEADA"
+    assert reglas.estado_propuesta(json.dumps(p), None) == "REVISAR"
+    assert reglas.tipo_emision_de(json.dumps(p), None)[0] == "MANUAL"
+
+
+def test_la_alerta_de_forma_de_pago_guardada_como_bloqueo_ahora_es_para_revisar():
+    """Hasta el 18/12/2026 la falta de forma de pago bloqueaba Aceptar; las propuestas guardadas así no bloquean."""
+    p = _propuesta_emision([("42017333", "30 dias")])
+    p["encabezado"].update(codigo_proveedor="P000123", forma_pago="")
+    p["alertas"] = [{"nivel": "bloqueo", "tipo": "forma_pago", "referencia": None, "mensaje": "Texto anterior."}]
+    assert reglas.estado_propuesta(json.dumps(p), None) == "REVISAR"
+    alerta = reglas.exigir_forma_de_pago(p)["alertas"][0]
+    assert alerta["nivel"] == "revisar" and alerta["mensaje"] == reglas.ALERTA_SIN_FORMA_DE_PAGO
 
 
 def test_no_promete_emision_automatica_si_las_alertas_solo_se_marcaron_revisadas():
@@ -2524,6 +2535,20 @@ def test_aceptar_vuelve_a_consultar_stod_y_no_acepta_si_hay_bloqueo(app, opera, 
     html = _accion(opera, _pendiente(), "aceptar")
     assert "hay alertas que bloquean" in html
     assert _recargar()[0].estado_contrasena == "PENDIENTE"
+
+
+def test_aceptar_crea_la_contrasena_aunque_el_proveedor_no_tenga_forma_de_pago(app, opera, validar):
+    """Tesorería, 18/12/2026: sin forma de pago en SAP no se crea sola, pero quien valida la puede aceptar."""
+    validar.grabar = True
+    p = _propuesta(codigo_proveedor="P007242", forma_pago="")
+    p["alertas"].append({"nivel": "bloqueo", "tipo": "forma_pago", "referencia": None, "mensaje": "Texto anterior."})
+    p["estado"] = "BLOQUEADA"
+    url = _pendiente(propuesta=p)
+    html = opera.get(url).get_data(as_text=True)
+    assert "Puede crearla con Aceptar" in html and "Bloqueada" not in html
+    html = _accion(opera, url, "aceptar")
+    assert "hay alertas que bloquean" not in html and "Contraseña VE-3343 generada" in html
+    assert _recargar()[0].estado_contrasena == "GENERADA" and len(validar.grabador.llamadas) == 1
 
 
 def test_aceptar_sin_gerente_pide_elegirlo(app, opera, validar):
