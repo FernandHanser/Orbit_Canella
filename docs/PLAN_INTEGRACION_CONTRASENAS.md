@@ -79,6 +79,12 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      GTQ: CUATRO MIL… CON 00/100» se reconoce como total en letras, que solo se usa de respaldo. Antes de
      publicarlo se comparó la regla vieja con la nueva, solo leyendo: no cambia ningún total en las 1,076 facturas
      aceptadas ni en las 418 hojas escaneadas de la caché del OCR.
+   - **Total solo en letras (18/12/2026).** Algunas facturas digitales (TBWA, certificador Megaprint, rechazada
+     N.º 46 del 18/12) traen todas las etiquetas arriba y los montos aparte («Q.4,471.88»): ninguna línea con
+     «TOTAL» trae el monto y la factura quedaba en Q0. El total en letras, que es el respaldo, solo se usaba si
+     cuadraba con el total de la OC, y la OC escaneada se leyó mal (Q4,452.00 en lugar de Q4,471.88). Ahora, si no
+     se leyó ningún total en números, vale el total en letras cuando la factura escribe ese mismo monto en números.
+     No depende de la OC. En las 1,076 facturas aceptadas no cambia ningún total.
 3. **Consulta STOD y SAP** (servidores vinculados), solo con `SELECT`. Valida el proveedor, la
    condición de pago, los anticipos y si las facturas ya tienen contraseña.
    - Si la factura tiene una contraseña vigente del mismo proveedor, se bloquea.

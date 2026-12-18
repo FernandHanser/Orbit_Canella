@@ -1857,7 +1857,10 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
     # factura como si fuera el total. Se usa el "TOTAL EN LETRAS" cuando:
     #  a) hace cuadrar la OC y el total en números no, o
     #  b) es MAYOR que el total en números (el total nunca es menor que una de sus líneas) y no
-    #     excede el total de la OC.
+    #     excede el total de la OC, o
+    #  c) no se leyó ningún total en números y la factura escribe ese mismo monto en números. No depende de la OC,
+    #     cuyo total escaneado puede estar mal leído (#7883, TBWA: etiquetas arriba y montos aparte, «Q.4,471.88»;
+    #     la OC se leyó 4,452.00 y se rechazó una factura que la cubría exacta).
     for fac in facturas_individuales:
         letras = fac.get("total_letras")
         numero = _monto_fac(fac)
@@ -1867,7 +1870,10 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
         otros = sum(_monto_fac(f) for f in facturas_individuales if f is not fac and f["orden_compra"] == fac["orden_compra"])
         cuadra_oc = bool(total_oc) and abs(otros + letras - total_oc) <= 0.05 and abs(otros + numero - total_oc) > 0.05
         mayor_valido = letras > numero and (not total_oc or otros + letras <= total_oc + 0.05)
-        if cuadra_oc or mayor_valido:
+        escrito_en_numeros = numero <= 0 and bool(re.search(
+            r'(?<![0-9,])(?:' + re.escape(f"{letras:,.2f}") + '|' + re.escape(f"{letras:.2f}") + r')(?![0-9])',
+            fac.get("texto") or ''))
+        if cuadra_oc or mayor_valido or escrito_en_numeros:
             log.info(f"  Factura {fac['referencia']}: se usa el TOTAL EN LETRAS Q{letras:,.2f} (en números se leyó Q{fac['total']})")
             fac["total"] = f"{letras:,.2f}"
 
