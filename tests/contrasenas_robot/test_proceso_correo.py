@@ -1088,3 +1088,36 @@ class TestContrasenasAnterioresEnStod:
                 raise ConnectionError("STOD no responde")
         [r] = self.evaluar(StodCaido(duplicados=self.anteriores()))
         assert r["estado"] == "Rechazada" and r["estado_final"] == "PENDIENTE_COMPLEMENTO"
+
+
+class TestTotalEnLetrasConfirmadoPorSap:
+    """Globustek (rechazada N.º 71 del 18/12/2026): el total de la factura escaneada no se pudo leer; el total en
+    letras, aunque destrozado, da el total de la OC en SAP."""
+    TEXTO = ("TOTAL EN LETRAS: TRES MIL SEISC/E/VIOS CINCUENTA Y UNO CON O/1OO@t§[[ Q3,os1.ooSERIE:47882877 "
+             "NO.: 1015366506")
+
+    def _metadata(self, *facturas):
+        return {"FacturasIndividuales": [dict(f) for f in facturas], "OCTotales": {"44022792": 3651.0}}
+
+    def test_la_factura_toma_el_total_de_sap_que_confirman_sus_letras(self):
+        m = self._metadata({"referencia": "1015366506", "total": "2,761.00", "orden_compra": "44022792", "texto": self.TEXTO})
+        es._confirmar_totales_con_letras(m, {"44022792": {"total": 3651.0}})
+        assert m["FacturasIndividuales"][0]["total"] == "3,651.00"
+
+    def test_si_las_letras_no_dan_el_total_de_sap_no_se_toca(self):
+        m = self._metadata({"referencia": "1015366506", "total": "2,761.00", "orden_compra": "44022792",
+                            "texto": self.TEXTO.replace("Y UNO", "Y DOS")})
+        es._confirmar_totales_con_letras(m, {"44022792": {"total": 3651.0}})
+        assert m["FacturasIndividuales"][0]["total"] == "2,761.00"
+
+    def test_la_que_ya_cuadra_no_se_toca(self):
+        m = self._metadata({"referencia": "1015366506", "total": "3,651.00", "orden_compra": "44022792", "texto": ""})
+        es._confirmar_totales_con_letras(m, {"44022792": {"total": 3651.0}})
+        assert m["FacturasIndividuales"][0]["total"] == "3,651.00"
+
+    def test_con_otra_factura_de_la_oc_se_confirma_solo_lo_que_falta(self):
+        m = self._metadata({"referencia": "1", "total": "651.00", "orden_compra": "44022792", "texto": ""},
+                           {"referencia": "2", "total": "2,761.00", "orden_compra": "44022792",
+                            "texto": "TOTAL EN LETRAS: TRES MIL QUETZALES CON 00/100"})
+        es._confirmar_totales_con_letras(m, {"44022792": {"total": 3651.0}})
+        assert [f["total"] for f in m["FacturasIndividuales"]] == ["651.00", "3,000.00"]

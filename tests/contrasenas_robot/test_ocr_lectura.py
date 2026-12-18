@@ -1347,3 +1347,54 @@ class TestEtiquetaNoDte:
         f = m["FacturasIndividuales"][0]
         assert f["referencia"] == "2028160397"
         assert f["numero_verificado"] is False and f["numero_autorizacion"] == 2028160376
+
+
+class TestTotalEnLetrasConRuido:
+    """Globustek (rechazada N.º 71 del 18/12/2026): facturas escaneadas con el total en cursiva. El escaneo partió
+    una palabra con una coma («CUARE,NTA») y destrozó otra («SEISC/E/VIOS»); sin total en letras se tomó un monto
+    de línea como total y se rechazaron 6 OC."""
+    FAC_2946 = ("E@Globustek GLOBUSTEK, SOCI EDAD ANONIMA NlT.: 99837897 DMH-AP665OBT HF.476GM9 ISUZUlO INSTlRECEPTOR "
+                "MULTIMEDTA 9\" [CH/ MPATFS87JW001785] FRENTE 9' ISUZU DMAX 2020+ lOC440227811 ADAPTADOR DE ANTENA "
+                "TNSTALACTON SOLO RADIO [E.H.]1 1 1 1Q2,761.00 Q90.00 Q35.00 Q60.00Q2,761.00 Q90.00 Q35.00 Q60.00 SUJETO "
+                "A PAGOS TRIMESTRALES AGENTE DE RETENCTóN OCI TVI TOTAL EN LETRAS: DOS MIL NOVECIENTOS CUARE,NTA Y SEIS "
+                "CON O/1OO Q2,946.40SERIE: 32D5DBEC FECHA: 1711212026 NOMBRE: CANELLA, S.A. NO.: 1594182859")
+    FAC_3651 = ("Globustek GLOBUSTEK, SOCIEDAD ANON IMA NlT.:99837897 REPRODUCTOR DE MEDIOS 9' ISUST/DMHAP665OBT] FRENTE "
+                "ISUZU MUX 1OC440227921 CAMARA DE REVERSA MATERIALES PARA INSTALACION IHARNESS] ADAPTADOR DE ANTENA "
+                "INSTATACION SOLO RADIO [E.H.]Q2,76L.00 Q42s.00 Q2s0.00 Q120.00 Q3s.00 Q60.ooQ2,761.00 Q425.00 Q2s0.00 "
+                "Q120,00 Q35.00 Q60.oo SUJETO A PAGOS TRIMESTRALES AGENTE DE RETENCTóN OEI ¡VN TOTAL EN LETRAS: TRES MIL "
+                "SEISC/E/VIOS CINCUENTA Y UNO CON O/1OO@t§[[ Q3,os1.ooSERIE:47882877 FECHA: 1711212026 NO.: 1015366506")
+
+    def test_palabra_partida_por_el_escaneo(self):
+        assert ocr._total_en_letras(self.FAC_2946) == 2946.0
+        assert ocr._total_en_letras("TOTAL EN LETRAS: CUARE NTA QUETZALES CON 00/100") == 40.0
+
+    def test_pedazos_que_no_forman_una_palabra_se_ignoran_como_antes(self):
+        assert ocr._total_en_letras("TOTAL EN LETRAS: DOS MIL NOVECIENTOS CUA,RTO Y SEIS CON 00/100") == 2906.0
+
+    def test_la_palabra_destrozada_confirma_el_monto_de_sap(self):
+        assert ocr.total_en_letras_confirma(self.FAC_3651, 3651.0) is True
+
+    @pytest.mark.parametrize("otro", [3751.0, 3652.0, 3651.5, 3051.0])
+    def test_no_confirma_otro_monto(self, otro):
+        assert ocr.total_en_letras_confirma(self.FAC_3651, otro) is False
+
+    def test_una_palabra_legible_distinta_no_se_cambia(self):
+        texto = self.FAC_3651.replace("SEISC/E/VIOS CINCUENTA Y UNO", "SEISC/E/VIOS CINCUENTA Y DOS")
+        assert ocr.total_en_letras_confirma(texto, 3651.0) is False
+
+    def test_un_tramo_dudoso_no_se_salta(self):
+        # Finiquito del caché de producción: «SEIENIA» queda entre SESENTA y SETENTA; sin él daría 1,404.12
+        texto = "LA CANTIDAD DE: UN MIL CUATROCIENTOS SEIENIA Y CUAIRO QUETZALES CON 12/100"
+        assert not any(ocr.total_en_letras_confirma(texto, v) for v in (1404.12, 1464.12, 1474.12))
+
+    def test_decena_pegada_a_su_unidad_no_se_toma_por_otra_palabra(self):
+        # Finiquito del caché de producción: «IREINIA YCINCO» es TREINTA Y CINCO; sola, la palabra más parecida
+        # sería VEINTICINCO
+        texto = "TOTAL EN LETRAS: CIENTO IREINIA YCINCO QUETZALES CON 00/100"
+        assert ocr.total_en_letras_confirma(texto, 125.0) is False
+        assert ocr.total_en_letras_confirma("TOTAL EN LETRAS: CIENTO TREINTAYCINCO QUETZALES CON 00/100", 135.0) is True
+
+    def test_un_tramo_que_se_parece_a_dos_palabras_no_decide(self):
+        texto = self.FAC_3651.replace("TRES MIL SEISC/E/VIOS CINCUENTA Y UNO", "TRES MIL SEISCIENTOS SE7ENTA Y UNO")
+        assert ocr.total_en_letras_confirma(texto, 3671.0) is False
+        assert ocr.total_en_letras_confirma(texto, 3661.0) is False

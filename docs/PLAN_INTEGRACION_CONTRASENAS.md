@@ -116,6 +116,18 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      (Perinola: 4 por A y B por 8) la factura quedaba sin número: rechazadas N.º 63, 65 y 70 del 18/12, con dos
      avisos al proveedor. Ahora se lee «No. DTE» y se compara con la autorización como cualquier número leído:
      si no coincide ni corrigiendo las confusiones del escaneo, queda la alerta para revisar.
+   - **Total en letras con el escaneo destrozado (18/12/2026).** Globustek manda facturas escaneadas con el total
+     en cursiva; el escaneo no leyó el total en números y el total en letras salió con una palabra partida
+     («CUARE,NTA») y otra destrozada («SEISC/E/VIOS»). El robot tomó otro monto por total y rechazó el trámite de
+     6 OC (rechazada N.º 71 del 18/12: sobremonto de Q0.40 en la OC 44022781 y faltante de Q890 en la 44022792).
+     Ahora, al leer, dos pedazos que no son palabras de número se juntan si juntos forman exactamente una. Y
+     después de consultar SAP, si a la OC le falta monto, el total en letras de su factura se compara con lo que
+     falta cambiando cada pedazo ilegible por la palabra de número que más se le parece: si da exacto, se usa ese
+     monto. Solo confirma el monto de SAP, nunca lo deduce: una palabra legible no se cambia, los centavos deben
+     coincidir, y si un pedazo se parece a dos palabras de distinto valor (SESENTA y SETENTA) o a ninguna, no se
+     confirma nada. Revisado solo leyendo en 1,676 hojas (facturas aceptadas y caché del OCR): juntar pedazos no
+     cambia ningún total, y la lectura tolerante solo difiere de la estricta en tres hojas, las tres bien
+     («TPECE MIL» por Q13,000.00, «OUATROC|ENTOS» por Q400.00 y la de Globustek).
 3. **Consulta STOD y SAP** (servidores vinculados), solo con `SELECT`. Valida el proveedor, la
    condición de pago, los anticipos y si las facturas ya tienen contraseña.
    - Si la factura tiene una contraseña vigente del mismo proveedor, se bloquea.
