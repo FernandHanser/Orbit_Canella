@@ -11,6 +11,7 @@ panel, SIN grabar nada, y la prepara para la validación humana.
 """
 import re
 import unicodedata
+from collections import Counter
 from datetime import date, datetime, timedelta
 
 from app.core.logs import get_logger
@@ -267,6 +268,15 @@ def armar_contrasena_propuesta(registro, metadata, datos_comprobante, stod, line
             cuando = f" del {'/'.join(reversed(d['fecha'].split('-')))}" if d.get("fecha") else ""
             alerta("info", f"El PDF de la factura {f.get('referencia')} trae además la factura {d['numero']}{cuando}; "
                            f"se descartó ({d['razon']}).", "documentos", f.get("referencia"))
+        if f.get("boletas_monto"):
+            boletas = f.get("boletas") or []
+            cuales = (f" de {len(boletas)} boletas Declaraguate (" + ", ".join(
+                f"{n} {c}" for c, n in sorted(Counter(b.get("codigo") or "SAT" for b in boletas).items())) + ")"
+                      if boletas else " de boletas Declaraguate")
+            alerta("info", f"La factura {f.get('referencia')} va por {_monto(f.get('total')):,.2f}: "
+                           f"{_monto(f.get('total_factura')):,.2f} de la factura más {f['boletas_monto']:,.2f}{cuales}, "
+                           "los impuestos del trámite que cobra con la misma OC. Así la graba Tesorería.",
+                   "boletas", f.get("referencia"))
         if (f.get("documentos_fel") or 0) > 1:
             # #1304: una hoja con dos facturas FEL; el sistema toma una y la otra podría faltar en la contraseña
             alerta("revisar", f"La hoja de la factura {f.get('referencia')} trae {f['documentos_fel']} facturas FEL "

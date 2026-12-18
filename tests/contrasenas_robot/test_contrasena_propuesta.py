@@ -361,3 +361,13 @@ class TestNumeroImposible:
         p = armar(stod_falso(), facturas=[factura("42017333"), factura("4275913701", total="100.00")])
         corregida, errores = consulta.aplicar_correcciones(p, {"lineas_quitadas": ["42017333"]}, stod_falso())
         assert not errores and corregida["estado"] == "LISTA" and len(corregida["lineas"]) == 1
+
+
+def test_la_factura_con_boletas_avisa_de_donde_sale_su_monto(stod_falso):
+    boletas = [{"numero": "1", "monto": 300.0, "codigo": "SAT-2311"}, {"numero": "2", "monto": 60.0, "codigo": "SAT-8028"},
+               {"numero": "3", "monto": 300.0, "codigo": "SAT-2311"}]
+    p = armar(stod_falso(), facturas=[factura("3125692496", "3,360.00", total_factura="2,700.00", boletas_monto=660.0,
+                                              boletas=boletas)])
+    [a] = [a for a in p["alertas"] if a["tipo"] == "boletas"]
+    assert a["nivel"] == "info" and p["total"] == 3360.0
+    assert "2,700.00 de la factura más 660.00 de 3 boletas Declaraguate (2 SAT-2311, 1 SAT-8028)" in a["mensaje"]

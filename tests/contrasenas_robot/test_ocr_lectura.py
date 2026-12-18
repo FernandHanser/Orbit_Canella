@@ -1127,3 +1127,88 @@ class TestTotalSoloEnLetras:
         # Se leyó un total en números que no es el de letras: siguen mandando las reglas de siempre
         f = self._factura(monkeypatch, self.FACTURA.replace("ISRCANTIDAD TOTALIMPUESTOS", "ISR\nTOTAL 500.00"))
         assert f["total"] == "500.00"
+
+
+def _boleta(numero, monto, codigo="SAT-2311", nombre="VEHÍCULOS TRASPASOS IVA"):
+    """Hoja de una boleta Declaraguate como la lee el robot (PyPDF2): la boleta viene dos veces en la hoja."""
+    una = ("SATSuperintendencia de\nAdministración TributariaBOLETA DECLARAGUATE\n"
+           "Presentar vía ventanilla bancaria o banca electrónicaCódigo de formulario\nSAT-2000\n"
+           "Fecha máxima en que el banco aceptará esta boleta:\nCuando se presenta en ventanilla bancaria,Monto a pagar\n"
+           f"Q {monto}Número de contingencia\n300 004 639 800 791 290\n {numero}Número de formulario\n"
+           "Por medio de esta boleta presento el formulario llenado en el sistema Declaraguate con los datos:\n"
+           f"Código:........................... {codigo}\nNombre:.........................  {nombre}\n"
+           f"Número:......................... {numero}\nPeríodo de imposición:...\n"
+           "Nombre o razón social del contribuyente:.LEMUS,RIVAS,,TULIO,RENÉ\nNIT del contribuyente:.... 11776013\n")
+    return una + una
+
+
+class TestBoletasDeclaraguate:
+    """#7896 (rechazada N.º 54 del 18/12): el gestor de traspasos cobra con la OC 42017948 (Q5,580) sus honorarios
+    (factura 3125692496, Q2,700) y los impuestos que pagó por Canella con 18 boletas Declaraguate (Q2,880). Tesorería
+    graba la factura por el total de la OC y SAP la registra igual; el robot ignoraba las boletas: «faltan Q2,880»."""
+    OC = ("Canella, S.A. NIT: 32561-9 PBX: 2338-5900 Fecha:18/12/2026 OC realizada por : YAMAHA VTAS - Sandra "
+          "Orden de compra número : 42017948 Código de Proveedor : P002423 NIT: 2841671-6Nombre :ERNA ALEJANDRA "
+          "GONZALEZ RODAS HONORARIOS POR SERVICIOS DE 6 TRASPASOS 2,700.00 PAGO DE 6 PRIVATIVOS DE Q120.00C/U 720.00 "
+          "PAGO DE 6 PRIVATIVOS DE Q60.00C/U 360.00 PAGO DE IVA 1,800.00 Total de Articulos :4 Sub Total Sin IVA\nIVA\n"
+          "TOTAL 5,290.71\n 289.29\n 5,580.00\nComentarios:HONORARIOS POR 6 TRASPASOS DE MOTOCICLETAS YAMAHA")
+    FACTURA = ("Factura\nERNA ALEJANDRA , GONZÁLEZ RODAS NÚMERO DE AUTORIZACIÓN:\nNit Emisor: 28416716 "
+               "7CA27811-BA4E-4850-9AE8-B45D60419BEB\nGRODAS Serie: 7CA27811 Número de DTE: 3125692496\n"
+               "NIT Receptor: 325619 Fecha y hora de emision: 17-dic-2026 17:13:26\nMoneda: GTQ\n"
+               "1 Servicio 1 ENDOSO Y HONORARIOS POR TRAMITE DE TRASPASOS\n2,700.00 0.00 0.00 2,700.00 IVA 289.285714\n"
+               "TOTALES: 0.00 0.00 2,700.00 IVA 289.285714\n")
+    BOLETAS = {f"{c}-{placa}.pdf": [_boleta(f"53 887 {n:03d} {i:03d}", m, c)]
+               for n, (c, m) in enumerate((("SAT-2311", "300.00"), ("SAT-8028", "60.00"), ("SAT-8611", "120.00")))
+               for i, placa in enumerate(("M400LHP", "M450LHP", "M469LHP", "M531LHP", "M539LHP", "M542LHP"))}
+
+    def _leer(self, monkeypatch, paginas):
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
+        return ocr.extract_metadata_from_documents([f"C:/t/{p}" for p in paginas])
+
+    def test_lee_la_boleta_una_vez_aunque_venga_dos_veces_en_la_hoja(self):
+        texto = _boleta("53 887 889 753", "300.00")
+        assert ocr._classify_page(texto) == "BOLETA"
+        assert ocr._boleta_declaraguate(texto) == {"numero": "53887889753", "monto": 300.0, "codigo": "SAT-2311",
+                                                   "concepto": "VEHÍCULOS TRASPASOS IVA"}
+        assert ocr._boleta_declaraguate(self.FACTURA) is None
+
+    def test_las_boletas_completan_la_factura_de_su_oc(self, bd, monkeypatch):
+        m = self._leer(monkeypatch, {"OC-42017948.pdf": [self.OC], "FAC-3125692496.pdf": [self.FACTURA], **self.BOLETAS})
+        [f] = m["FacturasIndividuales"]
+        assert (f["referencia"], f["total"], f["orden_compra"]) == ("3125692496", "5,580.00", "42017948")
+        assert (f["total_factura"], f["boletas_monto"], len(f["boletas"])) == ("2,700.00", 2880.0, 18)
+
+    def test_la_misma_boleta_en_dos_archivos_cuenta_una_vez(self, bd, monkeypatch):
+        boletas = dict(self.BOLETAS, **{"copia.pdf": self.BOLETAS["SAT-2311-M400LHP.pdf"]})
+        m = self._leer(monkeypatch, {"OC-42017948.pdf": [self.OC], "FAC-3125692496.pdf": [self.FACTURA], **boletas})
+        assert m["FacturasIndividuales"][0]["total"] == "5,580.00"
+
+    def test_si_no_completan_la_oc_no_se_suman(self, bd, monkeypatch):
+        boletas = {k: v for k, v in self.BOLETAS.items() if not k.startswith("SAT-8611")}
+        m = self._leer(monkeypatch, {"OC-42017948.pdf": [self.OC], "FAC-3125692496.pdf": [self.FACTURA], **boletas})
+        [f] = m["FacturasIndividuales"]
+        assert f["total"] == "2,700.00" and "boletas_monto" not in f
+
+    def test_boleta_sin_monto_legible_no_se_suma(self, bd, monkeypatch):
+        boletas = dict(self.BOLETAS, **{"SAT-2311-M400LHP.pdf": [
+            self.BOLETAS["SAT-2311-M400LHP.pdf"][0].replace("Monto a pagar", "Monto a pa")]})
+        m = self._leer(monkeypatch, {"OC-42017948.pdf": [self.OC], "FAC-3125692496.pdf": [self.FACTURA], **boletas})
+        assert m["FacturasIndividuales"][0]["total"] == "2,700.00"
+
+    def test_sin_factura_la_boleta_no_se_toma_como_factura(self, bd, monkeypatch):
+        m = self._leer(monkeypatch, {"OC-42017948.pdf": [self.OC], **self.BOLETAS})
+        assert m["FacturasIndividuales"] == []
+
+    def test_varias_oc_cuadran_con_un_reparto_de_las_boletas(self):
+        f1 = {"referencia": "F1", "total": "450.00", "orden_compra": "1"}
+        f2 = {"referencia": "F2", "total": "900.00", "orden_compra": "2"}
+        boletas = [{"numero": str(i), "monto": m, "codigo": "SAT-2311"} for i, m in enumerate((300.0, 300.0, 60.0, 120.0))]
+        sumadas = ocr._sumar_boletas([f1, f2], {"1": 930.0, "2": 1200.0}, boletas)
+        assert {f["referencia"]: m for f, m in sumadas} == {"F1": 480.0, "F2": 300.0}
+        assert (f1["total"], f2["total"]) == ("930.00", "1,200.00")
+
+    def test_varias_oc_sin_reparto_posible_no_se_toca(self):
+        f1 = {"referencia": "F1", "total": "450.00", "orden_compra": "1"}
+        f2 = {"referencia": "F2", "total": "900.00", "orden_compra": "2"}
+        boletas = [{"numero": "1", "monto": 300.0}, {"numero": "2", "monto": 300.0}]
+        assert ocr._sumar_boletas([f1, f2], {"1": 550.0, "2": 1400.0}, boletas) == []
+        assert (f1["total"], f2["total"]) == ("450.00", "900.00")
