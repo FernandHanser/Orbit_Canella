@@ -76,8 +76,9 @@ def revisar_forma_pago(ctx) -> dict:
     config = configuracion.leer_robot()
     stod = views.fuente_stod()
     emitir = _emitir(stod, config)
+    creadas = correo.revisar_contrasenas_creadas_en_stod(stod)
     listos = correo.revisar_forma_de_pago_pendiente(stod, emitir)
     con_gerente = emision.revisar_gerentes_asignados(emitir) if emitir else []
-    if not (listos or con_gerente):
+    if not (creadas or listos or con_gerente):
         ctx.estado = "sin_cambios"
-    return {"con_forma_de_pago": listos, "con_gerente_asignado": con_gerente}
+    return {"creadas_en_stod": creadas, "con_forma_de_pago": listos, "con_gerente_asignado": con_gerente}

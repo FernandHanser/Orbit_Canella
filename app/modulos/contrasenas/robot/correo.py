@@ -813,6 +813,49 @@ def revisar_forma_de_pago_pendiente(stod, emitir=None):
     return listos
 
 
+def _es_la_factura(referencia_stod, referencia) -> bool:
+    """STOD guarda la factura con su número o como «SERIE-NÚMERO»."""
+    texto = str(referencia_stod or "").strip()
+    return texto == referencia or texto.endswith("-" + referencia)
+
+
+def revisar_contrasenas_creadas_en_stod(stod) -> list[int]:
+    """Solicitudes aceptadas que esperaban (sin forma de pago, por validar...) y cuyas facturas ya están todas en
+    contraseñas vigentes de STOD del mismo proveedor, creadas después de que llegó el correo: alguien la hizo a mano
+    en STOD (aceptada N.º 84 del 18/12/2026, A-96770). Se marcan para que dejen de verse en el panel; las que ya
+    estaban en STOD al llegar no, porque esas son un reenvío que Tesorería debe ver. Solo consulta STOD. Devuelve
+    los ids marcados (sin commit)."""
+    pendientes = []
+    for s in Solicitud.query.filter(Solicitud.estado == "Aceptada", Solicitud.estado_contrasena == "PENDIENTE").all():
+        p = reglas.json_cargar(s.propuesta) or {}
+        refs = {str(l.get("referencia") or "").strip() for l in p.get("lineas") or []} - {""}
+        if refs and s.recibido:
+            pendientes.append((s, p, refs))
+    if not pendientes:
+        return []
+    filas = stod.contrasenas_de_facturas(sorted(set().union(*(refs for _, _, refs in pendientes))))
+    marcadas = []
+    for s, p, refs in pendientes:
+        nit = reglas.nit_limpio((p.get("encabezado") or {}).get("proveedor_nit") or s.nit)
+        llegada_local = s.recibido - timedelta(hours=6)
+        suyas = [f for f in filas if nit and reglas.nit_limpio(f.get("Proveedor")) == nit
+                 and f.get("Fecha") and f["Fecha"] >= llegada_local]
+        de_sus_facturas = [f for f in suyas if any(_es_la_factura(f.get("Referencia"), r) for r in refs)]
+        if not all(any(_es_la_factura(f.get("Referencia"), r) for f in de_sus_facturas) for r in refs):
+            continue
+        contrasenas = sorted({f"{f.get('Serie')}-{f.get('Numero')}" for f in de_sus_facturas})
+        validacion = reglas.json_cargar(s.validacion) or {}
+        validacion["creada_en_stod"] = {"contrasenas": contrasenas, "detectada": _ahora_utc().isoformat()}
+        s.validacion = json.dumps(validacion, ensure_ascii=False, default=str)
+        s.estado_contrasena = reglas.CREADA_EN_STOD
+        marcadas.append(s.id)
+        log.info(f"🗂️ Registro #{s.id}: sus facturas ya están en la contraseña {', '.join(contrasenas)} creada en STOD; "
+                 "deja de mostrarse en el panel")
+    if marcadas:
+        db.session.flush()
+    return marcadas
+
+
 def revisar_buzon(buzon, stod, emitir=None, lote: int = 1) -> dict:
     """Revisa los correos recientes de la bandeja (leídos o no) y procesa hasta ``lote`` trámites nuevos (los correos
     sin PDF o de otros trámites no cuentan: solo se anotan); lo ya reservado se omite. ``CONTRASENAS_CORREO_DESDE`` (hora de Guatemala) evita leer lo que llegó antes de usar este

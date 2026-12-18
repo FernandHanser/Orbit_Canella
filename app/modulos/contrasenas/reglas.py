@@ -279,6 +279,14 @@ def motivo_anterior_al_pase(recibido_utc: datetime | None, es_pruebas: bool, gra
 
 # Solicitudes que todavía se están trabajando: pasan al día siguiente mientras sigan así (Tesorería, 17/12/2026)
 ESTADOS_EN_TRAMITE = ("PENDIENTE", "ERROR", "GRABANDO", "VALIDADA", "ESPERANDO_OC")
+# Contraseña que alguien creó directo en STOD mientras el registro esperaba: ya está procesada y el registro no se
+# muestra en el panel (Tesorería, 18/12/2026). No se borra: queda en la base con la contraseña de STOD.
+CREADA_EN_STOD = "CREADA_EN_STOD"
+ESTADOS_OCULTOS = (CREADA_EN_STOD,)
+
+
+def visible(s) -> bool:
+    return s.estado_contrasena not in ESTADOS_OCULTOS
 
 
 def dia_de_llegada(recibido_utc: datetime) -> date:
@@ -331,8 +339,9 @@ _RESUELTAS = {
     "ANULADA": ("Anulada", "red", "ban"),
     "ESPERANDO_OC": ("Esperando OC", "yellow", "player-pause"),
     "COMPLETADA_EN_OTRO": ("Completada en otro", "yellow", "arrows-split"),
+    CREADA_EN_STOD: ("Creada en STOD", "green", "file-certificate"),
 }
-_SIN_ENVIO = {"RECHAZADA", "ANULADA", "COMPLETADA_EN_OTRO"}
+_SIN_ENVIO = {"RECHAZADA", "ANULADA", "COMPLETADA_EN_OTRO", CREADA_EN_STOD}
 _PENDIENTES = {
     "LISTA": ("Validar", "green", "circle-check"),
     "REVISAR": ("Revisar y validar", "yellow", "alert-triangle"),
