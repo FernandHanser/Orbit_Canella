@@ -269,13 +269,16 @@ def paquete_json(solicitud_id: int):
         hojas, lambda n: url_for("contrasenas.paquete_miniatura", solicitud_id=s.id, n=n, compaginar=c)))
 
 
-def _marcar_impreso(s: Solicitud) -> None:
-    """La lista muestra «Impreso» (Tesorería, 17/12/2026). Si no se puede anotar, la impresión sale igual."""
+def _marcar_impreso(s: Solicitud, paquete_completo: bool) -> None:
+    """La lista muestra «Impreso» (Tesorería, 17/12/2026) y, si salió el paquete completo con la contraseña, pinta la
+    fila de amarillo (18/12/2026). Si no se puede anotar, la impresión sale igual."""
     from datetime import datetime, timezone
     from flask_login import current_user
     try:
         s.impreso_en = reglas.a_hora_local(datetime.now(timezone.utc).replace(tzinfo=None))
         s.impreso_por = current_user.usuario_stod
+        if paquete_completo:
+            s.paquete_impreso_en = s.impreso_en
         db.session.commit()
     except Exception:
         db.session.rollback()
@@ -302,7 +305,8 @@ def paquete_pdf(solicitud_id: int):
     log.info("Paquete impreso", extra={"evento": "contrasenas.documentos.paquete", "datos": {
         "solicitud_id": s.id, "hojas": [n + 1 for n in elegidas], "con_notas": sorted(notas)}})
     if s.estado == "Aceptada":
-        _marcar_impreso(s)
+        # Completo: todas las hojas y entre ellas la contraseña oficial (sin generar, el paquete no la trae)
+        _marcar_impreso(s, set(elegidas) == set(range(len(hojas))) and documentos.pdf_contrasena(s) is not None)
     return en_marco(Response(pdf, mimetype="application/pdf",
                              headers={"Content-Disposition": f'inline; filename="Paquete_{s.id}.pdf"',
                                       "Cache-Control": "no-store"}))
