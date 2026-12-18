@@ -81,6 +81,9 @@ class StodFalso:
         return [d for d in self.duplicados if d["Referencia"] in referencias
                 or any(str(d["Referencia"]).endswith("-" + str(r)) for r in referencias)]
 
+    def contrasenas_de_ocs(self, ocs):
+        return [d for d in self.duplicados if str(d.get("OrdenCompra")) in {str(oc) for oc in ocs}]
+
     def anticipos_de_ocs(self, ocs, id_empresa):
         return {oc: pagos for oc, pagos in self.anticipos.items() if oc in {str(o) for o in ocs}}
 

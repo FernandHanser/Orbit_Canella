@@ -84,3 +84,13 @@ def test_simular_no_registra_nada(bd):
 def test_paginas_sin_referencia_no_inflan_el_acumulado(bd):
     r = conciliar([("Desconocida", 500), ("F1", 1000)])
     assert r.estado == "COMPLETO_ACEPTADO" and set(backlog()) == {"F1"}
+
+
+def test_lo_que_ya_esta_en_stod_cuenta_en_el_acumulado(bd):
+    # Cofiño (rechazada N.º 34 del 17/12): la OC ya tenía contraseñas hechas a mano por el resto de su total
+    r = ConciliadorLogico.procesar_lote_facturas(facturas(("F9", 400)), Decimal("1000"), OC, "Q",
+                                                 acumulado_externo=Decimal("600"))
+    assert r.estado == "COMPLETO_ACEPTADO" and r.monto_pendiente == 0 and set(backlog()) == {"F9"}
+    r = ConciliadorLogico.procesar_lote_facturas(facturas(("F8", 400)), Decimal("1000"), "OTRA", "Q",
+                                                 acumulado_externo=Decimal("700"), simular=True)
+    assert r.estado == "SOBREMONTO"

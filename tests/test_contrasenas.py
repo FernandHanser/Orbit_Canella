@@ -2097,6 +2097,15 @@ def test_facturas_en_contrasenas_vigentes_y_anticipos_son_solo_consultas(config_
     assert stod.anticipos_de_ocs([], 1) == {}
 
 
+def test_contrasenas_vigentes_de_las_ocs_es_solo_consulta(config_stod):
+    conexion = _ConexionFalsa(lambda sql, params: (["Contrasena", "Referencia", "OrdenCompra"], [(1, "F1", 44021165)]))
+    stod = StodPruebas(config_stod, conectar=lambda *a, **k: conexion)
+    assert stod.contrasenas_de_ocs(["44021165", "X1", ""]) == [{"Contrasena": 1, "Referencia": "F1", "OrdenCompra": 44021165}]
+    sql, params = conexion.consultas[0]
+    assert sql.lstrip().upper().startswith("SELECT") and "Estado = 'P'" in sql and tuple(params) == (44021165,)
+    assert stod.contrasenas_de_ocs([]) == []
+
+
 # ---------------------------------------------------------------- grabación P1/P2 (solo STOD de pruebas)
 
 class _ConexionGrabacion:

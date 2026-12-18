@@ -50,13 +50,15 @@ class ConciliadorLogico:
     @staticmethod
     def procesar_lote_facturas(datos_facturas: List[DatosFacturaExtraidos], monto_esperado_oc: Decimal,
                                orden_compra_global: str, simbolo_moneda: str = "Q",
-                               simular: bool = False) -> ResultadoConciliacion:
+                               simular: bool = False,
+                               acumulado_externo: Decimal = Decimal('0.00')) -> ResultadoConciliacion:
         """
         Procesa las facturas de un correo contra el backlog (Máquina de Estados).
 
         Claves:
           - Idempotencia: NIT + número de factura, o número de factura + OC (una factura nunca se registra dos veces).
-          - Acumulado:    NIT + Orden de Compra (las entregas parciales son facturas distintas).
+          - Acumulado:    NIT + Orden de Compra (las entregas parciales son facturas distintas), más
+                          ``acumulado_externo``: lo que la OC ya tiene en contraseñas de STOD que el robot no registró.
 
         Reglas:
           - Todas las facturas ya existían     -> DUPLICADO (no altera nada).
@@ -105,6 +107,8 @@ class ConciliadorLogico:
                                      .filter(FacturaBacklog.nit_proveedor == nit_global,
                                              FacturaBacklog.orden_compra == orden_compra_global).scalar()
         acumulado_previo = Decimal(str(acumulado_previo)) if acumulado_previo else Decimal('0.00')
+        # Facturas de la OC que ya están en contraseñas de STOD que el robot no registró (hechas a mano en Tesorería)
+        acumulado_previo += acumulado_externo
 
         # Regla 3: reenvío completo -> no se altera nada
         if duplicadas and not nuevas:

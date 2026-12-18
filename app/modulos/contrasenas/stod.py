@@ -577,6 +577,19 @@ class StodPruebas(ConsultasRobot):
                 f"WHERE T1.Estado = 'P' AND ({condiciones})", [p for r in lote for p in (r, f"%-{r}")])
         return filas
 
+    def contrasenas_de_ocs(self, ocs) -> list[dict]:
+        """Facturas que ya están en contraseñas vigentes (Estado 'P', aunque ya estén pagadas) de estas OC."""
+        numeros = sorted({int(oc) for oc in ocs if re.fullmatch(r"[0-9]{1,9}", str(oc or "").strip())})
+        filas = []
+        for inicio in range(0, len(numeros), LOTE):
+            lote = numeros[inicio:inicio + LOTE]
+            filas += self._consultar(
+                "SELECT T1.Contrasena, T1.Serie, T1.Numero, T1.Proveedor, LTRIM(RTRIM(T0.Referencia)) AS Referencia, "
+                "T0.Total, T0.OrdenCompra FROM CPRO_ContrasenasDetalle T0 WITH (NOLOCK) "
+                "INNER JOIN CPRO_ContrasenasMaestro T1 WITH (NOLOCK) ON T1.Contrasena = T0.Contrasena "
+                f"WHERE T1.Estado = 'P' AND T0.OrdenCompra IN ({','.join('?' * len(lote))})", lote)
+        return filas
+
     def anticipos_de_ocs(self, ordenes_compra, id_empresa: int) -> dict[str, list[dict]]:
         """Pagos (anticipos) no cancelados en SAP por OC, como CPRO_FacturaContrasenaDetalle_vali de STOD:
         ``{oc: [hasta 5 pagos]}``."""
