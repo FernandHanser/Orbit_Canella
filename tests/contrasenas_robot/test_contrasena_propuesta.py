@@ -371,3 +371,12 @@ def test_la_factura_con_boletas_avisa_de_donde_sale_su_monto(stod_falso):
     [a] = [a for a in p["alertas"] if a["tipo"] == "boletas"]
     assert a["nivel"] == "info" and p["total"] == 3360.0
     assert "2,700.00 de la factura más 660.00 de 3 boletas Declaraguate (2 SAT-2311, 1 SAT-8028)" in a["mensaje"]
+
+
+def test_la_factura_de_la_gestora_avisa_de_los_gastos_sin_factura(stod_falso):
+    # Rechazada N.º 86 del 18/12/2026: honorarios Q12,096.00 + gastos de la liquidación Q10,852.14 = OC Q22,948.14
+    p = armar(stod_falso(), facturas=[factura("1883652243", "22,948.14", total_factura="12,096.00",
+                                              gastos_liquidacion=10852.14)])
+    [a] = [a for a in p["alertas"] if a["tipo"] == "gastos_liquidacion"]
+    assert a["nivel"] == "info" and p["total"] == 22948.14
+    assert "12,096.00 de la factura más 10,852.14 de gastos de la liquidación" in a["mensaje"]

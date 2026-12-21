@@ -578,6 +578,19 @@ def total_en_letras_confirma(texto: str, esperado: float) -> bool:
     return bool(reconocidas) and abs(total + _centavos_en_letras(plano, m) - float(esperado)) < 0.005
 
 
+def total_sin_punto_confirma(texto: str, esperado: float) -> bool:
+    """True si la fila TOTAL o TOTALES de la factura trae ``esperado`` (un monto de otra fuente, el total de la OC en
+    SAP) con el punto decimal leído como espacio: «TOTALES: 0.00 0 00 12,527 53» (Marcelo Ardón, rechazadas N.º 59 y
+    64 del 18/12/2026; sin el punto, el total se tomó de la hora de emisión «15.52.30»). Entre la etiqueta y el monto
+    solo pueden ir otros montos, nunca texto."""
+    if not esperado or esperado <= 0:
+        return False
+    entero, centavos = f"{float(esperado):,.2f}".split(".")
+    patron = (r'\bTOTAL(?:ES)?\b[^A-Za-z]{0,40}?(?<![0-9,.])' + re.escape(entero) + r'\s' + centavos
+              + r'(?![0-9])')
+    return re.search(patron, texto or '', re.IGNORECASE) is not None
+
+
 # NIT que aparecen en las facturas pero NO son del emisor: comprador (Canella) y certificadores FEL
 _NITS_NO_EMISOR = {"325619", "60010207", "98978802", "12521337", "774548",
                    "16693949",   # SAT, cuando certifica la factura ("Datos del certificador: SAT")

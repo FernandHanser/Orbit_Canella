@@ -93,9 +93,13 @@ class Solicitud(db.Model):
 
     @classmethod
     def numerar_pendientes(cls) -> int:
-        """Numera por orden de llegada las que aún no tienen número en la lista de su estado. Devuelve cuántas."""
-        sin_numero = db.or_(*(db.and_(cls.estado == estado, getattr(cls, atributo).is_(None))
-                              for estado, atributo in _NUMERO_POR_ESTADO.items()))
+        """Numera por orden de llegada las que aún no tienen número en la lista de su estado. Devuelve cuántas. Las
+        que nacen ocultas (creadas a mano en STOD mientras esperaban al robot) no toman número: dejarían un hueco en
+        la lista del panel."""
+        sin_numero = db.and_(
+            db.or_(*(db.and_(cls.estado == estado, getattr(cls, atributo).is_(None))
+                     for estado, atributo in _NUMERO_POR_ESTADO.items())),
+            db.or_(cls.estado_contrasena.is_(None), cls.estado_contrasena.not_in(reglas.ESTADOS_OCULTOS)))
         if db.session.query(cls.id).filter(sin_numero).first() is None:
             return 0
         apartar_la_numeracion()
