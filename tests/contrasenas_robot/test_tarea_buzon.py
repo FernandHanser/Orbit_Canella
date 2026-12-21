@@ -305,6 +305,26 @@ class TestCorreoDeOtroTramite:
         assert {c.msg_id for c in CorreoProcesado.query.all()} == {"ID-1", "ID-2"}
         assert _correr().estado == "sin_cambios"
 
+    @pytest.mark.parametrize("asunto", ["REVISION DE DOCUMENTOS ESCANEADOS PARA ANTICIPOS DE CANELLA / MAQUIPOS",
+                                        "RV: Anticipo OC 46003311"])
+    def test_un_anticipo_que_manda_alguien_de_canella_se_ignora_aunque_traiga_oc_y_factura(self, robot, asunto):
+        """Tesorería, 21/12/2026: lgutierrez@ mandó un escaneo de anticipos (rechazadas N.º 113 a 117); las OC ya
+        tenían su anticipo en SAP. No se puede ignorar por remitente porque también manda trámites normales."""
+        descargados = []
+        robot.buzon.adjuntos = lambda msg_id: descargados.append(msg_id) or [_adjunto("OC-1.pdf")]
+        robot.buzon.mensajes = [dict(_mensaje(1), subject=asunto,
+                                     **{"from": {"emailAddress": {"address": "LGutierrez@Canella.com.gt"}}}), _mensaje(2)]
+        r = _correr()
+        assert r.resultado["ignorados"] == 1 and r.resultado["procesados"] == 1
+        assert [s.msg_id for s in Solicitud.query.all()] == ["ID-2"] and descargados == ["ID-2"]
+
+    @pytest.mark.parametrize("remitente, asunto", [("ventas@proveedor.com", "Factura de anticipo OC 1"),
+                                                   ("lgutierrez@canella.com.gt", "Contraseña OC 1")])
+    def test_el_anticipo_de_un_proveedor_o_un_tramite_normal_de_canella_si_se_procesan(self, robot, remitente, asunto):
+        robot.buzon.mensajes = [dict(_mensaje(1), subject=asunto, **{"from": {"emailAddress": {"address": remitente}}})]
+        r = _correr()
+        assert r.resultado["procesados"] == 1 and [s.msg_id for s in Solicitud.query.all()] == ["ID-1"]
+
     def test_no_cuenta_para_el_lote(self, otro, monkeypatch):
         def leer(pdfs):
             return _metadata(pdfs, "9") if "OC-9" in pdfs[0] else _sin_oc_ni_factura(pdfs)
