@@ -133,6 +133,14 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      emisión «15.52.30». Como con el total en letras, solo se confirma el monto de SAP: si a la OC le falta
      exactamente lo que trae la fila TOTAL o TOTALES con un espacio en lugar del punto, y entre la etiqueta y el
      monto no hay texto, se usa ese monto. Nunca se deduce de la factura sola.
+   - **OC que ya tiene contraseña por su total (21/12/2026).** Un escaneo interno de New Holland (rechazadas N.º 97
+     a 100 del 21/12) traía 4 OC que ya tenían contraseña del 18/12 por su total exacto en SAP; como no se leyeron
+     bien los números de factura, salieron «no se pudo leer» o «sobremonto» en lugar de duplicado. Ahora, si un
+     registro ya iba a rechazarse por lectura o montos (sobremonto, ilegible, faltan documentos, sin factura, no
+     cuadra, sin total, NIT de la factura) y **todas** sus OC tienen contraseñas vigentes del mismo proveedor en STOD
+     que suman su total, queda como DUPLICADO con esas contraseñas y el motivo anterior al final. No cambia el
+     resultado (sigue rechazada), no toca los rechazos por regla de Tesorería y no avisa al proveedor: no se sabe qué
+     factura repitió y el aviso de sobremonto o ilegible sería falso.
    - **Liquidación de la gestora de placas (21/12/2026).** Las gestoras de placas (Zamara Rodas y Osberto Salazar,
      «Placascanella») cobran con una sola OC sus honorarios, que facturan («Factura presentada por gestora en su
      Liquidación»), y lo que pagaron por Canella sin factura propia: el impuesto de circulación (cuenta 21020210,

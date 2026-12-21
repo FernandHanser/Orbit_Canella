@@ -592,6 +592,54 @@ class TestContrasenaCreadaMientrasEsperaba:
         assert FacturaBacklog.query.count() == 0
 
 
+class TestOcYaConContrasenaPorSuTotal:
+    """Rechazadas N.º 97 a 100 del 21/12/2026: escaneo interno de New Holland con 4 OC que ya tenían contraseña del
+    18/12 por su total exacto en SAP (A-96749, A-96750, A-96782 y A-96787). Salían como «no se pudo leer» o
+    «sobremonto» porque el duplicado solo se reconocía con el número de factura bien leído."""
+    METADATA = {"NIT": "5150723-4", "OrdenCompra": "1", "FacturaReferencia": "F9", "Empresa": "CANELLA",
+                "Autorizador": "GERENTE", "OCTotales": {"1": 1600.0}}
+    FACTURAS = [{"referencia": "F9", "total": "20000.00", "orden_compra": "1", "nit_emisor": "COINCIDE"}]
+
+    def en_stod(self, total=1600.0, nit="5150723-4", numero=96749):
+        return {"Contrasena": 9, "Serie": "A", "Numero": numero, "Proveedor": nit, "Referencia": "383209353",
+                "Total": total, "OrdenCompra": 1, "Fecha": datetime(2026, 12, 18, 11, 43)}
+
+    def evaluar(self, stod, metadata=None, facturas=None):
+        return es._evaluar_registros(dict(metadata or self.METADATA),
+                                     [dict(f) for f in (self.FACTURAS if facturas is None else facturas)],
+                                     stod, datetime(2026, 12, 21, 19, 23))
+
+    def test_sobremonto_de_una_oc_ya_cubierta_es_duplicado(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(duplicados=[self.en_stod()]))
+        assert r["estado"] == "Rechazada" and r["estado_final"] == "DUPLICADO"
+        assert r["missing_str"].startswith("DUPLICADO: la OC 1 ya tiene contraseña por su total (A-96749)")
+        assert r["tipo_notificacion"] is None and not r["duplicadas"]
+
+    def test_no_avisa_al_proveedor(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(duplicados=[self.en_stod()]))
+        assert es._avisos_del_registro(r, r["por_oc"], r["metadata"]) == []
+
+    def test_escaneo_ilegible_de_una_oc_ya_cubierta_es_duplicado(self, bd, stod_falso):
+        metadata = dict(self.METADATA, FacturaReferencia="FACTURA_DESCONOCIDA",
+                        PaginasIlegibles=["2989_001.pdf (página 9)"])
+        [r] = self.evaluar(stod_falso(duplicados=[self.en_stod(800.0), self.en_stod(800.0, numero=96750)]),
+                           metadata, [])
+        assert r["estado_final"] == "DUPLICADO" and "(A-96749, A-96750)" in r["missing_str"]
+        assert not r["ilegibles"]
+
+    def test_si_la_contrasena_no_cubre_el_total_sigue_su_motivo(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(duplicados=[self.en_stod(1000.0)]))
+        assert r["estado_final"] == "SOBREMONTO"
+
+    def test_la_contrasena_de_otro_proveedor_no_cuenta(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(duplicados=[self.en_stod(nit="8615538-5")]))
+        assert r["estado_final"] == "SOBREMONTO"
+
+    def test_un_rechazo_por_regla_de_tesoreria_no_cambia(self, bd, stod_falso):
+        metadata = dict(self.METADATA, FueraDeCarteraPorOC={"1": {"gerente": "DOUGLAS MALDONADO", "detalle": "x"}})
+        [r] = self.evaluar(stod_falso(duplicados=[self.en_stod()]), metadata)
+        assert r["estado_final"] == "FUERA_DE_CARTERA"
+
 class TestNumeroDeFacturaDeOtroProveedor:
     """#7422 (Dual Investments): la 2977579024 ya estaba en A-58522 de INVEROC (2022, otro monto). STOD no acepta un
     número repetido, así que Tesorería la grabó en una contraseña aparte como 29775790241 (A-96496)."""
