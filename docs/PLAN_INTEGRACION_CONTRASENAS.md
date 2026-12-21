@@ -141,6 +141,17 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      que suman su total, queda como DUPLICADO con esas contraseñas y el motivo anterior al final. No cambia el
      resultado (sigue rechazada), no toca los rechazos por regla de Tesorería y no avisa al proveedor: no se sabe qué
      factura repitió y el aviso de sobremonto o ilegible sería falso.
+   - **Varias facturas sin su OC en el mismo correo (21/12/2026).** Universal de Motos (rechazada N.º 111 del 21/12)
+     mandó la OC 26012552 con su factura en el mismo PDF y, aparte, tres facturas nuevas de OC viejas, cada una
+     con la contraseña que esas OC ya tenían; las tres no nombran su OC. Dos fallas la rechazaron por sobremonto:
+     1. En esas facturas se tomó una línea por total (Q760 en lugar de Q2,009.98). Ahora el total en letras se usa
+        también cuando es **mayor** que el total en números y la factura escribe ese mismo monto en números
+        («Q 2009.98»): no depende de la OC ni de cómo quedaron agrupadas las facturas.
+     2. Las tres cayeron en la única OC del correo. Antes solo se apartaba **una** factura sin su OC; ahora, si las
+        facturas de su propio documento (la nombran o vienen en su PDF) cubren la OC exacto, se apartan **todas**
+        las que no la nombran, en un registro «Factura sin su OC» que revisa Tesorería, sin aviso al proveedor.
+     Cuando de una OC se apartaron facturas, su contraseña lleva la alerta «revisar» y no se crea sola: quien valida
+     confirma que lleva solo las facturas de su OC.
    - **Liquidación de la gestora de placas (21/12/2026).** Las gestoras de placas (Zamara Rodas y Osberto Salazar,
      «Placascanella») cobran con una sola OC sus honorarios, que facturan («Factura presentada por gestora en su
      Liquidación»), y lo que pagaron por Canella sin factura propia: el impuesto de circulación (cuenta 21020210,

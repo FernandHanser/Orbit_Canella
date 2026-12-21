@@ -1570,8 +1570,11 @@ def _apartar_facturas_sin_su_oc(metadata, facturas):
     """Una factura que no nombra su OC (vínculo «global»: a falta de otra se le puso la OC del correo) y que deja esa
     OC con sobremonto se aparta para revisión si, sin ella, la OC cuadra exacto: no debe tumbar las demás OC.
     #7723 (Compro): la OC de la factura venía de cabeza y no se leyó; la factura cayó en otra OC del correo y se
-    rechazaron las 8 OC, que cuadraban. Si dos facturas podrían sobrar, no se adivina. Devuelve
-    (facturas para conciliar, facturas apartadas); las hojas apartadas pasan a OC_DESCONOCIDA."""
+    rechazaron las 8 OC, que cuadraban. Si dos facturas podrían sobrar, no se adivina, salvo que las facturas de su
+    propio documento cubran la OC exacto: entonces se apartan todas las que no la nombran (#8010, Universal de Motos:
+    tres facturas de OC viejas, cada una con su contraseña anterior, cayeron en la OC 26012552). Devuelve
+    (facturas para conciliar, facturas apartadas); las hojas apartadas pasan a OC_DESCONOCIDA y
+    metadata["FacturasApartadasPorOC"] guarda de qué OC salió cada una, para que esa contraseña no se cree sola."""
     apartadas = []
     for oc, total in (metadata.get("OCTotales") or {}).items():
         if total is None:
@@ -1580,15 +1583,20 @@ def _apartar_facturas_sin_su_oc(metadata, facturas):
         suma = sum(_monto_factura(f.get("total")) for f in de_la_oc)
         if suma - float(total) <= 0.05:
             continue
-        sobran = [f for f in de_la_oc if f.get("vinculo") == "global"
-                  and abs(suma - _monto_factura(f.get("total")) - float(total)) <= 0.05]
-        if len(sobran) != 1:
-            continue
-        fac = sobran[0]
-        apartadas.append(fac)
-        _mover_hojas_de_factura(metadata.get("PaginasPorOC") or {}, fac.get("referencia"), oc, "OC_DESCONOCIDA")
-        log.warning(f"⚠️ Factura {fac.get('referencia')} ({fac.get('total')}): no se encontró su OC en el correo y dejaba "
-                    f"la OC {oc} con sobremonto; se aparta para revisión y la OC {oc} se evalúa sin ella")
+        propias = [f for f in de_la_oc if f.get("vinculo") == "documento"]
+        sin_su_oc = [f for f in de_la_oc if f.get("vinculo") == "global"]
+        if propias and sin_su_oc and abs(sum(_monto_factura(f.get("total")) for f in propias) - float(total)) <= 0.05:
+            sobran = sin_su_oc
+        else:
+            sobran = [f for f in sin_su_oc if abs(suma - _monto_factura(f.get("total")) - float(total)) <= 0.05]
+            if len(sobran) != 1:
+                continue
+        for fac in sobran:
+            apartadas.append(fac)
+            metadata.setdefault("FacturasApartadasPorOC", {}).setdefault(oc, []).append(fac.get("referencia"))
+            _mover_hojas_de_factura(metadata.get("PaginasPorOC") or {}, fac.get("referencia"), oc, "OC_DESCONOCIDA")
+            log.warning(f"⚠️ Factura {fac.get('referencia')} ({fac.get('total')}): no se encontró su OC en el correo y "
+                        f"dejaba la OC {oc} con sobremonto; se aparta para revisión y la OC {oc} se evalúa sin ella")
     return [f for f in facturas if not any(f is a for a in apartadas)], apartadas
 
 
