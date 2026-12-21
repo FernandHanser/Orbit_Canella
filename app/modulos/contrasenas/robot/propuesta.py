@@ -289,6 +289,12 @@ def armar_contrasena_propuesta(registro, metadata, datos_comprobante, stod, line
                               "distintas (dos Números de Autorización). Confirme que el número es el correcto y que no "
                               "falta la otra factura.", "documentos", f.get("referencia"))
     alertas.extend(_alertas_de_emparejamiento(facturas, metadata))
+    for oc in ocs:
+        apartadas = (metadata.get("FacturasApartadasPorOC") or {}).get(str(oc))
+        if apartadas:
+            alerta("revisar", f"En el correo venían facturas que no indican su OC ({', '.join(apartadas)}) y quedaron en "
+                              f"la OC {oc}; se dejaron aparte. Confirme que esta contraseña lleva solo las facturas de "
+                              "su OC.", "apartadas")
 
     for f in facturas:
         if f.get("referencia_stod") and f["referencia_stod"] != f.get("referencia"):

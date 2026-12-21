@@ -1133,10 +1133,20 @@ class TestTotalSoloEnLetras:
         f = self._factura(monkeypatch, self.FACTURA.replace("Q.4,471.88", "Q.4,471.00"))
         assert f["total"] == "0.00"
 
-    def test_con_total_en_numeros_no_cambia_nada(self, bd, monkeypatch):
-        # Se leyó un total en números que no es el de letras: siguen mandando las reglas de siempre
+    def test_con_total_menor_en_numeros_vale_el_de_letras_si_la_factura_lo_escribe(self, bd, monkeypatch):
+        # #8010 (Universal de Motos, rechazada N.º 111 del 21/12): se tomó una línea por total y la factura escribe
+        # en números el total en letras, que es mayor: vale el de letras aunque no cuadre con la OC
         f = self._factura(monkeypatch, self.FACTURA.replace("ISRCANTIDAD TOTALIMPUESTOS", "ISR\nTOTAL 500.00"))
+        assert f["total"] == "4,471.88"
+
+    def test_con_total_menor_en_numeros_y_letras_sin_escribir_no_cambia_nada(self, bd, monkeypatch):
+        factura = self.FACTURA.replace("Q.4,471.88", "Q.4,471.00")
+        f = self._factura(monkeypatch, factura.replace("ISRCANTIDAD TOTALIMPUESTOS", "ISR\nTOTAL 500.00"))
         assert f["total"] == "500.00"
+
+    def test_con_total_mayor_en_numeros_no_cambia_nada(self, bd, monkeypatch):
+        f = self._factura(monkeypatch, self.FACTURA.replace("ISRCANTIDAD TOTALIMPUESTOS", "ISR\nTOTAL 9,000.00"))
+        assert f["total"] == "9,000.00"
 
 
 def _boleta(numero, monto, codigo="SAT-2311", nombre="VEHÍCULOS TRASPASOS IVA"):

@@ -1006,6 +1006,58 @@ class TestFacturaSinSuOc:
     def test_con_dos_sueltas_que_podrian_sobrar_no_se_adivina(self, bd, stod_falso):
         facturas = self.facturas() + [{"referencia": "FY", "total": "999.48", "orden_compra": "505",
                                        "nit_emisor": "COINCIDE", "vinculo": "global"}]
+        facturas[1]["vinculo"] = "global"
+        [r] = es._evaluar_registros(self.metadata(), facturas, stod_falso(), datetime.now())
+        assert r["estado"] == "Rechazada" and r["estado_final"] == "SOBREMONTO"
+
+    def test_la_factura_apartada_deja_la_aceptada_para_revisar(self, bd, stod_falso):
+        registros = es._evaluar_registros(self.metadata(), self.facturas(), stod_falso(), datetime.now())
+        assert registros[0]["metadata"]["FacturasApartadasPorOC"] == {"505": ["FX"]}
+
+
+class TestVariasFacturasSinSuOc:
+    """#8010 (Universal de Motos, rechazada N.º 111 del 21/12/2026): con la OC 26012552 y su factura en el mismo PDF
+    venían tres facturas nuevas de OC viejas, cada una con la contraseña que ya tenían (sin el número de su OC). Las
+    tres cayeron en la 26012552 y la rechazaron por sobremonto. Si las facturas de su propio documento cubren la OC
+    exacto, las que no nombran su OC se apartan todas para revisión."""
+
+    def metadata(self):
+        return {"NIT": "10138821-7", "OrdenCompra": "26012552", "Empresa": "CANELLA", "Autorizador": "OPERACIONES AUT",
+                "FacturaReferencia": "3228713909 / 2354334965 / 2388675354 / 2534032328",
+                "OCTotales": {"26012552": 1305.0},
+                "PaginasPorOC": {"26012552": [{"pdf": "C:/t/OC.pdf", "idx": 0, "tipo": "OC", "ref": None},
+                                              {"pdf": "C:/t/OC.pdf", "idx": 1, "tipo": "FAC", "ref": "3228713909"},
+                                              {"pdf": "C:/t/A.pdf", "idx": 1, "tipo": "FAC", "ref": "2354334965"},
+                                              {"pdf": "C:/t/B.pdf", "idx": 1, "tipo": "FAC", "ref": "2388675354"},
+                                              {"pdf": "C:/t/C.pdf", "idx": 1, "tipo": "FAC", "ref": "2534032328"}]}}
+
+    def facturas(self, propia="1,305.00"):
+        def fac(ref, total, vinculo):
+            return {"referencia": ref, "total": total, "orden_compra": "26012552", "nit_emisor": "COINCIDE",
+                    "vinculo": vinculo}
+        return [fac("3228713909", propia, "documento"), fac("2354334965", "2,009.98", "global"),
+                fac("2388675354", "745.00", "global"), fac("2534032328", "2,040.00", "global")]
+
+    def test_la_oc_se_acepta_con_su_factura_y_las_demas_quedan_aparte(self, bd, stod_falso):
+        md = self.metadata()
+        registros = es._evaluar_registros(md, self.facturas(), stod_falso(), datetime.now())
+        por_ocs = {tuple(r["ocs"]): r for r in registros}
+        assert set(por_ocs) == {("26012552",), ("OC_DESCONOCIDA",)}
+        aceptada, aparte = por_ocs[("26012552",)], por_ocs[("OC_DESCONOCIDA",)]
+        assert aceptada["estado"] == "Aceptada" and [f["referencia"] for f in aceptada["facturas"]] == ["3228713909"]
+        assert aparte["estado_final"] == "FACTURA_SIN_OC" and aparte["tipo_notificacion"] is None
+        assert [f["referencia"] for f in aparte["facturas"]] == ["2354334965", "2388675354", "2534032328"]
+        assert "2354334965" in aparte["missing_str"] and "2534032328" in aparte["missing_str"]
+        assert [p["ref"] for p in md["PaginasPorOC"]["26012552"]] == [None, "3228713909"]
+        assert md["FacturasApartadasPorOC"] == {"26012552": ["2354334965", "2388675354", "2534032328"]}
+
+    def test_si_su_propia_factura_no_cubre_la_oc_exacto_no_se_aparta_nada(self, bd, stod_falso):
+        [r] = es._evaluar_registros(self.metadata(), self.facturas(propia="1,200.00"), stod_falso(), datetime.now())
+        assert r["estado"] == "Rechazada" and r["estado_final"] == "SOBREMONTO"
+
+    def test_sin_factura_de_su_propio_documento_no_se_aparta_nada(self, bd, stod_falso):
+        facturas = self.facturas()
+        facturas[0]["vinculo"] = "global"
         [r] = es._evaluar_registros(self.metadata(), facturas, stod_falso(), datetime.now())
         assert r["estado"] == "Rechazada" and r["estado_final"] == "SOBREMONTO"
 

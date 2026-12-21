@@ -67,6 +67,24 @@ class TestArmarPropuesta:
     def test_oc_no_numerica(self, stod_falso):
         assert "oc" in tipos(armar(stod_falso(), ocs=["OC-12A"]), "revisar")
 
+    def _con_apartadas(self, stod, apartadas):
+        registro = {"estado": "Aceptada", "ocs": ["42017333"], "facturas": [factura()], "autorizador": "JUAN PEREZ - COMPRAS"}
+        metadata = {"Empresa": "CANELLA, S.A.", "NIT": "5596357-9", "FacturasApartadasPorOC": apartadas}
+        datos = {"nit": "5596357-9", "nombre": "DISTRIBUIDORA EJEMPLO, S.A.", "codigo_proveedor": "P000123",
+                 "fecha_cheque": "2026-12-11", "condiciones_pago": 30, "forma_pago": "BI-TRANSF-GTQ"}
+        return cs.armar_contrasena_propuesta(registro, metadata, datos, stod)
+
+    def test_facturas_apartadas_de_su_oc_la_dejan_para_revisar(self, stod_falso):
+        # #8010: no se crea sola; quien valida confirma que la contraseña lleva la factura correcta
+        p = self._con_apartadas(stod_falso(), {"42017333": ["2354334965", "2388675354"]})
+        alerta = next(a for a in p["alertas"] if a["tipo"] == "apartadas")
+        assert alerta["nivel"] == "revisar" and p["estado"] == "REVISAR"
+        assert "2354334965, 2388675354" in alerta["mensaje"] and "42017333" in alerta["mensaje"]
+
+    def test_facturas_apartadas_de_otra_oc_no_alertan(self, stod_falso):
+        p = self._con_apartadas(stod_falso(), {"42017999": ["2354334965"]})
+        assert "apartadas" not in tipos(p) and p["estado"] == "LISTA"
+
     def test_sin_fecha_de_cheque(self, stod_falso):
         assert "fecha_cheque" in tipos(armar(stod_falso(), fecha_cheque=None), "revisar")
 
