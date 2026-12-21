@@ -477,7 +477,7 @@ class TestCreadaEnStod:
 
     def _pendiente(self, bd):
         r = _registro(bd)
-        r.recibido = self.LLEGADA_UTC
+        r.recibido, r.dia_trabajo = self.LLEGADA_UTC, self.DIA   # sin depender de la fecha de hoy
         bd.session.commit()
         return r
 

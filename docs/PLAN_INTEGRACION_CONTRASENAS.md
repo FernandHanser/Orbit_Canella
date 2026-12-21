@@ -225,9 +225,10 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      `impreso_en` (hora de Guatemala) e `impreso_por` (`CONTRASENAS_SOLICITUDES`). Si no se puede anotar, la
      impresión sale igual. Las rechazadas no se marcan. Migración `9e777c0d09a2`: agrega las columnas si faltan; al
      deshacerla quedan.
-     La fila de una contraseña generada se ve en azul claro y pasa a amarillo claro (18/12/2026) solo cuando se
-     imprime su paquete completo: todas las hojas, con la contraseña oficial. Unas hojas sueltas o un registro sin
-     contraseña muestran «Impresa», pero no cambian de color. Se anota en `paquete_impreso_en`; migración
+     La fila de una contraseña generada se ve en azul claro y pasa a amarillo claro (18/12/2026) cuando lo que se
+     imprime incluye la hoja de la contraseña oficial; no hace falta imprimir todas las hojas (21/12/2026: el N.º 103
+     del 19/12 se imprimió sin las hojas sobrantes de la OC y se quedaba azul). Hojas sin la contraseña, o un
+     registro sin contraseña generada, muestran «Impresa», pero no cambian de color. Se anota en `paquete_impreso_en`; migración
      `b7d2e94c1a60` (agrega la columna vacía si falta; al deshacerla queda).
    - **Buscar por OC** (18/12/2026, pedido de Tesorería): la lista tiene el campo «N.º de OC» junto a los demás
      filtros. Busca, en aceptadas y rechazadas, entre las OC que el robot leyó de cada correo (`extracted_oc`), con

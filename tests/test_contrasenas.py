@@ -1820,17 +1820,23 @@ def test_al_imprimir_una_aceptada_la_lista_la_muestra_impresa(tramite, tesoreria
     assert celda.index("Generada") < celda.index("Impresa") < celda.index("A-87927")   # justo debajo del estado
 
 
-def test_la_fila_pasa_a_amarillo_solo_al_imprimir_el_paquete_completo(tramite, tesoreria):
+def test_la_fila_pasa_a_amarillo_al_imprimir_la_contrasena_con_sus_documentos(tramite, tesoreria):
     lista = f"{INICIO}?desde=2026-12-01&hasta=2026-12-01"
     html = tesoreria.get(lista).get_data(as_text=True)
     assert 'class="fila-generada"' in html and "fila-impresa" not in html
-    # Algunas hojas no completan el paquete: queda «Impresa», pero la fila sigue azul
-    assert tesoreria.get(f"{DOCS}/paquete.pdf", query_string={"paginas": "1,3"}).status_code == 200
+    # Hojas sin la contraseña (la 1): queda «Impresa», pero la fila sigue azul
+    assert tesoreria.get(f"{DOCS}/paquete.pdf", query_string={"paginas": "2,3"}).status_code == 200
     html = tesoreria.get(lista).get_data(as_text=True)
     assert "Impresa</span>" in html and 'class="fila-generada"' in html and "fila-impresa" not in html
-    assert tesoreria.get(f"{DOCS}/paquete.pdf").status_code == 200
+    # Con la contraseña, aunque falten hojas (N.º 103 del 19/12/2026: sin las hojas sobrantes de la OC)
+    assert tesoreria.get(f"{DOCS}/paquete.pdf", query_string={"paginas": "1,3"}).status_code == 200
     html = tesoreria.get(lista).get_data(as_text=True)
     assert 'class="fila-impresa"' in html and "fila-generada" not in html
+
+
+def test_imprimir_todo_pinta_la_fila(tramite, tesoreria):
+    assert tesoreria.get(f"{DOCS}/paquete.pdf").status_code == 200
+    assert db.session.get(Solicitud, 20).paquete_impreso_en is not None
 
 
 def test_elegir_todas_las_hojas_tambien_completa_el_paquete(tramite, tesoreria):

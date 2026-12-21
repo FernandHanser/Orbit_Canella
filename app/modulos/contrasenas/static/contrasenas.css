@@ -4,7 +4,7 @@
 tr.fila-generada > * { background-color: rgba(var(--tblr-primary-rgb), .08); }
 tr.fila-generada > :first-child { box-shadow: inset 4px 0 0 var(--tblr-primary); }
 tr.fila-generada[data-fila-enlace]:hover > * { background-color: rgba(var(--tblr-primary-rgb), .14); }
-/* Contraseña generada con su paquete completo ya impreso (Tesorería, 18/12/2026): amarillo claro, para ver de un
+/* Contraseña generada ya impresa con sus documentos (Tesorería, 18/12/2026): amarillo claro, para ver de un
    vistazo qué falta imprimir */
 tr.fila-impresa > * { background-color: rgba(var(--tblr-yellow-rgb), .14); }
 tr.fila-impresa > :first-child { box-shadow: inset 4px 0 0 var(--tblr-yellow); }
