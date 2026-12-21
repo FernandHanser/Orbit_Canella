@@ -198,6 +198,34 @@ def test_la_emision_usa_el_estado_con_las_correcciones_de_quien_valida():
     assert reglas.tipo_emision(p, estado="LISTA")[0] == "AUTOMATICA"
 
 
+def _propuesta_cuenta_6(llegada="2026-12-21"):
+    p = _propuesta_emision([("42017875", "15 días")], ocs=("42017875",))
+    p["encabezado"].update(cuentas_ocs=[["42017875", ["6"]]], fecha_recepcion=llegada)
+    p["total"], p["lineas"][0]["total"] = 279.29, 279.29
+    return p
+
+
+_MOTIVO_CUENTA_6 = ("La OC 42017875 tiene cuenta contable que empieza con 6 y el correo llegó el 21/12/2026, después "
+                    "del último día de emisión automática del mes (18/12/2026): Tesorería la revisa.")
+
+
+def test_motivo_de_emision_manual_sin_alertas():
+    texto = json.dumps(_propuesta_cuenta_6())
+    assert reglas.motivo_emision_manual("PENDIENTE", texto, None) == _MOTIVO_CUENTA_6
+    assert reglas.motivo_emision_manual("ERROR", texto, None) == _MOTIVO_CUENTA_6
+
+
+def test_sin_motivo_de_emision_manual_cuando_no_hace_falta():
+    assert reglas.motivo_emision_manual("PENDIENTE", json.dumps(_propuesta_cuenta_6("2026-12-18")), None) is None
+    assert reglas.motivo_emision_manual("GENERADA", json.dumps(_propuesta_cuenta_6()), None) is None
+    # Ya se ven en el detalle: las alertas y la condición de pago de contado u 8 días
+    con_alertas = _propuesta_emision([("42017333", "30 dias")], estado="REVISAR")
+    assert reglas.motivo_emision_manual("PENDIENTE", json.dumps(con_alertas), None) is None
+    contado = _propuesta_emision([("42017333", "CONTADO")])
+    assert reglas.motivo_emision_manual("PENDIENTE", json.dumps(contado), None) is None
+    assert reglas.motivo_emision_manual("PENDIENTE", None, None) is None
+
+
 def test_oc_sin_condicion_en_sap_es_manual():
     p = _propuesta_emision([("1", "30 dias")], ocs=("1", "2"))
     assert reglas.tipo_emision(p) == ("MANUAL", "No se encontró en SAP la condición de pago de la OC 2.")
@@ -2694,6 +2722,14 @@ def test_alerta_de_condicion_que_se_crea_con_aceptar(app, opera, validar):
     assert "no se emite sola" not in opera.get(_pendiente(41, propuesta=p30)).get_data(as_text=True)
     generada = _pendiente(42, propuesta=p, estado_contrasena="GENERADA", validacion={"stod": {"contrasena": 1}})
     assert "no se emite sola" not in opera.get(generada).get_data(as_text=True)
+
+
+def test_aviso_de_por_que_no_se_creo_sola(app, opera, validar):
+    html = " ".join(opera.get(_pendiente(40, propuesta=_propuesta_cuenta_6())).get_data(as_text=True).split())
+    assert "Información</span>No se crea sola: " + _MOTIVO_CUENTA_6 + " Se crea con Aceptar." in html
+    generada = _pendiente(41, propuesta=_propuesta_cuenta_6(), estado_contrasena="GENERADA",
+                          validacion={"stod": {"contrasena": 1}})
+    assert "No se crea sola" not in opera.get(generada).get_data(as_text=True)
 
 
 def test_rechazar_empleado_nuevo_rechaza_sus_pendientes(app, entrar_como, validar):

@@ -292,6 +292,9 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    - Una OC puede tener líneas de varias cuentas (Telefacsimil: 1 y 2; placas: 2 y 6). No se parte, como hace
      Tesorería: manda la más estricta. Lo mismo entre las OC de una contraseña.
    - Las propuestas armadas antes de esta regla quedan pendientes hasta que se pulse Recalcular.
+   - Aviso en el detalle (21/12/2026): una pendiente sin alertas que no se creó sola (cuenta 6 después del último
+     día, cuenta 2, factura sin comprobar…) muestra «No se crea sola: <motivo>. Se crea con Aceptar.» como
+     Información. Antes el motivo solo salía al pasar el mouse por «Manual» en la lista y parecía olvidada.
 8. **PDF oficial** con los formatos Crystal de STOD (`.rpt`), mediante dos ejecutables .NET
    propios (`bin/crystal_pdf`).
 9. **Correos al proveedor:** avisos de rechazo y el correo de la contraseña. Están construidos y
