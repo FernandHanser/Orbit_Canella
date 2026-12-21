@@ -90,6 +90,7 @@ def detalle(solicitud_id: int):
         archivos=archivos,
         # CONTADO u 8 días: nunca se emite sola. Se calcula al mostrar, así lo ven también las ya guardadas
         condicion_manual=reglas.condiciones_manuales(propuesta) if s.estado_contrasena in ("PENDIENTE", "ERROR") else [],
+        motivo_manual=reglas.motivo_emision_manual(s.estado_contrasena, s.propuesta, s.validacion),
         volver=reglas.volver_seguro(request.args.get("volver"), inicio_modulo, inicio_modulo))
 
 @bp.route("/control-correos")

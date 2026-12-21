@@ -229,6 +229,22 @@ def tipo_emision_de(propuesta_texto, validacion_texto):
     return tipo_emision(p, estado_actual)
 
 
+# Motivos de emisión manual que el detalle ya muestra por su lado: las alertas y la condición de pago
+_MOTIVOS_YA_VISIBLES = ("Tiene alertas por revisar.", "Condición de pago ")
+
+
+def motivo_emision_manual(estado_contrasena, propuesta_texto, validacion_texto) -> str | None:
+    """Por qué una solicitud pendiente sin alertas no se crea sola (p. ej. una OC con cuenta 6 después del último día
+    de emisión automática), o ``None``. Sin este aviso, una propuesta «Validar» sin alertas parece olvidada por el
+    robot (Tesorería, 21/12/2026)."""
+    if estado_contrasena not in ("PENDIENTE", "ERROR"):
+        return None
+    tipo, motivo = tipo_emision_de(propuesta_texto, validacion_texto)
+    if tipo != "MANUAL" or not motivo or motivo.startswith(_MOTIVOS_YA_VISIBLES):
+        return None
+    return motivo
+
+
 # ---------------------------------------------------------------- lista: rango, orden y conteos
 # Mismo comportamiento que el panel del prototipo (dashboard y _rango_panel en panel_views.py).
 
