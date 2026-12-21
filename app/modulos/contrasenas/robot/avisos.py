@@ -117,6 +117,17 @@ AVISOS = {
                   "Si la factura la emitió otra empresa de su grupo, solicite al comprador que la orden de compra se emita a nombre de esa empresa.",
                   "Envíe la orden de compra y la factura correctas en un solo correo."],
     },
+    "factura_fuera_de_mes": {
+        "titulo": "La factura no es del mes vigente",
+        "motivo": "Solo gestionamos la contraseña de pago de facturas emitidas en el mes en curso, y la(s) factura(s) "
+                  "que envió son de un mes anterior.",
+        # No hay nada que corregir en la factura: el texto común («hasta que se corrija») no aplica
+        "cierre": "No procede la gestión de su contraseña de pago.",
+        "titulo_detalle": "Facturas de un mes anterior:",
+        "columnas": ["Factura", "Fecha de emisión", "Orden de compra"],
+        "pasos": ["Comuníquese con el comprador de Canella que le hizo la orden de compra para saber cómo proceder.",
+                  "No envíe de nuevo esta factura por este medio: no se le generará contraseña de pago."],
+    },
     "ilegible": {
         "titulo": "No pudimos leer sus documentos",
         "motivo": "Uno o más documentos escaneados no se pueden leer (imagen borrosa, inclinada o de baja resolución).",

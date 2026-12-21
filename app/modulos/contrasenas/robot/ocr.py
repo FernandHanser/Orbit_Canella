@@ -909,6 +909,63 @@ def _fel_vigente_por_fecha(texto: str, numeros: list[str]) -> str | None:
     return vigentes[0] if len(vigentes) == 1 else None
 
 
+_MESES_ABREVIADOS = {"ENE": 1, "FEB": 2, "MAR": 3, "ABR": 4, "MAY": 5, "JUN": 6, "JUL": 7, "AGO": 8, "SEP": 9,
+                     "SET": 9, "OCT": 10, "NOV": 11, "DIC": 12}
+# "2026-11-20", "09/11/2026", "3-11-2026", "04.11.2026", "02-NOV-2026", "11/nov/2026", "12 de diciembre de 2026"
+_FECHA_FACTURA = (r'(?:(?P<a1>20[0-9]{2})-(?P<m1>[0-9]{1,2})-(?P<d1>[0-9]{1,2})'
+                  r'|(?P<d2>[0-9]{1,2})[/.-](?P<m2>[0-9]{1,2})[/.-](?P<a2>20[0-9]{2})'
+                  r'|(?P<d3>[0-9]{1,2})[-/. ]\s?(?:DE\s+)?(?P<m3>ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|SET|OCT|NOV|DIC)'
+                  r'[A-Z]*\.?[-/. ]\s?(?:DEL?\s+)?(?P<a3>20[0-9]{2}))(?![0-9])')
+# La «Fecha de emisión del documento origen» de las notas y abonos es de otra factura
+_RE_FECHA_EMISION = re.compile(r'FECHA\s*(?:Y\s*HORA\s*)?(?:DE\s*)?EMISI[OÓ]N(?!\s*(?:DOC|DEL\s*DOC|DE\s*LA\s*MISMA))'
+                               r'\s*[:.]?\s*' + _FECHA_FACTURA, re.IGNORECASE)
+_RE_FECHA_CERTIFICACION = re.compile(r'FECHA\s*(?:Y\s*|/\s*)?(?:HORA\s*)?(?:DE\s*)?CERTIFICACI[OÓ]N\s*[:.]?\s*'
+                                     + _FECHA_FACTURA, re.IGNORECASE)
+# Sello de certificación FEL ("2026-11-03T12:15:09-06:00"), sin etiqueta en muchos certificadores
+_RE_SELLO_FEL = re.compile(r'(?<![0-9])(20[0-9]{2})-([0-9]{2})-([0-9]{2})T[0-9]{2}:[0-9]{2}')
+_RE_FECHA_CON_HORA = re.compile(_FECHA_FACTURA + r'\s+[0-9]{1,2}:[0-9]{2}', re.IGNORECASE)
+
+
+def _fecha_de_coincidencia(m):
+    from datetime import date
+    try:
+        if m.group('a1'):
+            return date(int(m.group('a1')), int(m.group('m1')), int(m.group('d1')))
+        if m.group('a2'):
+            return date(int(m.group('a2')), int(m.group('m2')), int(m.group('d2')))
+        return date(int(m.group('a3')), _MESES_ABREVIADOS[m.group('m3').upper()[:3]], int(m.group('d3')))
+    except (ValueError, KeyError):
+        return None
+
+
+def fecha_emision_factura(texto: str):
+    """Fecha de emisión de la factura (date) o None si no se puede leer. En orden: la etiquetada «Fecha de emisión»,
+    la de certificación (etiquetada o el sello FEL con hora) y una fecha seguida de su hora. De cada fuente se toma la
+    más reciente, y si la emisión no cae en los 5 días antes de la certificación, la más reciente de las dos: con ella
+    se rechaza la factura de un mes anterior, y una mala lectura (el vencimiento, otra factura vieja dentro del PDF,
+    #7201) nunca debe dar una fecha más antigua que la real. La fecha más cercana a la autorización
+    (_fechas_de_autorizaciones) no sirve aquí: en muchas facturas es la de vencimiento."""
+    from datetime import date
+    texto = texto or ''
+
+    def mas_reciente(fechas):
+        fechas = [f for f in fechas if f]
+        return max(fechas) if fechas else None
+
+    sellos = []
+    for a, m, d in _RE_SELLO_FEL.findall(texto):
+        try:
+            sellos.append(date(int(a), int(m), int(d)))
+        except ValueError:
+            continue
+    emision = mas_reciente(_fecha_de_coincidencia(m) for m in _RE_FECHA_EMISION.finditer(texto))
+    certificacion = mas_reciente(_fecha_de_coincidencia(m) for m in _RE_FECHA_CERTIFICACION.finditer(texto)) \
+        or mas_reciente(sellos)
+    if emision and certificacion and not 0 <= (certificacion - emision).days <= 5:
+        return max(emision, certificacion)
+    return emision or certificacion or mas_reciente(_fecha_de_coincidencia(m) for m in _RE_FECHA_CON_HORA.finditer(texto))
+
+
 def _numeros_de_autorizacion(texto: str) -> list[str]:
     """Todos los números de factura que dan las autorizaciones FEL de la página y que están escritos en ella, en
     orden y sin repetir (ver _numero_de_autorizacion)."""
@@ -2065,6 +2122,9 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
                 previa["numero_autorizacion"] = None
             if _numero_verificado_fel(texto_fac, ref):
                 previa["numero_verificado"] = True
+            if not previa.get("fecha_emision"):
+                fecha = fecha_emision_factura(texto_fac)
+                previa["fecha_emision"] = fecha.isoformat() if fecha else None
             continue
 
         # Registrar factura válida
@@ -2079,6 +2139,9 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
             # Solo en memoria: con él se busca el nombre del proveedor de STOD si el NIT del emisor no se leyó
             "texto": texto_fac
         }
+        # Solo se tramitan facturas del mes en que llega el correo (Tesorería, 21/12/2026): ver _conciliar_por_oc
+        fecha = fecha_emision_factura(texto_fac)
+        entrada["factura"]["fecha_emision"] = fecha.isoformat() if fecha else None
         entrada["factura"]["serie"], confiable = _leer_serie_dte(texto_fac, ref)
         # Serie con formato inválido o que no coincide con el Número de Autorización: la validación la alerta
         entrada["factura"]["serie_dudosa"] = not confiable

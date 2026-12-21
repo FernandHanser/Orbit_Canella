@@ -164,6 +164,17 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      al número de factura y justo después de la etiqueta suelta «CERTIFICADOR:», y se tomaba como el del
      certificador. Ahora, si entre «Certificador» y el NIT está el título «Factura Electrónica», es el del emisor
      (revisado en 1,019 facturas aceptadas y 799 hojas del caché del OCR: ningún resultado cambia).
+   - **Factura fuera de mes (21/12/2026, Tesorería).** Solo se tramitan facturas emitidas en el mes en que llega el
+     correo (hora de Guatemala), sea cual sea la cuenta contable de la OC (1, 2, 5 o 6). La OC con una factura de un
+     mes anterior se rechaza «Factura fuera de mes» y se avisa al proveedor (aviso `factura_fuera_de_mes`, que debe
+     estar en `CONTRASENAS_AVISOS_PROVEEDOR`): «no procede la gestión de su contraseña de pago». La fecha es la
+     etiquetada «Fecha de emisión»; si no está, la de certificación (etiquetada o el sello FEL «2026-11-03T12:15»), y
+     si tampoco, una fecha seguida de su hora. No se usa la fecha más cercana a la autorización: en muchas facturas es
+     el vencimiento. Si la emisión no cae en los 5 días antes de la certificación, o hay varias fechas, se toma la más
+     reciente, para que una mala lectura nunca rechace una factura del mes. Si no se lee ninguna fecha (el 4 % de los
+     PDF digitales y cerca del 40 % de los escaneos), no se rechaza: la propuesta lleva la alerta «Revisar» y la
+     contraseña no se crea sola. Si la OC ya tiene contraseña por su total, queda como DUPLICADO. En las 1,019 facturas
+     aceptadas de oct-dic 2026, 36 eran de un mes anterior al del trámite y hoy se habrían rechazado.
    - **Liquidación de la gestora de placas (21/12/2026).** Las gestoras de placas (Zamara Rodas y Osberto Salazar,
      «Placascanella») cobran con una sola OC sus honorarios, que facturan («Factura presentada por gestora en su
      Liquidación»), y lo que pagaron por Canella sin factura propia: el impuesto de circulación (cuenta 21020210,

@@ -263,6 +263,10 @@ def armar_contrasena_propuesta(registro, metadata, datos_comprobante, stod, line
             leido = f" (se leyó '{f['nit_emisor_leido']}')" if f.get("nit_emisor_leido") else ""
             alerta("revisar", f"No se pudo confirmar que la factura {f.get('referencia')} sea del NIT {nit}{leido}; "
                               "verifique el emisor en el documento.", "nit", f.get("referencia"))
+        if "fecha_emision" in f and not f["fecha_emision"]:
+            # Solo se tramitan facturas del mes vigente; sin la fecha el robot no pudo comprobarlo y no la crea solo
+            alerta("revisar", f"No se pudo leer la fecha de emisión de la factura {f.get('referencia')}; confirme que "
+                              "sea del mes vigente.", "fecha_emision", f.get("referencia"))
         for d in f.get("fel_descartadas") or []:
             # #7201: el PDF traía otra factura (una vieja escondida en su texto); se descartó con una razón clara
             cuando = f" del {'/'.join(reversed(d['fecha'].split('-')))}" if d.get("fecha") else ""

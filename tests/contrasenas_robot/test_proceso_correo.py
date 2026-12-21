@@ -959,6 +959,82 @@ class TestOcEnCero:
         assert "total cero" in aviso["asunto"] and "26013792" in aviso["html"] and "26013791" not in aviso["html"]
 
 
+class TestFacturaFueraDeMes:
+    """Tesorería, 21/12/2026: solo se tramitan facturas emitidas en el mes en que llega el correo, sea cual sea la cuenta
+    contable de la OC; la de un mes anterior se rechaza y se avisa al proveedor."""
+    METADATA = {"NIT": "3037029-9", "OrdenCompra": "1", "FacturaReferencia": "F1", "Empresa": "CANELLA",
+                "Autorizador": "GERENTE", "OCTotales": {"1": 100.0}}
+    FACTURA = {"referencia": "F1", "total": "100.00", "orden_compra": "1", "nit_emisor": "COINCIDE"}
+
+    def conciliar(self, fecha_correo, fecha_emision):
+        md = dict(self.METADATA, FechaCorreo=fecha_correo)
+        return es._conciliar_por_oc(md, [dict(self.FACTURA, fecha_emision=fecha_emision)], "PROV", "Q", simular=True)["1"]
+
+    def evaluar(self, stod, llegada_utc, fecha_emision):
+        return es._evaluar_registros(dict(self.METADATA), [dict(self.FACTURA, fecha_emision=fecha_emision)], stod,
+                                     llegada_utc)
+
+    def test_factura_de_un_mes_anterior_se_rechaza(self, bd):
+        salida = self.conciliar("2026-12-21", "2026-11-30")
+        assert salida["resultado"].estado == "FACTURA_FUERA_DE_MES"
+        assert "F1 (emitida el 30/11/2026)" in salida["resultado"].mensaje_alerta
+        assert "diciembre de 2026" in salida["resultado"].mensaje_alerta
+
+    @pytest.mark.parametrize("fecha_correo, fecha_emision", [("2026-12-21", "2026-12-01"), ("2027-01-04", "2027-01-02")])
+    def test_factura_del_mes_sigue(self, bd, fecha_correo, fecha_emision):
+        assert self.conciliar(fecha_correo, fecha_emision)["resultado"].estado == "COMPLETO_ACEPTADO"
+
+    def test_en_enero_la_factura_de_diciembre_se_rechaza(self, bd):
+        assert self.conciliar("2027-01-04", "2026-12-31")["resultado"].estado == "FACTURA_FUERA_DE_MES"
+
+    def test_sin_fecha_legible_no_se_rechaza(self, bd):
+        assert self.conciliar("2026-12-21", None)["resultado"].estado == "COMPLETO_ACEPTADO"
+
+    def test_se_rechaza_y_se_avisa_al_proveedor(self, bd, stod_falso, app):
+        from app.modulos.contrasenas.robot.avisos import aviso_proveedor
+        [r] = self.evaluar(stod_falso(), datetime(2026, 12, 21, 16, 0), "2026-11-20")
+        assert r["estado"] == "Rechazada" and r["estado_final"] == "FACTURA_FUERA_DE_MES"
+        assert r["tipo_notificacion"] == "RECHAZADA" and r["missing_str"].startswith("FACTURA FUERA DE MES: F1")
+        avisos = es._avisos_del_registro(r, r["por_oc"], r["metadata"])
+        assert avisos == [("factura_fuera_de_mes", [["F1", "20/11/2026", "1"]])]
+        with app.app_context():
+            aviso = aviso_proveedor("factura_fuera_de_mes", "Contraseña", "21/12/2026 10:00", avisos[0][1])
+        assert "no es del mes vigente" in aviso["asunto"] and "20/11/2026" in aviso["html"]
+        assert "No procede la gestión de su contraseña de pago" in aviso["html"]
+        assert "hasta que se corrija" not in aviso["html"]
+
+    def test_el_mes_es_el_de_la_llegada_en_guatemala(self, bd, stod_falso):
+        # 1/12 00:30 UTC es 30/11 18:30 en Guatemala: la factura del 30/11 es del mes del correo
+        [r] = self.evaluar(stod_falso(), datetime(2026, 12, 1, 0, 30), "2026-11-30")
+        assert r["estado"] == "Aceptada"
+
+    def test_en_un_grupo_rechaza_la_contrasena(self):
+        from types import SimpleNamespace as N
+        fuera = N(estado="FACTURA_FUERA_DE_MES", mensaje_alerta="La(s) factura(s) F1 ...",
+                  detalle_interno="FACTURA FUERA DE MES: F1 (emitida el 20/11/2026)", facturas_duplicadas=[])
+        bien = N(estado="COMPLETO_ACEPTADO", monto_acumulado=50, monto_pendiente=0, mensaje_alerta="",
+                 facturas_duplicadas=[], detalle_interno="")
+        por_oc = {"1": {"resultado": fuera, "facturas": [{"referencia": "F1"}], "total": 100.0},
+                  "2": {"resultado": bien, "facturas": [{"referencia": "F2"}], "total": 50.0}}
+        r = es._armar_registro_grupo(["1", "2"], por_oc, "Q")
+        assert r["estado"] == "Rechazada" and r["estado_final"] == "FACTURA_FUERA_DE_MES"
+        assert r["tipo_notificacion"] == "RECHAZADA" and "OC 1: FACTURA FUERA DE MES" in r["missing_str"]
+
+    @pytest.mark.parametrize("factura, alerta", [({"fecha_emision": None}, True), ({"fecha_emision": "2026-12-03"}, False),
+                                                 ({}, False)])
+    def test_sin_fecha_legible_la_propuesta_pide_revisarla(self, bd, stod_falso, factura, alerta):
+        from app.modulos.contrasenas.robot.propuesta import armar_contrasena_propuesta
+        registro = {"estado": "Aceptada", "ocs": ["1"], "autorizador": "JUAN PEREZ - COMPRAS",
+                    "facturas": [dict(self.FACTURA, **factura)]}
+        datos = {"nit": "3037029-9", "nombre": "DISTRIBUIDORA EJEMPLO, S.A.", "codigo_proveedor": "P000123",
+                 "forma_pago": "BI-TRANSF-GTQ", "fecha_cheque": "2026-12-11"}
+        propuesta = armar_contrasena_propuesta(registro, {"Empresa": "CANELLA"}, datos, stod_falso())
+        alertas = [a for a in propuesta["alertas"] if a["tipo"] == "fecha_emision"]
+        assert bool(alertas) is alerta
+        if alerta:
+            assert alertas[0]["nivel"] == "revisar" and alertas[0]["referencia"] == "F1"
+
+
 class TestFacturaSinSuOc:
     """#7723 (Compro, 16/12/2026): la OC de una factura venía escaneada de cabeza y no se leyó; la factura cayó en
     otra OC del correo (vínculo «global»), que salió con sobremonto y tumbó las 8 OC, aunque todas cuadraban.
