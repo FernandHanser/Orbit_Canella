@@ -11,6 +11,7 @@ import re
 from collections.abc import Callable, Iterable
 from typing import Any, Protocol
 
+from . import reglas
 from .configuracion import ConfiguracionStod
 
 # SQL Server admite hasta 2,100 parámetros por consulta: un rango largo puede traer más contraseñas.
@@ -219,8 +220,8 @@ class ConsultasRobot:
 
     def datos_ocs_sap(self, ocs, id_empresa: int) -> dict[str, dict]:
         """Datos de las OC en SAP: quién la hizo, total, moneda, condición de pago, proveedor (NIT = OCRD.AddID, el
-        campo con que CPRO_ValidarProveedor busca al proveedor) y el monto por centro de beneficio. Las que no están
-        en SAP no aparecen."""
+        campo con que CPRO_ValidarProveedor busca al proveedor), el monto por centro de beneficio y los gastos de una
+        liquidación sin factura (``gastos_sin_factura``, si los hay). Las que no están en SAP no aparecen."""
         ocs = sorted({int(oc) for oc in ocs if re.fullmatch(r"[0-9]{1,9}", str(oc or ""))})
         sap = self._sap_empresa(id_empresa) if ocs else None
         if not sap:
@@ -265,6 +266,20 @@ class ConsultasRobot:
                     f"GROUP BY O.DocNum, {cuenta}", bloque):
                 if str(f["DocNum"]) in datos:
                     datos[str(f["DocNum"])]["cuentas"][str(f["Cuenta"] or "").strip()] = float(f["Monto"] or 0)
+            # Gastos de la liquidación de la gestora de placas (reglas.CUENTAS_GASTOS_DE_LIQUIDACION), con impuesto y
+            # en la moneda de la OC, como su total
+            formato = "ISNULL(NULLIF(A.FormatCode, ''), L.AcctCode)"
+            de_liquidacion = " OR ".join(f"{formato} LIKE '{c}%'" for c in reglas.CUENTAS_GASTOS_DE_LIQUIDACION)
+            for f in self._consultar(
+                    f"SELECT O.DocNum, SUM(L.GTotal) AS GastosLocal, SUM(L.GTotalFC) AS GastosExtranjera "
+                    f"FROM {sap}.POR1 L WITH (NOLOCK) JOIN {sap}.OPOR O WITH (NOLOCK) ON O.DocEntry = L.DocEntry "
+                    f"LEFT JOIN {sap}.OACT A WITH (NOLOCK) ON A.AcctCode = L.AcctCode "
+                    f"WHERE O.CANCELED = 'N' AND O.DocNum IN ({','.join('?' * len(bloque))}) AND ({de_liquidacion}) "
+                    f"GROUP BY O.DocNum", bloque):
+                d = datos.get(str(f["DocNum"]))
+                if d:
+                    local = d["moneda"].upper() in ("GTQ", "QTZ", "Q", "") or not f["GastosExtranjera"]
+                    d["gastos_sin_factura"] = round(float((f["GastosLocal"] if local else f["GastosExtranjera"]) or 0), 2)
         return datos
 
     def estado_ocs_sap(self, ocs, id_empresa: int) -> dict[str, dict]:

@@ -456,24 +456,29 @@ def _rechazar_si_ya_pagada(registro, por_oc, metadata, stod_db, simbolo):
                 missing_str=f"OC PAGADA: {detalle} ya pagada(s) en SAP; no requiere contraseña."[:255], pagos_oc=pagos_oc)
 
 
-def _ocs_con_contrasena(por_oc, metadata, stod_db):
-    """OC del correo que ya tienen contraseña: {oc: motivo}. Todas sus facturas ya las registró el robot (DUPLICADO
-    en el backlog) o ya están en una contraseña vigente de STOD del mismo proveedor (p. ej. hecha a mano en
-    Tesorería). Solo SELECT en STOD; si no responde, solo cuenta el backlog."""
+def _ocs_con_contrasena(por_oc, metadata, stod_db, llegada=None):
+    """OC del correo que ya tienen contraseña: ({oc: motivo}, {oc: contraseñas}). Todas sus facturas ya las registró
+    el robot (DUPLICADO en el backlog) o ya están en una contraseña vigente de STOD del mismo proveedor (p. ej. hecha
+    a mano en Tesorería). El segundo diccionario son las de STOD cuyas contraseñas se crearon todas después de
+    ``llegada`` (hora UTC del correo): Tesorería las hizo con este mismo correo mientras esperaba al robot. Solo
+    SELECT en STOD; si no responde, solo cuenta el backlog."""
     ya = {oc: f"{', '.join(d['resultado'].facturas_duplicadas)} ya ingresada(s) previamente"
           for oc, d in por_oc.items() if d["resultado"].estado == "DUPLICADO"}
     refs = {f["referencia"] for oc, d in por_oc.items() if oc not in ya for f in d["facturas"] if f.get("referencia")}
     if not refs:
-        return ya
+        return ya, {}
     try:
         filas = stod_db.contrasenas_de_facturas(sorted(refs))
     except Exception as e:
         log.warning(f"No se pudieron consultar en STOD las contraseñas de las facturas: {e}")
-        return ya
+        return ya, {}
 
     def solo_nit(nit):
         return re.sub(r"[^0-9K]", "", str(nit or "").upper())
+    # STOD guarda la fecha en hora de Guatemala
+    llegada_local = llegada - timedelta(hours=6) if llegada else None
     en_stod = {}   # {referencia: "SERIE-NUMERO"} de las contraseñas vigentes del mismo proveedor
+    antes = set()  # referencias con alguna contraseña de antes de que llegara el correo (o sin fecha)
     for fila in filas:
         if solo_nit(fila.get("Proveedor")) != solo_nit(metadata.get("NIT")):
             continue
@@ -481,13 +486,19 @@ def _ocs_con_contrasena(por_oc, metadata, stod_db):
         for ref in refs:
             if ref_stod == ref or ref_stod.endswith("-" + ref):
                 en_stod[ref] = f"{fila['Serie']}-{fila['Numero']}" if fila.get("Serie") else f"ID {fila['Contrasena']}"
+                if not (llegada_local and fila.get("Fecha") and fila["Fecha"] >= llegada_local):
+                    antes.add(ref)
+    creadas_despues = {}
     for oc, d in por_oc.items():
         propias = [f["referencia"] for f in d["facturas"] if f.get("referencia")]
         if oc not in ya and propias and all(r in en_stod for r in propias):
-            ya[oc] = f"{', '.join(propias)} ya en la contraseña {', '.join(sorted({en_stod[r] for r in propias}))} de STOD"
+            contrasenas = sorted({en_stod[r] for r in propias})
+            ya[oc] = f"{', '.join(propias)} ya en la contraseña {', '.join(contrasenas)} de STOD"
+            if not any(r in antes for r in propias):
+                creadas_despues[oc] = contrasenas
     if ya:
         log.info(f"  OC que ya tienen contraseña: {ya}")
-    return ya
+    return ya, creadas_despues
 
 
 def _ocs_con_numero_de_otro_proveedor(por_oc, metadata, stod_db, omitir=()):
@@ -542,6 +553,17 @@ def _marcar_numero_de_otro_proveedor(por_oc, repetidas):
         for f in por_oc[oc]["facturas"]:
             if f.get("referencia") in cambio:
                 f["referencia_stod"], f["repetida_en"] = cambio[f["referencia"]]
+
+
+def _creada_mientras_esperaba(registro, contrasenas):
+    """Todas las OC del registro tienen ya una contraseña que Tesorería creó a mano en STOD después de que llegó el
+    correo: no es un duplicado ni un rechazo, es este mismo trámite hecho a mano mientras el robot estaba detenido
+    (rechazadas N.º 76 a 81 y 85 del 18/12/2026). Queda como «Creada en STOD», que no se ve en el panel, sin aviso al
+    proveedor ni otra contraseña."""
+    return dict(registro, estado="Aceptada", estado_final=reglas.CREADA_EN_STOD, tipo_notificacion=None,
+                mensaje_notificacion=None, duplicadas=[], creada_en_stod=contrasenas,
+                missing_str=(f"CREADA EN STOD: la contraseña {', '.join(contrasenas)} se creó a mano en STOD después de "
+                             "que llegó el correo; no se genera otra.")[:255])
 
 
 def _anotar_ya_con_contrasena(registro, omitidas, ya_con_contrasena, por_oc):
@@ -1027,7 +1049,8 @@ def _procesar_un_correo(msg, buzon, stod, emitir=None) -> bool:
         except Exception as e:
             r["propuesta"] = None
             log.error(f"No se pudo armar la contraseña propuesta de {r['etiqueta']}: {e}")
-        r["estado_contrasena"] = "PENDIENTE" if r["estado"] == "Aceptada" and r["propuesta"] else None
+        r["estado_contrasena"] = (reglas.CREADA_EN_STOD if r.get("creada_en_stod") else
+                                  "PENDIENTE" if r["estado"] == "Aceptada" and r["propuesta"] else None)
 
     # --- Solicitudes (una por contraseña), después de mover los documentos. Se confirman junto con las facturas
     # registradas por el conciliador al terminar la corrida.
@@ -1050,6 +1073,9 @@ def _procesar_un_correo(msg, buzon, stod, emitir=None) -> bool:
             carpeta=r["ruta"],
             propuesta=json.dumps(r["propuesta"], ensure_ascii=False, default=str) if r.get("propuesta") else None,
             estado_contrasena=r.get("estado_contrasena"),
+            validacion=json.dumps({"creada_en_stod": {"contrasenas": r["creada_en_stod"],
+                                                      "detectada": _ahora_utc().isoformat()}})
+            if r.get("creada_en_stod") else None,
             creado_en=_ahora_local(),
         )
         db.session.add(r["log"])
@@ -1214,7 +1240,7 @@ def _evaluar_registros(metadata, facturas_individuales, stod_db, fecha_correo):
         metadata["EnStodPorOC"] = _en_stod_por_oc(metadata, facturas_individuales, stod_db)
         # 1. Evaluar cada OC SIN grabar nada, para decidir el estado de cada contraseña completa
         por_oc =_conciliar_por_oc(metadata, facturas_individuales, nombre_proveedor, simbolo, simular=True)
-        ya_con_contrasena = _ocs_con_contrasena(por_oc, metadata, stod_db)
+        ya_con_contrasena, creadas_despues = _ocs_con_contrasena(por_oc, metadata, stod_db, fecha_correo)
         repetidas = _ocs_con_numero_de_otro_proveedor(por_oc, metadata, stod_db, omitir=ya_con_contrasena)
         _marcar_numero_de_otro_proveedor(por_oc, repetidas)
         grupos = []
@@ -1228,6 +1254,10 @@ def _evaluar_registros(metadata, facturas_individuales, stod_db, fecha_correo):
             if omitidas and len(omitidas) < len(ocs):
                 ocs = [oc for oc in ocs if oc not in omitidas]
             registro = _armar_registro_grupo(ocs, por_oc, simbolo)
+            if omitidas == ocs and all(oc in creadas_despues for oc in ocs):
+                registro = _creada_mientras_esperaba(registro, sorted({c for oc in ocs for c in creadas_despues[oc]}))
+                registros.append(registro)
+                continue
             if omitidas:
                 registro = _anotar_ya_con_contrasena(registro, omitidas, ya_con_contrasena, por_oc)
             if registro["estado"] != "Rechazada":
@@ -1384,11 +1414,12 @@ def _vincular_con_totales_de_sap(metadata):
 
 def _confirmar_totales_con_letras(metadata, datos) -> list:
     """Factura escaneada cuyo total en números no se pudo leer: si su total en letras, aun con palabras destrozadas,
-    da exactamente lo que le falta a su OC según SAP, se usa ese monto. Solo se confirma el monto de SAP, nunca se
+    da exactamente lo que le falta a su OC según SAP, se usa ese monto; también si su fila de totales lo trae con el
+    punto decimal leído como espacio (ocr.total_sin_punto_confirma). Solo se confirma el monto de SAP, nunca se
     deduce: al leer los documentos el total de la OC escaneada también puede estar mal (Globustek, rechazada N.º 71
     del 18/12/2026: «SEISC/E/VIOS» y la OC leída Q3.65; se tomó una línea de Q2,761.00 por total y se rechazó la OC
     de Q3,651.00 por faltante). Devuelve las referencias corregidas."""
-    from .ocr import total_en_letras_confirma
+    from .ocr import total_en_letras_confirma, total_sin_punto_confirma
     facturas = metadata.get("FacturasIndividuales") or []
     confirmadas = []
     for oc, d in datos.items():
@@ -1398,14 +1429,64 @@ def _confirmar_totales_con_letras(metadata, datos) -> list:
             continue
         for fac in de_la_oc:
             falta = round(total_sap - sum(_monto_factura(f.get("total")) for f in de_la_oc if f is not fac), 2)
-            if falta > 0 and abs(falta - _monto_factura(fac.get("total"))) > 0.05 \
-                    and total_en_letras_confirma(fac.get("texto"), falta):
-                log.info(f"Factura {fac.get('referencia')}: total Q{falta:,.2f}, confirmado por su total en letras y el "
+            if falta <= 0 or abs(falta - _monto_factura(fac.get("total"))) <= 0.05:
+                continue
+            como = ("su total en letras" if total_en_letras_confirma(fac.get("texto"), falta) else
+                    "su fila de totales sin el punto decimal" if total_sin_punto_confirma(fac.get("texto"), falta)
+                    else None)
+            if como:
+                log.info(f"Factura {fac.get('referencia')}: total Q{falta:,.2f}, confirmado por {como} y el "
                          f"de la OC {oc} en SAP (en números se leyó Q{fac.get('total')})")
                 fac["total"] = f"{falta:,.2f}"
                 confirmadas.append(fac.get("referencia"))
                 break
     return confirmadas
+
+
+def _sumar_gastos_de_liquidacion(metadata, datos) -> list:
+    """Liquidación de la gestora de placas: la OC trae sus honorarios, que factura («Factura presentada por gestora en
+    su Liquidación»), y los gastos que pagó por Canella sin factura propia, el impuesto de circulación (cobros por
+    cuenta ajena) y otros gastos no deducibles. Tesorería graba la factura por el total de la OC (70 de las 74
+    contraseñas de gestoras de 2026) y SAP la registra igual; el robot la rechazaba por faltante (N.º 86 y 88 a 92 del
+    18/12/2026). Con las líneas de la OC en SAP, a la única factura de la OC que da exacto lo facturable (total menos
+    esos gastos) se le suman los gastos. Una factura que no nombra su OC pasa antes a la OC cuyo facturable iguala
+    (N.º 86: tres OC y sus tres facturas cayeron en la primera). Devuelve ``[(factura, gastos sumados)]``."""
+    facturas = metadata.get("FacturasIndividuales") or []
+    totales = metadata.get("OCTotales") or {}
+    gastos = {oc: round(float(d.get("gastos_sin_factura") or 0), 2) for oc, d in datos.items()
+              if oc in totales and float(d.get("gastos_sin_factura") or 0) > 0}
+    facturable = {oc: round(float(totales[oc] or 0) - g, 2) for oc, g in gastos.items()}
+    facturable = {oc: v for oc, v in facturable.items() if v > 0}
+    if not facturable:
+        return []
+
+    def suma(oc):
+        return round(sum(_monto_factura(f.get("total")) for f in facturas if str(f.get("orden_compra")) == oc), 2)
+    for fac in facturas:
+        if fac.get("vinculo") not in ("global", "monto"):
+            continue
+        actual = str(fac.get("orden_compra"))
+        if abs(suma(actual) - float(totales.get(actual) or 0)) <= 0.05 or (
+                actual in facturable and abs(suma(actual) - facturable[actual]) <= 0.05):
+            continue
+        destino = [oc for oc, v in facturable.items() if abs(v - _monto_factura(fac.get("total"))) <= 0.05]
+        if len(destino) == 1 and destino[0] != actual:
+            log.info(f"Factura {fac.get('referencia')}: pasa de la OC {actual} a la {destino[0]}, cuyos honorarios "
+                     f"facturables según SAP dan su monto")
+            fac["orden_compra"], fac["vinculo"] = destino[0], "monto"
+            _mover_hojas_de_factura(metadata.get("PaginasPorOC") or {}, fac.get("referencia"), actual, destino[0])
+    sumadas = []
+    for oc, v in facturable.items():
+        propias = [f for f in facturas if str(f.get("orden_compra")) == oc]
+        if len(propias) != 1 or abs(_monto_factura(propias[0].get("total")) - v) > 0.05:
+            continue
+        fac = propias[0]
+        fac["total_factura"], fac["gastos_liquidacion"] = fac.get("total"), gastos[oc]
+        fac["total"] = f"{float(totales[oc]):,.2f}"
+        log.info(f"Factura {fac.get('referencia')}: se suman Q{gastos[oc]:,.2f} de gastos de la liquidación sin factura "
+                 f"(OC {oc} queda en Q{fac['total']})")
+        sumadas.append((fac, gastos[oc]))
+    return sumadas
 
 
 def _apartar_facturas_sin_su_oc(metadata, facturas):
@@ -1523,6 +1604,7 @@ def _completar_con_sap(metadata, stod_db):
     confirmadas = _confirmar_totales_con_letras(metadata, datos)
     if total_corregido or confirmadas:
         _vincular_con_totales_de_sap(metadata)
+    _sumar_gastos_de_liquidacion(metadata, datos)
     faltantes = ocs - set(datos)
     if faltantes:
         log.info(f"OC no encontradas en SAP (se usa el OCR): {', '.join(sorted(faltantes))}")

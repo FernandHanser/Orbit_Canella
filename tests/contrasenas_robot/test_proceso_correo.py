@@ -6,6 +6,7 @@ import pytest
 
 from dataclasses import replace
 
+from app.modulos.contrasenas import reglas
 from app.modulos.contrasenas.models import FacturaAcumulada as FacturaBacklog
 from app.modulos.contrasenas.models import ProveedorTercero, Solicitud
 from app.modulos.contrasenas.robot import avisos
@@ -544,6 +545,51 @@ class TestOcsYaConContrasena:
                 raise ConnectionError("STOD no responde")
         [r] = self.evaluar(StodCaido())
         assert r["estado"] == "Aceptada" and r["ocs"] == ["1", "2"]
+
+
+class TestContrasenaCreadaMientrasEsperaba:
+    """Rechazadas N.º 76 a 81 y 85 del 18/12/2026: el robot estuvo detenido y Tesorería creó a mano en STOD las
+    contraseñas de esos correos (A-96768 a A-96776); al procesarlos después, el robot los rechazó como duplicados."""
+    METADATA = {"NIT": "7530358-2", "OrdenCompra": "1", "FacturaReferencia": "F1 / F2", "Empresa": "CANELLA",
+                "Autorizador": "GERENTE", "OCTotales": {"1": 100.0, "2": 50.0}}
+    FACTURAS = [{"referencia": "F1", "total": "100.00", "orden_compra": "1", "nit_emisor": "COINCIDE"},
+                {"referencia": "F2", "total": "50.00", "orden_compra": "2", "nit_emisor": "COINCIDE"}]
+    LLEGADA_UTC = datetime(2026, 12, 18, 20, 48)    # 14:48 en Guatemala
+
+    def en_stod(self, ref, hora_local, numero=96774):
+        return {"Contrasena": 9, "Serie": "A", "Numero": numero, "Proveedor": "7530358-2", "Referencia": ref,
+                "Fecha": datetime(2026, 12, 18, *hora_local)}
+
+    def evaluar(self, stod):
+        return es._evaluar_registros(dict(self.METADATA), [dict(f) for f in self.FACTURAS], stod, self.LLEGADA_UTC)
+
+    def test_creada_despues_de_que_llego_el_correo_no_es_un_duplicado(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(duplicados=[self.en_stod("F1", (15, 41)), self.en_stod("F2", (15, 41))]))
+        assert r["estado"] == "Aceptada" and r["estado_final"] == reglas.CREADA_EN_STOD
+        assert r["creada_en_stod"] == ["A-96774"] and r["tipo_notificacion"] is None
+        assert "A-96774" in r["missing_str"] and not r["duplicadas"]
+
+    def test_creada_antes_es_un_reenvio_y_sigue_siendo_duplicado(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(duplicados=[self.en_stod("F1", (14, 30)), self.en_stod("F2", (14, 30))]))
+        assert r["estado"] == "Rechazada" and r["estado_final"] == "DUPLICADO"
+
+    def test_si_alguna_ya_estaba_antes_sigue_siendo_duplicado(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(duplicados=[self.en_stod("F1", (15, 41)), self.en_stod("F2", (9, 0), 96700)]))
+        assert r["estado"] == "Rechazada" and r["estado_final"] == "DUPLICADO"
+
+    def test_sin_fecha_de_stod_sigue_siendo_duplicado(self, bd, stod_falso):
+        sin_fecha = [dict(self.en_stod(ref, (15, 41)), Fecha=None) for ref in ("F1", "F2")]
+        [r] = self.evaluar(stod_falso(duplicados=sin_fecha))
+        assert r["estado_final"] == "DUPLICADO"
+
+    def test_si_solo_una_oc_la_tiene_la_otra_sigue_su_tramite(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(duplicados=[self.en_stod("F1", (15, 41))]))
+        assert r["estado"] == "Aceptada" and r["ocs"] == ["2"] and r["estado_final"] == "COMPLETO_ACEPTADO"
+
+    def test_no_la_registra_en_el_backlog(self, bd, stod_falso):
+        # Su contraseña está en STOD: un reenvío se reconoce allí, con los montos que grabó Tesorería
+        self.evaluar(stod_falso(duplicados=[self.en_stod("F1", (15, 41)), self.en_stod("F2", (15, 41))]))
+        assert FacturaBacklog.query.count() == 0
 
 
 class TestNumeroDeFacturaDeOtroProveedor:
@@ -1121,3 +1167,84 @@ class TestTotalEnLetrasConfirmadoPorSap:
                             "texto": "TOTAL EN LETRAS: TRES MIL QUETZALES CON 00/100"})
         es._confirmar_totales_con_letras(m, {"44022792": {"total": 3651.0}})
         assert [f["total"] for f in m["FacturasIndividuales"]] == ["651.00", "3,000.00"]
+
+
+class TestLiquidacionDeGestora:
+    """Rechazadas N.º 86 y 88 a 92 del 18/12/2026: la gestora de placas factura sus honorarios y cobra con la misma OC
+    el impuesto de circulación y otros gastos que pagó por Canella, sin factura. Tesorería graba la factura por el
+    total de la OC."""
+    # OC 44023175: honorarios 12,096.00 + no deducibles 4,734.55 + impuesto de circulación 6,117.59
+    def _metadata(self, *facturas, totales=None):
+        return {"FacturasIndividuales": [dict(f) for f in facturas],
+                "OCTotales": totales or {"44023175": 22948.14}, "PaginasPorOC": {}}
+
+    def _factura(self, ref="1883652243", total="12,096.00", oc="44023175", vinculo="documento"):
+        return {"referencia": ref, "total": total, "orden_compra": oc, "vinculo": vinculo}
+
+    def test_a_la_factura_de_honorarios_se_le_suman_los_gastos_sin_factura(self):
+        m = self._metadata(self._factura())
+        [(fac, gastos)] = es._sumar_gastos_de_liquidacion(m, {"44023175": {"total": 22948.14, "gastos_sin_factura": 10852.14}})
+        assert gastos == 10852.14 and fac["total"] == "22,948.14" and fac["total_factura"] == "12,096.00"
+
+    def test_si_la_factura_no_da_lo_facturable_no_se_toca(self):
+        m = self._metadata(self._factura(total="12,000.00"))
+        assert es._sumar_gastos_de_liquidacion(m, {"44023175": {"total": 22948.14, "gastos_sin_factura": 10852.14}}) == []
+        assert m["FacturasIndividuales"][0]["total"] == "12,000.00"
+
+    def test_con_dos_facturas_en_la_oc_no_se_adivina(self):
+        m = self._metadata(self._factura(total="6,048.00"), self._factura(ref="2", total="6,048.00"))
+        assert es._sumar_gastos_de_liquidacion(m, {"44023175": {"total": 22948.14, "gastos_sin_factura": 10852.14}}) == []
+
+    def test_oc_sin_gastos_de_liquidacion_no_cambia(self):
+        m = self._metadata(self._factura())
+        assert es._sumar_gastos_de_liquidacion(m, {"44023175": {"total": 22948.14}}) == []
+
+    def test_cada_factura_que_no_nombra_su_oc_va_a_la_de_sus_honorarios(self):
+        """N.º 86: tres OC de la gestora y sus tres facturas, todas en la primera OC del correo."""
+        totales = {"44023164": 55802.50, "44023172": 40778.61, "44023175": 22948.14}
+        datos = {"44023164": {"gastos_sin_factura": 33850.50}, "44023172": {"gastos_sin_factura": 23530.61},
+                 "44023175": {"gastos_sin_factura": 10852.14}}
+        m = self._metadata(self._factura("1883652243", "12,096.00", "44023164", "global"),
+                           self._factura("2919386605", "17,248.00", "44023164", "global"),
+                           self._factura("3133883966", "21,952.00", "44023164", "global"), totales=totales)
+        assert len(es._sumar_gastos_de_liquidacion(m, datos)) == 3
+        assert {f["referencia"]: (f["orden_compra"], f["total"]) for f in m["FacturasIndividuales"]} == {
+            "1883652243": ("44023175", "22,948.14"), "2919386605": ("44023172", "40,778.61"),
+            "3133883966": ("44023164", "55,802.50")}
+
+    def test_la_factura_que_nombra_su_oc_no_se_mueve(self):
+        totales = {"1": 100.0, "2": 300.0}
+        m = self._metadata(self._factura("F", "100.00", "1", "documento"), totales=totales)
+        assert es._sumar_gastos_de_liquidacion(m, {"2": {"gastos_sin_factura": 200.0}}) == []
+        assert m["FacturasIndividuales"][0]["orden_compra"] == "1"
+
+    def test_volver_a_calcular_no_suma_dos_veces(self):
+        m = self._metadata(self._factura())
+        datos = {"44023175": {"total": 22948.14, "gastos_sin_factura": 10852.14}}
+        es._sumar_gastos_de_liquidacion(m, datos)
+        assert es._sumar_gastos_de_liquidacion(m, datos) == []
+        assert m["FacturasIndividuales"][0]["total"] == "22,948.14"
+
+
+class TestTotalSinPuntoConfirmadoPorSap:
+    """Rechazadas N.º 59 y 64 del 18/12/2026 (Marcelo Ardón): el escaneo leyó «12,527 53» sin el punto decimal y el
+    total de la factura quedó en Q15.52, la hora de emisión «15.52.30»."""
+    TEXTO = ("Fecha y hora de emision: 16-dic-2026 15.52.30 ... Servicio Servicios profesionales de 12,527 53 0 00 0 00 "
+             "12,527 53 [VA 1,342 235357 ... TOTALES: 0.00 0 00 12,527 53 [VA 1,342 235351")
+
+    def test_la_fila_de_totales_confirma_el_total_de_sap(self):
+        m = {"FacturasIndividuales": [{"referencia": "3897116512", "total": "15.52", "orden_compra": "38000232",
+                                       "texto": self.TEXTO}], "OCTotales": {"38000232": 12527.53}}
+        es._confirmar_totales_con_letras(m, {"38000232": {"total": 12527.53}})
+        assert m["FacturasIndividuales"][0]["total"] == "12,527.53"
+
+    @pytest.mark.parametrize("texto", [
+        "TOTALES: 0.00 0 00 12,527 58",              # otros centavos
+        "Servicios profesionales de 12,527 53",       # no está en la fila de totales
+        "TOTAL A PAGAR: AL CONTADO 12,527 53",        # hay texto entre la etiqueta y el monto
+    ])
+    def test_sin_la_fila_de_totales_con_ese_monto_no_se_toca(self, texto):
+        m = {"FacturasIndividuales": [{"referencia": "1", "total": "15.52", "orden_compra": "38000232", "texto": texto}],
+             "OCTotales": {"38000232": 12527.53}}
+        es._confirmar_totales_con_letras(m, {"38000232": {"total": 12527.53}})
+        assert m["FacturasIndividuales"][0]["total"] == "15.52"

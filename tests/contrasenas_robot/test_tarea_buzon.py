@@ -397,6 +397,22 @@ def test_cada_correo_toma_el_siguiente_numero_de_su_lista(robot, monkeypatch):
     assert numeros()["ID-3"] == ("Aceptada", 3, None)
 
 
+def test_la_contrasena_creada_a_mano_mientras_esperaba_no_se_rechaza_ni_toma_numero(robot):
+    """Rechazadas N.º 76 a 81 y 85 del 18/12/2026: el robot estuvo detenido y Tesorería hizo a mano en STOD la
+    contraseña de esos correos antes de que el robot los procesara."""
+    robot.config = replace(robot.config, emision_automatica=True)
+    robot.stod = StodFalso(duplicados=[{"Contrasena": 9, "Serie": "A", "Numero": 96774, "Proveedor": "5596357-9",
+                                        "Referencia": "F1", "Fecha": datetime(2026, 12, 2, 10, 41)}])   # llegó 10:00
+    robot.buzon = BuzonFalso([_mensaje(1)])
+    _correr()
+    s = Solicitud.query.one()
+    assert (s.estado, s.estado_contrasena, s.numero_aceptada, s.numero_rechazada) == \
+        ("Aceptada", reglas.CREADA_EN_STOD, None, None)
+    assert json.loads(s.validacion)["creada_en_stod"]["contrasenas"] == ["A-96774"]
+    assert not reglas.visible(s) and robot.emitidas == [] and FacturaAcumulada.query.count() == 0
+    assert "Aceptadas" in s.carpeta
+
+
 def test_la_solicitud_de_un_excluido_solo_toma_numero_de_rechazada(robot, monkeypatch):
     # El robot la rechaza al crearla («No es de Tesorería»): no debe gastar un número de aceptadas
     monkeypatch.setattr(correo, "_rechazar_excluidas", lambda solicitudes: [

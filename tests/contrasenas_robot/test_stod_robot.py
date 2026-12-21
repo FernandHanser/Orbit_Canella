@@ -129,6 +129,9 @@ def test_datos_de_las_oc_en_sap_con_moneda_proveedor_y_centros():
         if "AS Cuenta" in sql:
             assert "OACT" in sql and params == (42017333,)
             return ["DocNum", "Cuenta", "Monto"], [(42017333, "6", 700.0), (42017333, None, 300.0)]
+        if "AS GastosLocal" in sql:
+            assert "LIKE '21020210%'" in sql and "LIKE '63010401%'" in sql and params == (42017333,)
+            return ["DocNum", "GastosLocal", "GastosExtranjera"], [(42017333, 2310.0, 300.0)]
         return ["DocNum", "OcrCode", "Monto"], [(42017333, "GRAFI", 600.0), (42017333, "ADMIN", 400.0)]
     stod, _ = stod_con(responder)
     d = stod.datos_ocs_sap(["42017333", "no-es-oc"], 1)["42017333"]
@@ -136,6 +139,7 @@ def test_datos_de_las_oc_en_sap_con_moneda_proveedor_y_centros():
         (1000.0, "USD", "5596357-9", "COMPRAS - Ana", True, "30 DÍAS")
     assert d["centros"] == {"GRAFI": 600.0, "ADMIN": 400.0}
     assert d["cuentas"] == {"6": 700.0, "": 300.0}
+    assert d["gastos_sin_factura"] == 300.0     # en la moneda de la OC, como su total
 
 
 def test_sin_servidor_de_sap_valido_no_se_consulta():

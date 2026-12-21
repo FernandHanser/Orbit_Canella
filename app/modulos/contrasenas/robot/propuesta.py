@@ -277,6 +277,12 @@ def armar_contrasena_propuesta(registro, metadata, datos_comprobante, stod, line
                            f"{_monto(f.get('total_factura')):,.2f} de la factura más {f['boletas_monto']:,.2f}{cuales}, "
                            "los impuestos del trámite que cobra con la misma OC. Así la graba Tesorería.",
                    "boletas", f.get("referencia"))
+        if f.get("gastos_liquidacion"):
+            alerta("info", f"La factura {f.get('referencia')} va por {_monto(f.get('total')):,.2f}: "
+                           f"{_monto(f.get('total_factura')):,.2f} de la factura más {f['gastos_liquidacion']:,.2f} de "
+                           "gastos de la liquidación sin factura (impuesto de circulación y otros gastos no deducibles, "
+                           "según las líneas de la OC en SAP). Así la graba Tesorería.",
+                   "gastos_liquidacion", f.get("referencia"))
         if (f.get("documentos_fel") or 0) > 1:
             # #1304: una hoja con dos facturas FEL; el sistema toma una y la otra podría faltar en la contraseña
             alerta("revisar", f"La hoja de la factura {f.get('referencia')} trae {f['documentos_fel']} facturas FEL "

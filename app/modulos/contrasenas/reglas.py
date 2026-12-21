@@ -89,6 +89,11 @@ def condiciones_manuales(propuesta):
 # hasta el último día de recepción de facturas. Cualquier otra (o una línea sin cuenta) no la tramita Tesorería.
 CUENTAS_ADMITIDAS = {"1", "2", "5", "6"}
 
+# Líneas de la OC que la gestora de placas paga por Canella y cobra en su liquidación sin factura propia: el impuesto
+# de circulación (cobros por cuenta ajena) y otros gastos no deducibles. Tesorería graba la factura de sus honorarios
+# por el total de la OC (correo._sumar_gastos_de_liquidacion)
+CUENTAS_GASTOS_DE_LIQUIDACION = ("21020210", "63010401")
+
 
 def ultimo_dia_automatico_cuenta_6(dia: date) -> date | None:
     """Último día del mes de ``dia`` en que una OC con cuenta 6 se crea sola, o ``None`` si no hay límite (antes de

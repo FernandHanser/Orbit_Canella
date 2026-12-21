@@ -128,6 +128,24 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      confirma nada. Revisado solo leyendo en 1,676 hojas (facturas aceptadas y caché del OCR): juntar pedazos no
      cambia ningún total, y la lectura tolerante solo difiere de la estricta en tres hojas, las tres bien
      («TPECE MIL» por Q13,000.00, «OUATROC|ENTOS» por Q400.00 y la de Globustek).
+   - **Total con el punto decimal perdido (21/12/2026).** La factura escaneada de Marcelo Ardón (rechazadas N.º 59 y
+     64 del 18/12) se leyó «TOTALES: 0.00 0 00 12,527 53», sin puntos, y el total quedó en Q15.52, la hora de
+     emisión «15.52.30». Como con el total en letras, solo se confirma el monto de SAP: si a la OC le falta
+     exactamente lo que trae la fila TOTAL o TOTALES con un espacio en lugar del punto, y entre la etiqueta y el
+     monto no hay texto, se usa ese monto. Nunca se deduce de la factura sola.
+   - **Liquidación de la gestora de placas (21/12/2026).** Las gestoras de placas (Zamara Rodas y Osberto Salazar,
+     «Placascanella») cobran con una sola OC sus honorarios, que facturan («Factura presentada por gestora en su
+     Liquidación»), y lo que pagaron por Canella sin factura propia: el impuesto de circulación (cuenta 21020210,
+     cobros por cuenta ajena) y otros gastos no deducibles (cuenta 63010401). Tesorería graba la factura por el
+     **total de la OC** (70 de las 74 contraseñas de OC de gestoras de 2026; las otras 4 son reingresos) y SAP la
+     registra igual. El robot la rechazaba por faltante (rechazadas N.º 86 y 88 a 92 del 18/12, y 93 a 95 del 19/12)
+     y, con varias OC, cargaba todas las facturas a la primera (N.º 86). Ahora `datos_ocs_sap` suma las líneas de
+     esas dos cuentas de cada OC y, si la **única** factura de la OC da exacto el resto (los honorarios), se le suman
+     esos gastos; antes, una factura que no nombra su OC pasa a la OC cuyos honorarios iguala, si la suya no cuadra.
+     Si la factura no da exacto los honorarios o la OC tiene dos facturas, no se toca nada. Como la OC lleva cuenta
+     2, la contraseña la revisa Tesorería antes de crearse, y la propuesta avisa de cuánto es la factura y cuánto
+     los gastos. Esto reemplaza lo que el prototipo hacía con esas OC (caso 10, OC 44022450: rechazar y pedir más
+     documentos), que no era lo que hace Tesorería: grabó esa misma OC como A-95877 por el total.
 3. **Consulta STOD y SAP** (servidores vinculados), solo con `SELECT`. Valida el proveedor, la
    condición de pago, los anticipos y si las facturas ya tienen contraseña.
    - Si la factura tiene una contraseña vigente del mismo proveedor, se bloquea.
@@ -190,6 +208,11 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      (lista, tarjetas, búsqueda por OC y control de correos). No se borra: queda en la base con la contraseña de STOD,
      y su N.º del día no se reutiliza. Si la factura ya estaba en STOD cuando llegó el correo, es un reenvío y sigue a
      la vista. Solo consulta STOD.
+     Lo mismo al procesar un correo (21/12/2026): si el robot estuvo detenido y mientras tanto Tesorería creó a mano
+     la contraseña de ese correo, todas sus facturas están en STOD con fecha posterior a su llegada. Antes se
+     rechazaba como duplicado (rechazadas N.º 76 a 81 y 85 del 18/12, A-96768 a A-96776); ahora nace como «Creada
+     en STOD», sin aviso al proveedor, sin N.º del día (no deja hueco en la lista) y sin registrar sus facturas en el
+     acumulado del robot: el reenvío se reconoce en STOD. Si alguna factura ya estaba antes, sigue siendo duplicado.
    - **Corregir el número, la OC y el monto de una factura** que el robot leyó mal (16/12/2026; antes solo se podía
      quitarla). Lo corregido se comprueba como lo leído: que el número no sea el de una OC ni tenga otra contraseña
      vigente, que la OC exista en SAP y sea del proveedor, y que las facturas de cada OC sumen su total en SAP (si no,
