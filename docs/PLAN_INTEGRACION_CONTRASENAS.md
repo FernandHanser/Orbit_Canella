@@ -38,7 +38,10 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      remitentes y ninguna tuvo contraseña nunca. Los correos de las direcciones de
      `CONTRASENAS_CORREO_REMITENTES_OTRO_TRAMITE` (en el `.env`, separadas por coma) se ignoran como los de otro
      tema, sin descargar sus adjuntos. Si Tesorería reenvía uno de esos correos, el remitente ya es Tesorería y
-     se procesa normal.
+     se procesa normal. Desde el 21/12/2026 también se ignora, sin descargar sus adjuntos, el correo de alguien de
+     Canella (`CONTRASENAS_CORREO_DOMINIO_INTERNO`) cuyo asunto dice «anticipo»: lgutierrez@ mandó un escaneo de
+     anticipos de Maquipos (rechazadas N.º 113 a 117, tres OC ya con su anticipo en SAP) y no se le puede ignorar
+     por remitente porque también manda trámites normales. Un proveedor que menciona un anticipo sí se procesa.
 2. **Extrae los datos de los PDF:** texto directo con PyPDF2 y, si no hay texto, OCR con EasyOCR
    y Poppler. Obtiene NIT, empresa, OC, autorizador, facturas, totales, moneda y el número FEL.
    El Número de Autorización FEL se reconoce aunque el texto del PDF lo parta con un espacio dentro de

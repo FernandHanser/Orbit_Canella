@@ -159,6 +159,18 @@ _OTRO_TEMA = re.compile(r"anticipo|cheque|transferencia|transf\.|comisi[oó]n|vi
 _MENCIONA_OC = re.compile(r"\boc(?=\b|\d)|\bpo\s*#?\s*\d|[oó]rden(es)? de compra", re.IGNORECASE)
 # Asunto que pone el escáner de Contabilidad: OC y facturas en papel, a veces con una de las dos que el OCR no reconoce
 _ESCANEO = re.compile(r"^\s*((re|rv|fw|fwd):\s*)*attached image", re.IGNORECASE)
+_ANTICIPO = re.compile(r"anticipo", re.IGNORECASE)
+
+
+def _es_anticipo_interno(remitente, asunto) -> bool:
+    """Anticipo que manda alguien de Canella: trae OC y factura, pero se paga sin contraseña (Tesorería registra el
+    anticipo en SAP). Tesorería, 21/12/2026: lgutierrez@ mandó un escaneo de anticipos y salieron 5 rechazadas
+    (N.º 113 a 117). No se ignora por remitente porque también manda trámites normales; un proveedor que menciona un
+    anticipo sí se procesa."""
+    dominio = (remitente or "").rsplit("@", 1)[-1] if "@" in (remitente or "") else ""
+    interno = _avisos.dominio_interno
+    es_interno = bool(interno) and (dominio == interno or dominio.endswith("." + interno))
+    return es_interno and bool(_ANTICIPO.search(asunto or ""))
 
 
 def _es_de_otro_tramite(metadata, asunto) -> bool:
@@ -1002,6 +1014,9 @@ def _procesar_un_correo(msg, buzon, stod, emitir=None) -> bool:
     remitente = (msg.get("from", {}).get("emailAddress", {}).get("address") or "").strip().lower()
     if remitente and remitente in _config.remitentes_otro_tramite:
         log.info(f"📧 Ignorado: '{subject}' (lo manda {remitente}, remitente de otro trámite)")
+        return False
+    if _es_anticipo_interno(remitente, subject):
+        log.info(f"📧 Ignorado: '{subject}' (anticipo que manda {remitente}, de Canella)")
         return False
     if not msg.get("hasAttachments"):
         _ignorar_sin_pdf(msg_id, subject)
