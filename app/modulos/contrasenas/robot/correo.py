@@ -264,6 +264,22 @@ def _en_stod_por_oc(metadata, facturas_individuales, stod_db):
     return montos
 
 
+def _facturas_fuera_de_mes(facturas, fecha_correo):
+    """Facturas emitidas antes del mes del correo (`fecha_correo`: 'aaaa-mm-dd', día de llegada en Guatemala)."""
+    if not fecha_correo:
+        return []
+    mes = str(fecha_correo)[:7]
+    return [f for f in facturas if f.get("fecha_emision") and str(f["fecha_emision"])[:7] < mes]
+
+
+def _dia_mes_anio(fecha_iso):
+    return "/".join(reversed(str(fecha_iso)[:10].split("-")))
+
+
+def _nombre_del_mes(fecha_iso):
+    return f"{_MESES[int(str(fecha_iso)[5:7]) - 1].lower()} de {str(fecha_iso)[:4]}"
+
+
 def _conciliar_por_oc(metadata, facturas_individuales, nombre_proveedor, simbolo, simular=False):
     """
     Agrupa las facturas por su Orden de Compra y concilia cada grupo contra el total de SU OC.
@@ -394,6 +410,23 @@ def _conciliar_por_oc(metadata, facturas_individuales, nombre_proveedor, simbolo
             f["tercero_autorizado"] = True
         if ajenas:
             log.info(f"  OC {oc}: {len(ajenas)} factura(s) de terceros para el proveedor NIT {metadata.get('NIT')} (a validar)")
+        # Solo se tramitan facturas emitidas en el mes en que llegó el correo, sea cual sea la cuenta contable de la OC
+        # (Tesorería, 21/12/2026): la de un mes anterior se rechaza y se avisa al proveedor. Sin fecha legible no se
+        # rechaza; la propuesta pide revisarla
+        fuera_de_mes = _facturas_fuera_de_mes(facturas, metadata.get("FechaCorreo"))
+        if fuera_de_mes:
+            detalle = ", ".join(f"{f.get('referencia')} (emitida el {_dia_mes_anio(f['fecha_emision'])})"
+                                for f in fuera_de_mes)
+            mes = _nombre_del_mes(metadata["FechaCorreo"])
+            resultado = ResultadoConciliacion(
+                "FACTURA_FUERA_DE_MES", Decimal('0'), Decimal('0'),
+                f"La(s) factura(s) {detalle} no son del mes vigente. Solo se gestiona la contraseña de pago de facturas "
+                f"emitidas en el mes en curso ({mes}).",
+                detalle_interno=f"FACTURA FUERA DE MES: {detalle}; el correo llegó en {mes}. No se genera la "
+                                "contraseña y se avisa al proveedor.")
+            log.info(f"  OC {oc}: FACTURA_FUERA_DE_MES ({detalle})")
+            salida[oc] = {"facturas": facturas, "total": oc_totales.get(oc), "resultado": resultado}
+            continue
         if oc not in oc_totales:
             resultado = ResultadoConciliacion(
                 "SIN_TOTAL_OC", Decimal('0'), Decimal('0'),
@@ -525,7 +558,7 @@ def _ocs_con_contrasena(por_oc, metadata, stod_db, llegada=None):
 
 # Rechazos por lo que se leyó o por los montos: si la OC ya tiene contraseña por su total, esa es la causa real
 _RECHAZOS_DE_LECTURA_O_MONTO = ("SOBREMONTO", "DOCUMENTO_ILEGIBLE", "FALTAN_DOCUMENTOS", "SIN_FACTURA",
-                                "PENDIENTE_COMPLEMENTO", "SIN_TOTAL_OC", "NIT_NO_COINCIDE")
+                                "PENDIENTE_COMPLEMENTO", "SIN_TOTAL_OC", "NIT_NO_COINCIDE", "FACTURA_FUERA_DE_MES")
 
 
 def _ocs_cubiertas_en_stod(ocs, metadata, stod_db):
@@ -713,7 +746,7 @@ def _avisos_del_registro(r, por_oc, metadata):
     if ajenas and len(ajenas) < len(r["ocs"]):
         avisos.append(("oc_otro_proveedor", [[oc, proveedores[oc]["nombre"], proveedores[oc]["nit"]] for oc in ajenas]))
     filas = {"monto": [], "facturas_repetidas": [], "documentos_pendientes": [], "nit": [], "falta_factura": [],
-             "oc_en_cero": []}
+             "oc_en_cero": [], "factura_fuera_de_mes": []}
     for oc in r["ocs"]:
         datos = por_oc.get(oc)
         if not datos or oc in ajenas:
@@ -735,6 +768,9 @@ def _avisos_del_registro(r, por_oc, metadata):
             nit_oc = (proveedores.get(oc) or {}).get("nit") or metadata.get("NIT")
             filas["nit"] += [[f["referencia"], f.get("nit_emisor_leido") or "—", oc, nit_oc]
                              for f in datos["facturas"] if f.get("nit_emisor") == "NO_COINCIDE"]
+        elif estado == "FACTURA_FUERA_DE_MES":
+            filas["factura_fuera_de_mes"] += [[f["referencia"], _dia_mes_anio(f["fecha_emision"]), oc]
+                                              for f in _facturas_fuera_de_mes(datos["facturas"], metadata.get("FechaCorreo"))]
         elif estado == "SIN_FACTURA":
             filas["falta_factura"].append([oc, f"{total_oc:,.2f}"])
         elif estado == "OC_EN_CERO":
@@ -1307,6 +1343,8 @@ def _evaluar_registros(metadata, facturas_individuales, stod_db, fecha_correo):
         "nota_proveedor": nota_proveedor
     }
     _datos_del_proveedor(metadata, datos_comprobante, stod_db, fecha_correo)
+    # Día de llegada en Guatemala (UTC-6): contra su mes se mide la fecha de emisión de cada factura
+    metadata["FechaCorreo"] = (fecha_correo - timedelta(hours=6)).date().isoformat()
 
     # --- EVALUAR ESTADO CON MÁQUINA DE ESTADOS (FASE 4) ---
     # Cada OC se concilia contra SU propio total, pero las OCs que realizó una misma persona
@@ -1960,7 +1998,7 @@ def _armar_registro_grupo(ocs, por_oc, simbolo):
         return dict(sub[ocs[0]], ocs=ocs, facturas=facturas)
 
     estados = {oc: por_oc[oc]["resultado"].estado for oc in ocs}
-    for estado_final in ("GESTION_PROPIA", "FUERA_DE_CARTERA", "CUENTA_NO_ADMITIDA", "OTRA_EMPRESA_GRUPO", "OC_EN_CERO", "NIT_NO_COINCIDE", "SIN_TOTAL_OC", "SIN_FACTURA", "SOBREMONTO", "DUPLICADO", "PENDIENTE_COMPLEMENTO"):
+    for estado_final in ("GESTION_PROPIA", "FUERA_DE_CARTERA", "CUENTA_NO_ADMITIDA", "OTRA_EMPRESA_GRUPO", "OC_EN_CERO", "NIT_NO_COINCIDE", "FACTURA_FUERA_DE_MES", "SIN_TOTAL_OC", "SIN_FACTURA", "SOBREMONTO", "DUPLICADO", "PENDIENTE_COMPLEMENTO"):
         afectadas = [oc for oc in ocs if estados[oc] == estado_final]
         if afectadas:
             break
@@ -1982,7 +2020,8 @@ def _armar_registro_grupo(ocs, por_oc, simbolo):
         mensaje = " ".join(sub[oc]["mensaje_notificacion"] for oc in problemas if sub[oc]["mensaje_notificacion"])
         tipo = None if estado_final in ("SIN_TOTAL_OC", "OTRA_EMPRESA_GRUPO", "GESTION_PROPIA", "FUERA_DE_CARTERA",
                                        "CUENTA_NO_ADMITIDA") else (
-            "RECHAZADA" if estado_final in ("SIN_FACTURA", "NIT_NO_COINCIDE", "PENDIENTE_COMPLEMENTO", "OC_EN_CERO")
+            "RECHAZADA" if estado_final in ("SIN_FACTURA", "NIT_NO_COINCIDE", "FACTURA_FUERA_DE_MES",
+                                            "PENDIENTE_COMPLEMENTO", "OC_EN_CERO")
             else estado_final)
         registro = {"estado": "Rechazada",
                     "missing_str": f"Contraseña de {len(ocs)} OCs rechazada. {detalle}"[:255],
@@ -2034,7 +2073,7 @@ def _armar_registro(oc, estado_final, resultado, facturas, missing, simbolo):
         estado = "Rechazada"
         missing_str = resultado.detalle_interno[:255]
         tipo_notificacion = None
-    elif estado_final == "OC_EN_CERO":
+    elif estado_final in ("OC_EN_CERO", "FACTURA_FUERA_DE_MES"):
         estado = "Rechazada"
         missing_str = resultado.detalle_interno[:255]
         tipo_notificacion = "RECHAZADA"

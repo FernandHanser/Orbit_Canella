@@ -1429,3 +1429,53 @@ class TestTotalEnLetrasConRuido:
         texto = self.FAC_3651.replace("TRES MIL SEISC/E/VIOS CINCUENTA Y UNO", "TRES MIL SEISCIENTOS SE7ENTA Y UNO")
         assert ocr.total_en_letras_confirma(texto, 3671.0) is False
         assert ocr.total_en_letras_confirma(texto, 3661.0) is False
+
+
+class TestFechaEmisionFactura:
+    """Fecha de emisión con la que se rechaza la factura de un mes anterior (Tesorería, 21/12/2026). Textos de
+    facturas aceptadas de oct-dic 2026."""
+
+    @pytest.mark.parametrize("texto, esperada", [
+        ("FECHA Y HORA DE EMISION: 02-NOV-2026 15:14:43 NOMBRE RECEPTOR: CANELLA SOCIEDAD", "2026-11-02"),
+        ("FECHA DE EMISIÓN: 09/11/2026 SERVICIO DE TRANSPORTE DE SOBRES Y PAQUETES", "2026-11-09"),
+        ("FECHA DE EMISIÓN: 2026-11-20 FECHA DE CERTIFICACIÓN : 2026-11-20T16:15:19-06:00", "2026-11-20"),
+        ("FECHA EMISION: 02/11/2026 09:56:35 AM CLIENTE: CAN FECHA CERTIFIC.: 2026-11-02T10:42:23-06:00", "2026-11-02"),
+        ("NÚMERO: 1763593951 DBM1015930435 FECHA DE EMISIÓN: 04.11.2026 ID SAP: 20262808475780", "2026-11-04"),
+        ("NIT Receptor: 325619 Fecha y hora de emision: 12-may-2026 08:51:41 Nombre Receptor", "2026-05-12"),
+        ("Inforum Consulting, S.A. 43430775 Fecha/hora certificacion:2026-11-03T16:46:10-06:00", "2026-11-03"),
+        ("FECHA CERTIFICACIÓN: 3/11/2026 10:15:17 ESTABL: 1 - TROPIGAS DE GUATEMALA", "2026-11-03"),
+        ("ALL MARKETING, SOCIEDAD ANONIMA ALL MARKETING 2026-11-10T09:09:16-06:00 NIT: 7756", "2026-11-10"),
+        ("Autorización: 22E683E9-6712-4D91-B7C7-950553B0379A 32561-9 22E683E9 30/11/2026 19:56 1729252753", "2026-11-30"),
+        ("GUATEMALA Fecha de emisión: 12 de diciembre de 2026 NOMBRE: CANELLA", "2026-12-12"),
+        ("FACTURA CAMBIARIA GUATEMALA Fecha y Hora: 11/nov/2026 10:46:23 A.", "2026-11-11"),
+    ])
+    def test_formatos_de_los_certificadores(self, texto, esperada):
+        assert ocr.fecha_emision_factura(texto).isoformat() == esperada
+
+    def test_el_vencimiento_no_es_la_emision(self):
+        # La fecha más cercana a la autorización era el vencimiento (+30 días): no se usa
+        texto = ("FECHA DE VENCIMIENTO: 2027-01-03 Q 13,500.00 Número de Autorización: 7767BF5B-4428-45FF-9E06-1856E74B5803 "
+                 "INFILE, S.A. 2026-12-04T10:40:40-06:00")
+        assert ocr.fecha_emision_factura(texto).isoformat() == "2026-12-04"
+
+    def test_la_fecha_del_documento_origen_no_es_la_emision(self):
+        texto = "FECHA EMISIÓN DOC ORIGEN: 01/10/2026 MOTIVO AJUSTE: FECHA DE CERTIFICACIÓN: 2026-12-02T11:00:00-06:00"
+        assert ocr.fecha_emision_factura(texto).isoformat() == "2026-12-02"
+
+    def test_emision_que_no_cuadra_con_la_certificacion_toma_la_mas_reciente(self):
+        # Un escaneo que lee mal el mes no debe dar una fecha más antigua que la real y rechazar la factura
+        texto = "Fecha de emisión: 20/11/2026 Fecha de certificación: 2026-12-20T09:00:00-06:00"
+        assert ocr.fecha_emision_factura(texto).isoformat() == "2026-12-20"
+
+    def test_otra_factura_vieja_dentro_del_pdf_no_cuenta(self):
+        # #7201: un PDF de 2026 armado sobre uno de 2021 conservaba la factura vieja en su texto
+        texto = "Fecha de emisión: 15/03/2021 ... Fecha de emisión: 14/12/2026"
+        assert ocr.fecha_emision_factura(texto).isoformat() == "2026-12-14"
+
+    @pytest.mark.parametrize("texto", [
+        "",
+        "FECHA INSTALACION 29-10-2026. PROXIMO SERVICIO 29-11-2026. GARANTIA CADUCA: 29-10-2027.",
+        "Fecha Emision: 211X2O26 Serie: A01385F8 Fecha Certificación: 211'U2426 11:56123",
+    ])
+    def test_sin_fecha_de_la_factura(self, texto):
+        assert ocr.fecha_emision_factura(texto) is None
