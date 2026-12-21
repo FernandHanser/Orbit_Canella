@@ -88,7 +88,10 @@ def enviar_contrasena_al_proveedor(log_entry, stod, ruta_pdf, config: Configurac
     try:
         datos = stod.datos_correo_proveedor(e.get("codigo_proveedor"), e.get("proveedor_nit"), e.get("id_empresa"))
         usuario = ((validacion.get("parametros") or {}).get("p1") or {}).get("@usuario") or usuario_robot
-        correo_usuario = stod.correo_usuario_stod(usuario)
+        # Tesorería, 21/12/2026: el usuario del robot en STOD tiene el correo de una persona, que recibía copia de
+        # todas las contraseñas; solo va la copia al usuario cuando la creó una persona
+        es_el_robot = str(usuario).strip().lower() == str(usuario_robot or "").strip().lower()
+        correo_usuario = None if es_el_robot else stod.correo_usuario_stod(usuario)
     except Exception as ex:
         return terminar(f"Error: no se pudieron consultar los correos en STOD ({str(ex)[:150]})")
 
