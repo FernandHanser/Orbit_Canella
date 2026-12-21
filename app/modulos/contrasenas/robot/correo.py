@@ -501,6 +501,69 @@ def _ocs_con_contrasena(por_oc, metadata, stod_db, llegada=None):
     return ya, creadas_despues
 
 
+# Rechazos por lo que se leyó o por los montos: si la OC ya tiene contraseña por su total, esa es la causa real
+_RECHAZOS_DE_LECTURA_O_MONTO = ("SOBREMONTO", "DOCUMENTO_ILEGIBLE", "FALTAN_DOCUMENTOS", "SIN_FACTURA",
+                                "PENDIENTE_COMPLEMENTO", "SIN_TOTAL_OC", "NIT_NO_COINCIDE")
+
+
+def _ocs_cubiertas_en_stod(ocs, metadata, stod_db):
+    """{oc: contraseñas} de las OC cuyas contraseñas vigentes de STOD, del mismo proveedor, ya suman su total: ninguna
+    factura nueva cabe en ellas. Sirve cuando el número de factura no se leyó (escaneo interno de New Holland,
+    rechazadas N.º 97 a 100 del 21/12/2026). Solo SELECT; si STOD no responde, {}."""
+    totales = {}
+    for oc in ocs:
+        sap = (metadata.get("DatosSAP") or {}).get(oc) or {}
+        total = sap.get("total") or (metadata.get("OCTotales") or {}).get(oc)
+        try:
+            total = float(str(total).replace(",", ""))
+        except (TypeError, ValueError):
+            continue
+        if total > 0:
+            totales[str(oc)] = total
+    if not totales:
+        return {}
+    try:
+        filas = stod_db.contrasenas_de_ocs(list(totales))
+    except Exception as e:
+        log.warning(f"No se pudieron consultar en STOD las contraseñas de las OC: {e}")
+        return {}
+
+    def solo_nit(nit):
+        return re.sub(r"[^0-9K]", "", str(nit or "").upper())
+    sumas, contrasenas = {}, {}
+    for fila in filas:
+        oc = str(fila.get("OrdenCompra") or "").strip()
+        if oc not in totales or solo_nit(fila.get("Proveedor")) != solo_nit(metadata.get("NIT")):
+            continue
+        sumas[oc] = sumas.get(oc, 0.0) + float(fila.get("Total") or 0)
+        contrasenas.setdefault(oc, set()).add(f"{fila['Serie']}-{fila['Numero']}" if fila.get("Serie")
+                                              else f"ID {fila.get('Contrasena')}")
+    return {oc: sorted(contrasenas[oc]) for oc, suma in sumas.items() if suma >= totales[oc] - 0.05}
+
+
+def _duplicado_si_oc_ya_cubierta(registros, metadata, stod_db):
+    """Un registro rechazado por lectura o montos cuyas OC ya tienen contraseña por su total es un reenvío: queda
+    como DUPLICADO con esas contraseñas. Sin aviso al proveedor: no se sabe qué factura repitió y el de «sobremonto»
+    o «ilegible» sería falso."""
+    candidatos = [r for r in registros if r.get("estado") == "Rechazada"
+                  and r.get("estado_final") in _RECHAZOS_DE_LECTURA_O_MONTO
+                  and r.get("ocs") and "OC_DESCONOCIDA" not in r["ocs"]]
+    if not candidatos:
+        return registros
+    cubiertas = _ocs_cubiertas_en_stod(sorted({oc for r in candidatos for oc in r["ocs"]}), metadata, stod_db)
+    salida = []
+    for r in registros:
+        if r in candidatos and all(oc in cubiertas for oc in r["ocs"]):
+            contrasenas = sorted({c for oc in r["ocs"] for c in cubiertas[oc]})
+            log.info(f"  OC {', '.join(r['ocs'])} ya con contraseña por su total: {contrasenas} (era {r['estado_final']})")
+            r = dict(r, estado_final="DUPLICADO", tipo_notificacion=None, mensaje_notificacion=None, duplicadas=[],
+                     faltantes=[], ilegibles=[], oc_cubierta_en_stod=contrasenas,
+                     missing_str=(f"DUPLICADO: la OC {', '.join(r['ocs'])} ya tiene contraseña por su total "
+                                  f"({', '.join(contrasenas)}); antes: {r.get('missing_str') or r['estado_final']}")[:255])
+        salida.append(r)
+    return salida
+
+
 def _ocs_con_numero_de_otro_proveedor(por_oc, metadata, stod_db, omitir=()):
     """OC con alguna factura cuyo número ya está en una contraseña de STOD de otro proveedor y por otro monto:
     ``{oc: [(referencia, referencia para STOD, contraseña que la tiene)]}``. La pantalla de STOD no deja grabar un
@@ -589,6 +652,8 @@ def _avisos_del_registro(r, por_oc, metadata):
         return []
     if r.get("estado_final") == "OC_PAGADA":
         return [("oc_pagada", r["pagos_oc"])]
+    if r.get("oc_cubierta_en_stod"):
+        return []
     avisos = []
     if r.get("duplicadas"):
         # Si todo el correo es un reenvío de trámites aceptados, se le confirma al proveedor en lugar de rechazarlo
@@ -1290,6 +1355,8 @@ def _evaluar_registros(metadata, facturas_individuales, stod_db, fecha_correo):
         if mias:
             nota = f"REVISAR: no se pudo leer con seguridad el número de factura en {', '.join(mias)}"
             r["missing_str"] = " | ".join(x for x in (nota, r.get("missing_str")) if x)[:255]
+    registros = _duplicado_si_oc_ya_cubierta(registros, metadata, stod_db)
+    for r in registros:
         r.update(metadata=metadata, datos_comprobante=datos_comprobante, por_oc=por_oc)
     return registros
 
