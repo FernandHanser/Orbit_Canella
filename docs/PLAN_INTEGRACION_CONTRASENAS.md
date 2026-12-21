@@ -715,7 +715,9 @@ proveedor no está allí, desde el 17/12/2026 (Tesorería) la contraseña va a *
 factura: el proveedor o la persona de Canella que lo reenvió, que se la hace llegar. Sale igual que siempre (texto del
 SP de STOD, PDF oficial y las mismas copias) y el envío queda con `destino: remitente` (`stod` si fue al correo de
 STOD); el detalle lo dice debajo del resultado. Solo si el remitente tampoco es una dirección válida queda «Pendiente
-de entrega». En el detalle de una contraseña
+de entrega». Como STOD, va con copia a `stod@` y al correo del usuario de STOD que creó la contraseña, salvo que sea
+el usuario del robot (`CONTRASENAS_STOD_USUARIO_ROBOT`): en STOD de producción ROBOT_STOD tiene el correo de una
+persona, que recibía copia de todas (Tesorería, 21/12/2026). En el detalle de una contraseña
 GENERADA, la fila «Contraseña al proveedor» muestra el último envío y el botón «Enviar al proveedor» (o «Reenviar»
 si ya salió), para quien opera: vuelve a leer los correos de STOD en ese momento y envía el mismo correo con el PDF
 oficial de siempre, según `CONTRASENAS_NOTIFICACIONES_MODO`. Cada intento queda en `envios_proveedor` con

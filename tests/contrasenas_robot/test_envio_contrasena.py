@@ -112,8 +112,7 @@ class StodCorreos:
         return {"nombre": self.nombre, "correos": self.correos}
 
     def correo_usuario_stod(self, usuario):
-        assert usuario == "ROBOT_STOD"
-        return "usuario.qa@canella.com.gt"
+        return {"ROBOT_STOD": "persona.del.robot@canella.com.gt", "CPALACIOS": "usuario.qa@canella.com.gt"}.get(usuario)
 
 
 class TestEnvio:
@@ -171,9 +170,28 @@ class TestEnvio:
             envio = ec.enviar_contrasena_al_proveedor(registro, StodCorreos(), pdf, _CFG["actual"], "ROBOT_STOD")
         [(mensaje, para, cc)] = smtp
         assert para == ["ventas@prov.com", "tesoreria.qa@canella.com.gt", "stod@canella.com.gt"]
-        assert cc == ["stod@canella.com.gt", "usuario.qa@canella.com.gt"]
+        assert cc == ["stod@canella.com.gt"]
         assert envio["resultado"] == "Enviada"
         assert [a.get_filename() for a in mensaje.iter_attachments()][-1] == "PROVEEDOR S.A.pdf"
+
+    def test_la_crea_el_robot_no_copia_al_correo_de_su_usuario(self, app, registro, pdf, smtp, monkeypatch):
+        # Tesorería, 21/12/2026: el usuario ROBOT_STOD de STOD tiene el correo de una persona, que recibía copia de
+        # todas las contraseñas del robot
+        monkeypatch.setitem(_CFG, "actual", replace(_CFG["actual"], modo="produccion"))
+        with app.test_request_context():
+            ec.enviar_contrasena_al_proveedor(registro, StodCorreos(), pdf, _CFG["actual"], "robot_stod")
+        [(mensaje, para, cc)] = smtp
+        assert "persona.del.robot@canella.com.gt" not in para + cc + [mensaje["Cc"] or ""]
+
+    def test_la_crea_una_persona_va_con_copia_a_ella(self, app, registro, pdf, smtp, monkeypatch):
+        monkeypatch.setitem(_CFG, "actual", replace(_CFG["actual"], modo="produccion"))
+        validacion = json.loads(registro.validacion)
+        validacion["parametros"]["p1"]["@usuario"] = "CPALACIOS"
+        registro.validacion = json.dumps(validacion)
+        with app.test_request_context():
+            ec.enviar_contrasena_al_proveedor(registro, StodCorreos(), pdf, _CFG["actual"], "ROBOT_STOD")
+        [(mensaje, para, cc)] = smtp
+        assert cc == ["stod@canella.com.gt", "usuario.qa@canella.com.gt"]
 
     def test_el_texto_sale_de_stod(self, app, registro, pdf, smtp, monkeypatch):
         monkeypatch.setitem(_CFG, "actual", replace(_CFG["actual"], modo="produccion"))
@@ -205,7 +223,7 @@ class TestEnvio:
             envio = ec.enviar_contrasena_al_proveedor(registro, StodCorreos(correos=[]), pdf, _CFG["actual"], "ROBOT_STOD")
         [(_, para, cc)] = smtp
         assert para == ["v@p.com", "tesoreria.qa@canella.com.gt", "stod@canella.com.gt"]
-        assert cc == ["stod@canella.com.gt", "usuario.qa@canella.com.gt"]
+        assert cc == ["stod@canella.com.gt"]
         assert envio["resultado"] == "Enviada" and envio["destino"] == "remitente"
 
     def test_con_correo_en_stod_no_va_al_remitente(self, app, registro, pdf, smtp, monkeypatch):
