@@ -66,6 +66,27 @@ class TestNitEmisor:
         texto = "Certificador: MEGAPRINT, S.A.  NIT: 5051023-1"
         assert ocr._verificar_nit_emisor(texto, "33291-7") == ("ILEGIBLE", None)
 
+    def test_nit_del_certificador_en_la_linea_de_arriba(self):
+        texto = "Certificador: DIGIFACT SERVICIOS, S.A.\nNIT: 7774558-1"
+        assert ocr._verificar_nit_emisor(texto, "33291-7") == ("ILEGIBLE", None)
+
+    # N.º 52 del 18/12/2026: OC de Josué Oropin (7664095-7) con factura de KRAS, S.A.; la etiqueta suelta
+    # «CERTIFICADOR:» iba justo antes del título y del NIT del emisor: salía «no se pudo confirmar»
+    KRAS = ("OCHO MIL QUINIENTOS QUETZALES EXACTOSNIT: NOMBRE: DIRECCION: IMPORTE EN LETRAS: Número de Autorización: "
+            "CERTIFICADOR:Factura Electrónica NIT: 995390391659126540Serie:3A41A15E No.: INFILE, S.A. 12521337 "
+            "KRAS, SOCIEDAD ANONIMA")
+
+    def test_nit_del_emisor_despues_de_la_etiqueta_certificador_es_otro_emisor(self):
+        estado, leido = ocr._verificar_nit_emisor(self.KRAS, "7664095-7")
+        assert estado == "NO_COINCIDE" and leido.startswith("99539039")
+
+    def test_eco_facturas_sigue_siendo_certificador(self):
+        texto = "CERTIFICADOR ECO-FACTURAS NIT.: 64281167 www.ecofactura.com.gt"
+        assert ocr._verificar_nit_emisor(texto, "10138821-7") == ("ILEGIBLE", None)
+
+    def test_nit_del_emisor_pegado_al_numero_de_factura_coincide(self):
+        assert ocr._verificar_nit_emisor(self.KRAS, "9953903-9") == ("COINCIDE", "99539039")
+
 
 class TestSerieYMoneda:
     def test_serie_del_campo(self):

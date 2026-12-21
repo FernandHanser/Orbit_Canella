@@ -155,6 +155,15 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
         las que no la nombran, en un registro «Factura sin su OC» que revisa Tesorería, sin aviso al proveedor.
      Cuando de una OC se apartaron facturas, su contraseña lleva la alerta «revisar» y no se crea sola: quien valida
      confirma que lleva solo las facturas de su OC.
+   - **Factura de otro NIT (21/12/2026, Tesorería).** La factura debe estar emitida por el mismo NIT que el
+     proveedor de la OC en SAP. Si coincide, sigue normal; si no, la OC se rechaza «NIT no coincide» y se avisa al
+     proveedor (aviso `nit`). Solo los proveedores de la lista «Facturas de terceros» pueden presentar facturas de
+     otro NIT: entran aceptadas con la alerta «Factura de tercero» para que quien valida lo confirme. Antes toda
+     factura de otro NIT entraba así (del 16 al 18/12, cuatro: N.º 38, 64, 70 y 73). La aceptada N.º 52 del 18/12
+     (OC de Josué Oropin, factura de KRAS, S.A.) salió «no se pudo confirmar el NIT»: el NIT del emisor venía pegado
+     al número de factura y justo después de la etiqueta suelta «CERTIFICADOR:», y se tomaba como el del
+     certificador. Ahora, si entre «Certificador» y el NIT está el título «Factura Electrónica», es el del emisor
+     (revisado en 1,019 facturas aceptadas y 799 hojas del caché del OCR: ningún resultado cambia).
    - **Liquidación de la gestora de placas (21/12/2026).** Las gestoras de placas (Zamara Rodas y Osberto Salazar,
      «Placascanella») cobran con una sola OC sus honorarios, que facturan («Factura presentada por gestora en su
      Liquidación»), y lo que pagaron por Canella sin factura propia: el impuesto de circulación (cuenta 21020210,

@@ -597,6 +597,7 @@ _NITS_NO_EMISOR = {"325619", "60010207", "98978802", "12521337", "774548",
                    "50510231"}   # MEGAPRINT: su NIT no siempre va junto a «Certificador» (CUIDARE, #7201)
 # Etiqueta del NIT: "NIT:", "Nit Emisor:", "NIT del Vendedor:", "NIT Proveedor:", "NITDPI:" (Cofiño)... (el OCR lee "Nlt Emlsor")
 _ETIQUETA_NIT = r'N[I1L]T(?:\s*(?:/|O\s)?\s*DP[I1L])?(?:\s*(?:DEL\s+)?(?:EM[I1L]SOR|VENDEDOR|PROVEEDOR))?\W{0,4}'
+_TITULO_FACTURA = re.compile(r'FACTURA\s+ELECTR')
 
 
 def _verificar_nit_emisor(texto: str, nit_proveedor_oc: str) -> tuple:
@@ -618,8 +619,11 @@ def _verificar_nit_emisor(texto: str, nit_proveedor_oc: str) -> tuple:
         nit = m.group(1)
         if any(nit.startswith(x) for x in _NITS_NO_EMISOR):
             continue
-        # NIT del certificador FEL ("Certificador: MEGAPRINT, S.A.  NIT: 5051023-1"): no es el emisor
-        if 'CERTIFICADOR' in compacto[max(0, m.start() - 50):m.start()]:
+        # NIT del certificador FEL ("Certificador: MEGAPRINT, S.A.  NIT: 5051023-1"): no es el emisor. Si entre
+        # «Certificador» y el NIT está el título «Factura Electrónica», ya es el bloque del emisor (KRAS, N.º 52 del
+        # 18/12/2026: «CERTIFICADOR:Factura Electrónica NIT: 995390391659126540» salía «no se pudo confirmar»)
+        antes = compacto[max(0, m.start() - 50):m.start()]
+        if 'CERTIFICADOR' in antes and not _TITULO_FACTURA.search(antes.rsplit('CERTIFICADOR', 1)[1]):
             continue
         candidatos.append(nit)
     # Sin etiqueta: el NIT completo como número aparte (hay facturas que lo imprimen solo, bajo el nombre del emisor)
