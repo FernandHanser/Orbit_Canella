@@ -221,6 +221,14 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      rechazaba como duplicado (rechazadas N.º 76 a 81 y 85 del 18/12, A-96768 a A-96776); ahora nace como «Creada
      en STOD», sin aviso al proveedor, sin N.º del día (no deja hueco en la lista) y sin registrar sus facturas en el
      acumulado del robot: el reenvío se reconoce en STOD. Si alguna factura ya estaba antes, sigue siendo duplicado.
+   - **Rechazos de lo que no tramita Tesorería** (21/12/2026, pedido de Tesorería): gestión propia (Grafipronto,
+     taller zona 13 y taller Isuzu Periférico), gerente fuera de su cartera, otra empresa del grupo (Mauto) y cuenta
+     contable no admitida. Como «Creada en STOD», nacen como «No la tramita Tesorería» y no se ven en el panel (lista,
+     tarjetas, búsqueda por OC, control de correos y reporte), no toman N.º del día y no avisan al proveedor. Quedan
+     en la base con su motivo y sus documentos en la carpeta Rechazadas. Solo si **todas** las OC del registro caen
+     en esas reglas: si alguna tiene otro problema (sobremonto, ilegible…), el rechazo se ve como siempre. Los
+     rechazos de Excluidos («No es de Tesorería», personas marcadas en Autorizadores) siguen a la vista. Aplica a los
+     correos que llegan desde ese día: los registros ya rechazados no cambian.
    - **Corregir el número, la OC y el monto de una factura** que el robot leyó mal (16/12/2026; antes solo se podía
      quitarla). Lo corregido se comprueba como lo leído: que el número no sea el de una OC ni tenga otra contraseña
      vigente, que la OC exista en SAP y sea del proveedor, y que las facturas de cada OC sumen su total en SAP (si no,
