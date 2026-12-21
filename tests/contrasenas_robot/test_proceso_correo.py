@@ -163,11 +163,15 @@ class TestConciliarPorOc:
         fac = [{"referencia": "F1", "total": "1,000.00", "orden_compra": "100", "nit_emisor": "COINCIDE"}]
         assert es._conciliar_por_oc(self.metadata(), fac, "PROV", "Q", simular=True)["100"]["resultado"].estado == "COMPLETO_ACEPTADO"
 
-    def test_factura_de_otro_nit_entra_como_tercero_a_validar(self, bd):
-        fac = [{"referencia": "F1", "total": "1000", "orden_compra": "100", "nit_emisor": "NO_COINCIDE", "nit_emisor_leido": "1"}]
+    def test_factura_de_otro_nit_se_rechaza(self, bd):
+        # Tesorería, 21/12/2026: la factura debe ser del NIT del proveedor de la OC; si no, se rechaza y se avisa
+        # (N.º 52 del 18/12: OC de Josué Oropin con factura de KRAS, S.A.)
+        fac = [{"referencia": "F1", "total": "1000", "orden_compra": "100", "nit_emisor": "NO_COINCIDE",
+                "nit_emisor_leido": "9953903-9"}]
         salida = es._conciliar_por_oc(self.metadata(), fac, "PROV", "Q", simular=True)["100"]
-        assert salida["resultado"].estado == "COMPLETO_ACEPTADO"
-        assert salida["facturas"][0]["nit_emisor"] == "TERCERO" and salida["facturas"][0]["tercero_autorizado"] is False
+        assert salida["resultado"].estado == "NIT_NO_COINCIDE"
+        assert "F1" in salida["resultado"].mensaje_alerta and "9953903-9" in salida["resultado"].mensaje_alerta
+        assert salida["facturas"][0]["nit_emisor"] == "NO_COINCIDE"
 
     def test_proveedor_autorizado_a_facturas_de_terceros(self, bd):
         bd.session.add(ProveedorTercero(nit="5596357-9"))
@@ -841,7 +845,14 @@ class TestRegistroCompleto:
         notas = {tuple(r["ocs"]): "REVISAR" in (r.get("missing_str") or "") for r in registros}
         assert notas == {("1",): False, ("2",): True}
 
-    @pytest.mark.parametrize("en_lista", [False, True])
+    def test_factura_de_otro_nit_se_rechaza_y_se_avisa(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(), nit_emisor="NO_COINCIDE", nit_emisor_leido="9999999-9")
+        assert r["estado"] == "Rechazada" and r["estado_final"] == "NIT_NO_COINCIDE"
+        assert r["tipo_notificacion"] == "RECHAZADA" and "9999999-9" in r["missing_str"]
+        avisos = es._avisos_del_registro(r, r["por_oc"], r["metadata"])
+        assert [tipo for tipo, _ in avisos] == ["nit"] and avisos[0][1][0][1] == "9999999-9"
+
+    @pytest.mark.parametrize("en_lista", [True])
     def test_factura_de_tercero_entra_aceptada_con_alerta(self, bd, stod_falso, en_lista):
         from app.modulos.contrasenas.robot.propuesta import armar_contrasena_propuesta
         if en_lista:

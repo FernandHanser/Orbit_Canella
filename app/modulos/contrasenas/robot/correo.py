@@ -376,12 +376,22 @@ def _conciliar_por_oc(metadata, facturas_individuales, nombre_proveedor, simbolo
             log.info(f"  OC {oc}: OC_EN_CERO")
             salida[oc] = {"facturas": facturas, "total": 0.0, "resultado": resultado}
             continue
-        # Factura emitida por otro NIT (tercero): no se rechaza; entra como aceptada y queda marcada para que
-        # quien valida confirme que corresponde a la OC
+        # Factura emitida por otro NIT: se rechaza y se avisa al proveedor (Tesorería, 21/12/2026; N.º 52 del 18/12:
+        # OC de Josué Oropin con factura de KRAS, S.A.). Solo los proveedores de la lista «Facturas de terceros» la
+        # pueden presentar: entra como aceptada y quien valida confirma que corresponde a la OC
         ajenas = [f for f in facturas if f.get("nit_emisor") == "NO_COINCIDE"]
+        if ajenas and not en_lista_terceros:
+            detalle = ", ".join(f"{f.get('referencia')} (NIT {f.get('nit_emisor_leido') or 'no leído'})" for f in ajenas)
+            resultado = ResultadoConciliacion(
+                "NIT_NO_COINCIDE", Decimal('0'), Decimal('0'),
+                f"La(s) factura(s) {detalle} no fueron emitidas por el proveedor de la Orden de Compra {oc} "
+                f"(NIT {metadata.get('NIT')}). Por favor envíe la factura emitida por el proveedor de la OC.")
+            log.info(f"  OC {oc}: NIT_NO_COINCIDE ({detalle})")
+            salida[oc] = {"facturas": facturas, "total": oc_totales.get(oc), "resultado": resultado}
+            continue
         for f in ajenas:
             f["nit_emisor"] = "TERCERO"
-            f["tercero_autorizado"] = en_lista_terceros
+            f["tercero_autorizado"] = True
         if ajenas:
             log.info(f"  OC {oc}: {len(ajenas)} factura(s) de terceros para el proveedor NIT {metadata.get('NIT')} (a validar)")
         if oc not in oc_totales:
