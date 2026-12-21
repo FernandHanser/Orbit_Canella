@@ -618,6 +618,15 @@ def _marcar_numero_de_otro_proveedor(por_oc, repetidas):
                 f["referencia_stod"], f["repetida_en"] = cambio[f["referencia"]]
 
 
+def _no_la_tramita_tesoreria(r):
+    """Rechazado solo por reglas de lo que Tesorería no tramita, en TODAS sus OC: no se muestra en el panel. Si alguna
+    OC tiene otro problema (sobremonto, ilegible…) el rechazo sí se muestra."""
+    por_oc = r.get("por_oc") or {}
+    return (r.get("estado") == "Rechazada" and bool(r.get("ocs"))
+            and all(oc in por_oc and por_oc[oc]["resultado"].estado in reglas.RECHAZOS_FUERA_DE_TESORERIA
+                    for oc in r["ocs"]))
+
+
 def _creada_mientras_esperaba(registro, contrasenas):
     """Todas las OC del registro tienen ya una contraseña que Tesorería creó a mano en STOD después de que llegó el
     correo: no es un duplicado ni un rechazo, es este mismo trámite hecho a mano mientras el robot estaba detenido
@@ -1115,6 +1124,7 @@ def _procesar_un_correo(msg, buzon, stod, emitir=None) -> bool:
             r["propuesta"] = None
             log.error(f"No se pudo armar la contraseña propuesta de {r['etiqueta']}: {e}")
         r["estado_contrasena"] = (reglas.CREADA_EN_STOD if r.get("creada_en_stod") else
+                                  reglas.NO_LA_TRAMITA_TESORERIA if _no_la_tramita_tesoreria(r) else
                                   "PENDIENTE" if r["estado"] == "Aceptada" and r["propuesta"] else None)
 
     # --- Solicitudes (una por contraseña), después de mover los documentos. Se confirman junto con las facturas

@@ -413,6 +413,45 @@ def test_la_contrasena_creada_a_mano_mientras_esperaba_no_se_rechaza_ni_toma_num
     assert "Aceptadas" in s.carpeta
 
 
+@pytest.mark.parametrize("marca", [
+    {"FueraDeCarteraPorOC": {"1": {"gerente": "DOUGLAS MALDONADO - TALLER CENTRAL - SANTA FE", "detalle": "x"}}},
+    {"GestionPropiaPorOC": {"1": {"area": "GRAFIPRONTO", "completa": True, "detalle": "centro de beneficio en SAP"}}},
+    {"CuentaNoAdmitidaPorOC": {"1": ["7"]}},
+])
+def test_lo_que_no_tramita_tesoreria_no_se_muestra_ni_toma_numero(robot, monkeypatch, marca):
+    """Tesorería (21/12/2026): los rechazos de gestión propia, fuera de cartera, otra empresa del grupo y cuenta no
+    admitida no le interesan; quedan en la base pero no en el panel (N.º 101, 102 y 107 del 21/12)."""
+    import os
+    monkeypatch.setattr(correo, "extract_metadata_from_documents",
+                        lambda pdfs: dict(_metadata(pdfs, os.path.basename(pdfs[0]).split("-")[1].split(".")[0]), **marca))
+    robot.buzon = BuzonFalso([_mensaje(1), _mensaje(2)], {"ID-1": [_adjunto("OC-1.pdf")], "ID-2": [_adjunto("OC-2.pdf")]})
+    _correr(lote="2")
+    oculta = Solicitud.query.filter_by(msg_id="ID-1").one()
+    assert (oculta.estado, oculta.estado_contrasena, oculta.numero_rechazada) == \
+        ("Rechazada", reglas.NO_LA_TRAMITA_TESORERIA, None)
+    assert not reglas.visible(oculta) and oculta.motivo and "Rechazadas" in oculta.carpeta
+    normal = Solicitud.query.filter_by(msg_id="ID-2").one()
+    assert (normal.estado, normal.numero_aceptada) == ("Aceptada", 1) and reglas.visible(normal)
+    from app.modulos.contrasenas import consulta
+    dia, hoy = date(2026, 12, 2), reglas.hoy_guatemala()   # la aceptada sigue en trámite: se ve en el día de hoy
+    en_panel = consulta.solicitudes_del_rango(dia, hoy, hoy)
+    assert [s.msg_id for s in en_panel] == ["ID-2"] and reglas.contar_correos(en_panel)["rechazados"] == 0
+
+
+def test_si_una_oc_del_registro_si_es_de_tesoreria_el_rechazo_se_muestra(robot, monkeypatch):
+    def leer(pdfs):
+        m = _metadata(pdfs, "1")
+        m["OCTotales"] = {"1": 100.0, "2": 50.0}
+        m["FacturasIndividuales"].append({"referencia": "F2", "total": "80.00", "orden_compra": "2", "nit_emisor": "COINCIDE"})
+        m["FueraDeCarteraPorOC"] = {"1": {"gerente": "DOUGLAS MALDONADO", "detalle": "x"}}
+        return m
+    monkeypatch.setattr(correo, "extract_metadata_from_documents", leer)
+    monkeypatch.setattr(correo, "_avisar_proveedor", lambda *a, **k: None)
+    robot.buzon = BuzonFalso([_mensaje(1)])
+    _correr()
+    s = Solicitud.query.one()
+    assert s.estado == "Rechazada" and s.estado_contrasena is None and s.numero_rechazada == 1 and reglas.visible(s)
+
 def test_la_solicitud_de_un_excluido_solo_toma_numero_de_rechazada(robot, monkeypatch):
     # El robot la rechaza al crearla («No es de Tesorería»): no debe gastar un número de aceptadas
     monkeypatch.setattr(correo, "_rechazar_excluidas", lambda solicitudes: [

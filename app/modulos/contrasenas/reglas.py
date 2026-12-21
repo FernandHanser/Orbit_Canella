@@ -303,7 +303,12 @@ ESTADOS_EN_TRAMITE = ("PENDIENTE", "ERROR", "GRABANDO", "VALIDADA", "ESPERANDO_O
 # Contraseña que alguien creó directo en STOD mientras el registro esperaba: ya está procesada y el registro no se
 # muestra en el panel (Tesorería, 18/12/2026). No se borra: queda en la base con la contraseña de STOD.
 CREADA_EN_STOD = "CREADA_EN_STOD"
-ESTADOS_OCULTOS = (CREADA_EN_STOD,)
+# Rechazo de algo que Tesorería no tramita (gestión propia de Grafipronto y los talleres, gerente fuera de su cartera,
+# otra empresa del grupo, cuenta contable no admitida): no le interesa verlo en el panel (Tesorería, 21/12/2026).
+# Queda en la base con su motivo y sus documentos en Rechazadas.
+NO_LA_TRAMITA_TESORERIA = "NO_LA_TRAMITA_TESORERIA"
+RECHAZOS_FUERA_DE_TESORERIA = ("GESTION_PROPIA", "FUERA_DE_CARTERA", "OTRA_EMPRESA_GRUPO", "CUENTA_NO_ADMITIDA")
+ESTADOS_OCULTOS = (CREADA_EN_STOD, NO_LA_TRAMITA_TESORERIA)
 
 
 def visible(s) -> bool:
@@ -361,8 +366,9 @@ _RESUELTAS = {
     "ESPERANDO_OC": ("Esperando OC", "yellow", "player-pause"),
     "COMPLETADA_EN_OTRO": ("Completada en otro", "yellow", "arrows-split"),
     CREADA_EN_STOD: ("Creada en STOD", "green", "file-certificate"),
+    NO_LA_TRAMITA_TESORERIA: ("No la tramita Tesorería", "red", "ban"),
 }
-_SIN_ENVIO = {"RECHAZADA", "ANULADA", "COMPLETADA_EN_OTRO", CREADA_EN_STOD}
+_SIN_ENVIO = {"RECHAZADA", "ANULADA", "COMPLETADA_EN_OTRO", CREADA_EN_STOD, NO_LA_TRAMITA_TESORERIA}
 _PENDIENTES = {
     "LISTA": ("Validar", "green", "circle-check"),
     "REVISAR": ("Revisar y validar", "yellow", "alert-triangle"),
