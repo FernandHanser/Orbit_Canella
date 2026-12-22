@@ -18,7 +18,7 @@ from app.core.paginacion import POR_PAGINA, PaginaLista, pagina_actual
 from app.core.permisos import puede_administrar
 from app.extensions import db
 
-from . import configuracion, documentos, reglas, servicios
+from . import configuracion, documentos, panorama, reglas, servicios
 from . import sellos as sellos_pdf
 from .envio import CorreoNoEnviado
 from .models import Paquete
@@ -73,6 +73,29 @@ def paquetes():
     pagina = Paquete.query.order_by(Paquete.creado_en.desc(), Paquete.id.desc()).paginate(
         page=pagina_actual(), per_page=POR_PAGINA, error_out=False)
     return render_template("expedientes_seguros/paquetes.html", paquetes=pagina.items, pagina=pagina)
+
+
+@bp.route("/panorama")
+def ver_panorama():
+    hoy = date.today()
+    mes = request.args.get("mes", hoy.strftime("%Y-%m"))
+    ceco = request.args.get("ceco") or configuracion.ceco_por_defecto()
+    try:
+        inicio_mes = date.fromisoformat(mes + "-01")
+    except ValueError:
+        abort(400)
+    if not (1900 <= inicio_mes.year <= 9998 and ceco.isdecimal() and len(ceco) <= 6):
+        abort(400)
+    try:
+        filas = servicios.bandeja(ceco)
+        pendientes = len(filas)
+        antiguos = sum(1 for f in filas if f.pendiente.expediente and (hoy - f.pendiente.expediente).days > 7)
+    except (configuracion.ConfiguracionIncompleta, SapNoDisponible):
+        pendientes = None
+        antiguos = 0
+    dias_visibles = hoy.day if inicio_mes == hoy.replace(day=1) else (31 if inicio_mes < hoy else 0)
+    return render_template("expedientes_seguros/panorama.html", mes=mes, ceco=ceco, antiguos=antiguos,
+                           dias_visibles=dias_visibles, pendientes=pendientes, **panorama.resumen(inicio_mes, ceco))
 
 
 def _inicio_de_hoy_utc() -> datetime:

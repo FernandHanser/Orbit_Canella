@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% from "_macros.html" import encabezado %}
+{% block titulo %}Panorama · Expedientes de Seguros{% endblock %}
+{% block encabezado %}
+  {% call encabezado("Panorama", "Expedientes de Seguros") %}
+    <form method="get" class="d-flex flex-wrap gap-2 align-items-end">
+      <label class="form-label mb-0">Mes<input class="form-control mt-1" type="month" name="mes" value="{{ mes }}" required></label>
+      <label class="form-label mb-0">Centro de costo<input class="form-control mt-1" name="ceco" size="10" inputmode="numeric" pattern="[0-9]{1,6}" maxlength="6" value="{{ ceco }}" required></label>
+      <button class="btn btn-primary">Consultar</button>
+    </form>
+  {% endcall %}
+{% endblock %}
+{% macro porcentaje(n, base) %}{{ '%.1f%%'|format(100*n/base) if base else '—' }}{% endmacro %}
+{% macro proporcion(titulo, n, base, nota, tono) %}
+  <div class="col-12 col-sm-6 col-xl-3 bg-{{ tono }}-lt"><div class="p-3 text-body">
+    <span class="fw-medium">{{ titulo }}</span>
+    <div class="d-flex align-items-center gap-2 mt-2 mb-1">
+      {% if base %}
+        <svg width="34" height="34" viewBox="0 0 40 40" class="text-{{ tono }}" aria-hidden="true">
+          <circle cx="20" cy="20" r="16" fill="none" stroke="currentColor" stroke-opacity=".15" stroke-width="5"/>
+          <circle cx="20" cy="20" r="16" fill="none" stroke="currentColor" stroke-width="5" pathLength="100"
+                  stroke-dasharray="{{ 100*n/base }} 100" transform="rotate(-90 20 20)"/>
+        </svg>
+      {% endif %}
+      <strong class="h1 m-0 lh-lg">{{ porcentaje(n, base) }}</strong>
+    </div>
+    <div class="text-secondary small">{{ n }} de {{ base }} {{ nota }}</div>
+  </div></div>
+{% endmacro %}
+{% block contenido %}
+{% include "expedientes_seguros/_pestanas.html" %}
+<div class="card mb-3 overflow-hidden">
+  <div class="row g-0">
+    <div class="col-lg-9">
+      <div class="card-body">
+        <h2 class="subheader mb-3">Actividad del mes · {{ mes }} · CECO {{ ceco }}</h2>
+        <div class="row g-0 rounded overflow-hidden">
+          <div class="col-12 col-sm-6 col-xl-3 bg-azure-lt"><div class="p-3 text-body">
+            <a class="text-reset fw-medium" href="#evolucion">Expedientes</a>
+            <div class="h1 text-blue mt-2 mb-1 lh-lg">{{ total }}</div>
+            <div class="text-secondary small">{{ paquetes ~ ' paquetes' if paquetes else 'Sin paquetes este mes' }}</div>
+          </div></div>
+          <div class="col-12 col-sm-6 col-xl-3 bg-indigo-lt"><div class="p-3 text-body">
+            <span class="fw-medium">Tiempo mediano</span>
+            <div class="h1 mt-2 mb-1 lh-lg">{{ '%d min %02d s'|format(*mediana) if mediana else '—' }}</div>
+            <div class="text-secondary small">{{ porcentaje(rapidos, medidos) ~ ' en hasta 5 min · ' ~ medidos ~ ' medidos' if medidos else 'Sin tiempos registrados' }}</div>
+          </div></div>
+          {{ proporcion('Checklist completo', completos, evaluables, 'evaluables', 'teal') }}
+          {{ proporcion('Envío desde ORBIT', enviados, total, 'con registro', 'blue') }}
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-3 {{ 'bg-orange-lt' if antiguos else 'bg-blue-lt' }}">
+      <div class="card-body text-body">
+        <h2 class="subheader mb-3"><i class="ti ti-inbox me-1"></i> Pendientes hoy</h2>
+        <div class="d-flex align-items-center gap-2">
+          <strong class="display-5 fw-semibold m-0">{{ pendientes if pendientes != none else '—' }}</strong>
+          <span class="fw-medium">{{ 'por armar' if pendientes != none else 'SAP no disponible' }}</span>
+        </div>
+        {% if pendientes != none %}
+          <div class="small mt-1">Más de 7 días desde el PDF · {{ antiguos }}</div>
+          <a class="d-inline-block mt-2 fw-medium text-reset" href="{{ url_for('expedientes_seguros.inicio', ceco=ceco) }}">Revisar bandeja <i class="ti ti-arrow-right"></i></a>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+<div class="row row-cards mb-3">
+  <div class="col-lg-4" id="evolucion">
+    <div class="card h-100">
+      <div class="card-header"><h3 class="card-title"><i class="ti ti-chart-bar text-blue me-2"></i>Expedientes por mes</h3></div>
+      <div class="card-body">
+        {% set maximo = evolucion|map(attribute=1)|max or 1 %}
+        {% for periodo, cantidad in evolucion %}
+          <div class="d-flex gap-3 align-items-center mb-2">
+            <a href="{{ url_for('expedientes_seguros.ver_panorama', mes=periodo, ceco=ceco) }}">{{ periodo }}</a>
+            <progress class="flex-fill w-50" aria-label="Expedientes en {{ periodo }}" value="{{ cantidad }}" max="{{ maximo }}"></progress>
+            <strong class="text-blue">{{ cantidad }}</strong>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-8" id="aseguradoras">
+    <div class="card h-100">
+      <div class="card-header"><h3 class="card-title"><i class="ti ti-building text-teal me-2"></i>Expedientes por aseguradora</h3></div>
+      <div class="table-responsive">
+        <table class="table table-vcenter card-table">
+          <thead><tr><th>Aseguradora</th><th class="text-end">Expedientes</th><th class="text-end">% del mes</th></tr></thead>
+          <tbody>
+          {% for aseguradora, cantidad in principales %}
+            <tr>
+              <td class="text-wrap"><span class="text-secondary me-2">{{ loop.index }}.</span>{{ aseguradora }}</td>
+              <td class="text-end fw-bold">{{ cantidad }}</td>
+              <td class="text-end text-teal fw-semibold">{{ porcentaje(cantidad, total) }}</td>
+            </tr>
+          {% else %}<tr><td colspan="3">Sin aseguradoras identificadas en el período.</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="card-footer text-secondary">Las cinco principales por llamadas únicas · {{ total }} expedientes en el mes</div>
+    </div>
+  </div>
+</div>
+<section class="card mb-3 w-100 overflow-hidden" id="actividad" aria-labelledby="titulo-actividad">
+  <div class="card-header">
+    <h3 class="card-title" id="titulo-actividad"><i class="ti ti-calendar-stats text-blue me-2"></i>Expedientes por día</h3>
+  </div>
+  <div class="card-body w-100">
+    {% if total %}
+      <div class="row g-3 mb-3">
+        <div class="col-md-6">
+          <div class="subheader">Del 1 al 10</div>
+          <strong class="h2 text-blue me-2">{{ porcentaje(primeros_diez, total) }}</strong>
+          {{ primeros_diez }} de {{ total }} expedientes del mes
+        </div>
+        <div class="col-md-6">
+          <div class="subheader">{{ 'Día de mayor actividad' if picos|length == 1 else 'Días de mayor actividad' }}</div>
+          <strong class="h2 text-teal me-2">{{ 'Día' if picos|length == 1 else 'Días' }} {{ picos|join(', ') }}</strong>
+          {{ pico }} {{ 'expediente' if pico == 1 else 'expedientes' }}{{ ' por día' if picos|length > 1 }}
+        </div>
+      </div>
+      <div class="table-responsive w-100 overflow-auto" tabindex="0" role="region" aria-label="Primeros armados por día del mes">
+        <table class="table table-borderless text-center mb-0">
+          <tbody><tr>
+          {% for n in diarios %}
+            {% set dia = loop.index %}
+            {% set tono = 'teal' if n == pico else ('blue' if dia <= 10 else 'secondary') %}
+            <td class="p-0 align-bottom {{ 'bg-blue-lt' if dia <= 10 and dia <= dias_visibles }}">
+              <span class="visually-hidden">Día {{ dia }}: </span>
+              {% if n %}
+                <div class="fw-bold text-{{ tono }} small pt-1">{{ n }}</div>
+                <svg width="24" height="{{ (110*n/pico)|round|int + 2 }}" class="text-{{ tono }}" aria-hidden="true">
+                  <rect x="3" width="18" height="100%" rx="3" fill="currentColor"/>
+                </svg>
+              {% elif dia <= dias_visibles %}<span class="small text-secondary">0</span>
+              {% else %}<span class="visually-hidden">Día futuro</span>{% endif %}
+            </td>
+          {% endfor %}
+          </tr></tbody>
+          <tfoot><tr>{% for n in diarios %}
+            <th scope="col" class="px-1 py-2 {{ 'text-teal fw-bold' if n == pico else 'text-secondary' }}">
+              <span class="d-inline-block">{{ '%02d'|format(loop.index) }}</span>
+            </th>
+          {% endfor %}</tr></tfoot>
+        </table>
+      </div>
+      <div class="text-secondary small mt-2">Cada llamada cuenta el día de su primer armado del mes. Los días futuros quedan en blanco.</div>
+    {% else %}<span class="text-secondary">Sin expedientes para el período seleccionado.</span>{% endif %}
+  </div>
+</section>
+{% endblock %}

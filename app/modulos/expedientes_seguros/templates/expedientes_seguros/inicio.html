@@ -3,12 +3,12 @@
 {% block titulo %}Expedientes de Seguros{% endblock %}
 {% block encabezado %}
   {% call encabezado("Expedientes de Seguros (Taller)", "Automatizaciones") %}
-    <a class="btn" href="{{ url_for('expedientes_seguros.paquetes') }}"><i class="ti ti-files me-2"></i>Historial</a>
     <a class="btn" href="{{ url_for('expedientes_seguros.mi_firma') }}"><i class="ti ti-signature me-2"></i>Mi firma</a>
     {% if puede_administrar() %}<a class="btn" href="{{ url_for('expedientes_seguros.aseguradoras') }}"><i class="ti ti-settings-cog me-2"></i>Aseguradoras y correo</a>{% endif %}
   {% endcall %}
 {% endblock %}
 {% block contenido %}
+{% include "expedientes_seguros/_pestanas.html" %}
 {% include "expedientes_seguros/_modo_envio.html" %}
 {% if falta_config %}
   <div class="alert alert-warning"><div><h4 class="alert-title">Módulo sin conexión a SAP</h4>

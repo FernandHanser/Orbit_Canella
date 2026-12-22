@@ -503,6 +503,60 @@ def test_ruta_accesible_cambia_el_servidor_de_la_ruta_unc():
 
 # ======================================================================= bandeja
 
+def test_panorama_por_llamada_y_mes_local(entorno, cajero):
+    from datetime import datetime
+
+    hoy = date.today()
+    entorno.bandeja = [Pendiente(88888, "A", "Seguros", "", hoy - timedelta(days=30), hoy - timedelta(days=12))]
+    with cajero.application.app_context():
+        for llamada, hora, segundos, enviado, ceco in [
+            (1, 5, 10, True, "1602"), (2, 6, 300, False, "1602"), (2, 7, 5, True, "1602"),
+            (3, 8, 340, False, "1602"), (4, 9, 55, True, "1603"),
+        ]:
+            fecha = datetime(2026, 12, 1, hora)
+            db.session.add(Paquete(call_id=llamada, ceco=ceco, creado_en=fecha, segundos_armado=segundos,
+                enviado_en=fecha if enviado else None, anexo="a", anexo_sha256="b", paginas="1",
+                cantidad_paginas=1, total_paginas=1, nombre_archivo="a.pdf",
+                checklist=json.dumps([dict(documento="DPI", obligatorio=True, presente=hora != 6)])))
+        db.session.commit()
+    ruta = "/m/expedientes_seguros/panorama?mes=2026-12&ceco=1602"
+    html = cajero.get(ruta).get_data(as_text=True)
+    assert "5 min 20 s" in html and "3 paquetes" in html and "88888" not in html
+    assert "card-status-top" not in html and "Actividad del mes" in html
+    assert html.count("50.0%") >= 3 and "Más de 7 días desde el PDF · 1" in html
+    assert cajero.get(ruta.replace("2026-12", "2026-13")).status_code == 400
+
+
+def test_panorama_agrupa_aseguradoras_y_excluye_regeneraciones(entorno, cajero):
+    from datetime import datetime
+    from app.modulos.expedientes_seguros.panorama import resumen
+
+    with cajero.application.app_context():
+        db.session.add(Aseguradora(nombre="Seguros QA", codigos=[CodigoAseguradora(codigo=c) for c in ("A", "B")]))
+        for llamada, codigo, dia in [(1, "A", 2), (1, "A", 11), (2, "B", 10), (3, "C", 11)]:
+            db.session.add(Paquete(call_id=llamada, ceco="1602", creado_en=datetime(2026, 12, dia, 12),
+                aseguradora_codigo=codigo, aseguradora_nombre=codigo, anexo="a", anexo_sha256="b",
+                paginas="1", cantidad_paginas=1, total_paginas=1, nombre_archivo="a.pdf"))
+        db.session.commit()
+        datos = resumen(date(2026, 12, 1), "1602")
+        assert datos["picos"] == [2, 10, 11] and datos["primeros_diez"] == 2
+        assert sum(datos["diarios"]) == 3 and len(datos["diarios"]) == 31
+        assert datos["principales"] == [("Seguros QA", 2), ("C", 1)]
+    html = cajero.get("/m/expedientes_seguros/panorama?mes=2026-12&ceco=1602").get_data(as_text=True)
+    assert "Expedientes por aseguradora" in html and "66.7%" in html
+    assert "Obligatorios sin marcar" not in html
+    assert "Expedientes por día" in html and "Detalle por llamada" not in html and "Pendientes de armar" not in html
+
+
+def test_panorama_sin_sap_y_sin_datos(cajero, monkeypatch):
+    def caida(ceco):
+        raise SapNoDisponible("sin conexión")
+
+    monkeypatch.setattr(servicios, "bandeja", caida)
+    html = cajero.get("/m/expedientes_seguros/panorama?ceco=1602").get_data(as_text=True)
+    assert "SAP no disponible" in html and "Sin paquetes" in html
+
+
 def test_bandeja_excluye_las_armadas_y_marca_la_antiguedad(entorno, cajero, monkeypatch):
     hoy = date.today()
     entorno.bandeja = [

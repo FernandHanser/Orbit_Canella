@@ -358,6 +358,28 @@ defecto, retención, permisos y CRUD de aseguradoras con dos códigos.
 
 No cubren SAP real ni la carpeta del servidor de archivos: se prueban con la primera llamada real.
 
+## Panorama
+
+En **Panorama**, elige mes y centro de costo. El período usa la hora de Guatemala.
+Cada llamada cuenta una vez aunque tenga varias versiones. El total de paquetes incluye todas.
+Los enlaces de la evolución de seis meses cambian el mes consultado.
+
+- El tiempo mediano y la proporción de hasta cinco minutos usan el primer armado del mes con
+  tiempo válido (si ese primer paquete carece de medición se excluye). Incluye pausas del visor.
+- La integridad usa el checklist histórico del primer paquete. Solo cuentan los casos evaluables
+  con obligatorios. Sin marcar significa que hay que revisar el PDF.
+- Las cinco aseguradoras con más expedientes se ordenan por llamadas únicas y por nombre en empates.
+  Se agrupan los códigos del catálogo actual y se usa el nombre guardado si no hay coincidencia.
+  El porcentaje se calcula sobre todas las llamadas del mes, incluso las que carecen de aseguradora.
+- El envío cuenta llamadas con alguna versión generada y enviada desde ORBIT en ese mes.
+  No acredita recepción. Los envíos externos por Outlook pueden quedar sin registro.
+- Los pendientes corresponden a hoy. El resumen enlaza a la bandeja paginada y distingue
+  los casos con más de siete días desde el último PDF. Si SAP falla, el mes sigue disponible.
+- El gráfico diario usa el primer armado de cada llamada por mes. Muestra el porcentaje del
+  día 1 al 10 y todos los máximos empatados. Los días futuros quedan en blanco.
+
+La base compartida puede contener pruebas. Validar su procedencia antes de presentar cifras oficiales.
+
 ## Pendiente
 
 1. ~~Confirmar los campos FEL~~: confirmados el 28/09/2026 (`U_DoctoSerie` / `U_DoctoNo`) con la factura 3151202 de MAPFRE.

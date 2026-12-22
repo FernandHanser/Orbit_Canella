@@ -1,0 +1,7 @@
+<nav class="nav nav-tabs mb-3" aria-label="Expedientes de Seguros">
+  {% for vista, nombre, icono in [('inicio','Bandeja','inbox'), ('paquetes','Historial','files'), ('ver_panorama','Panorama','chart-bar')] %}
+    {% set destino = 'expedientes_seguros.' ~ vista %}
+    <a class="nav-link{% if request.endpoint == destino %} active{% endif %}" {% if request.endpoint == destino %}aria-current="page"{% endif %}
+       href="{{ url_for(destino, ceco=ceco|default(request.args.get('ceco'))) }}"><i class="ti ti-{{ icono }} me-1" aria-hidden="true"></i>{{ nombre }}</a>
+  {% endfor %}
+</nav>
