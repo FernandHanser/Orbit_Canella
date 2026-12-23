@@ -175,6 +175,30 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      PDF digitales y cerca del 40 % de los escaneos), no se rechaza: la propuesta lleva la alerta «Revisar» y la
      contraseña no se crea sola. Si la OC ya tiene contraseña por su total, queda como DUPLICADO. En las 1,019 facturas
      aceptadas de oct-dic 2026, 36 eran de un mes anterior al del trámite y hoy se habrían rechazado.
+   - **Lectura de la fecha, el total y la pareja OC-factura (23/12/2026).** El 22/12 solo 11 de 60 facturas
+     traían una fecha legible y 4 rechazos (N.º 124 a 127) eran trámites que se debían aceptar. Cambios:
+     1. *Fecha de emisión.* Se leen también las casillas «DÍA MES AÑO» («15 12 2026», «22 DICIEMBRE 2026», con
+        el NIT en medio), la fecha detrás de «Guatemala,», el sello con la T y los dos puntos mal escaneados
+        («2026-12-10715.21.49»), la etiqueta separada de su fecha (encabezado de tabla, «FECHA:» sola) y el
+        encabezado de Claro con tres fechas (la emisión es la segunda). Ninguna fecha posterior al día en que llegó
+        el correo cuenta como emisión: Galma (N.º 128) daba su vencimiento 08/01/2027. La fecha lejos de su etiqueta
+        no se impone a la certificación: solo vale sin ella o si cae en los 5 días antes.
+     2. *Pareja OC-factura en un solo PDF.* Si el PDF empieza con una factura, cada factura va con la OC de la
+        hoja **siguiente**; antes iba con la anterior y Claro (N.º 124) quedó con cada factura en la OC equivocada.
+        Si una sola de las OC vecinas tiene el total de la factura, gana esa.
+     3. *Total.* Se lee «Valor en letras» (Disatel) y los centavos «CON 88/00». Para **confirmar** un monto de SAP
+        con el total en letras, una palabra destrozada vale si se parece a la del monto con un margen de 0.10
+        (FERCA, N.º 125: «IRIINTA» → TREINTA, Q1,136.00); para deducir el total sigue el margen de 0.15.
+     4. *Facturas que se descartaban.* La hoja que solo repite la autorización de la factura de una hoja anterior
+        del mismo PDF es su continuación y le aporta el total (Disatel, N.º 126, Q10,430.00). Si el número escrito
+        difiere en un solo dígito del que da la autorización y la serie está escrita aparte, vale el de la
+        autorización, con una nota en la factura (FERCA). Se acepta «No."» como etiqueta del número (SILSA, N.º 127).
+     En 1,340 facturas ya leídas: con fecha de 1,095 a 1,245; cambian 2 fechas (ambas DISMAR, ahora la de emisión y
+     no la de impresión) y 5 totales (ahora el escrito en letras). Los 27 aceptados del 21 y 22/12 dan las mismas
+     facturas, totales y OC. No se reprocesa nada de lo ya aceptado o rechazado. Pruebas:
+     `test_formatos_del_22_de_diciembre`, `test_una_fecha_posterior_a_la_llegada_no_es_la_emision`,
+     `test_si_el_pdf_empieza_con_factura_va_con_la_oc_vecina_de_su_monto`, `test_valor_en_letras`,
+     `TestNumeroConUnDigitoMalLeido` y `TestHojaDeContinuacion`.
    - **Liquidación de la gestora de placas (21/12/2026).** Las gestoras de placas (Zamara Rodas y Osberto Salazar,
      «Placascanella») cobran con una sola OC sus honorarios, que facturan («Factura presentada por gestora en su
      Liquidación»), y lo que pagaron por Canella sin factura propia: el impuesto de circulación (cuenta 21020210,

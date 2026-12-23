@@ -68,7 +68,7 @@ def robot(app, tmp_path, monkeypatch):
     monkeypatch.setattr(views, "fuente_stod", lambda: estado.stod)
     monkeypatch.setattr(tareas, "fuente_buzon", lambda config: estado.buzon)
 
-    def leer(pdfs):
+    def leer(pdfs, recibido=None):
         import os
         oc = os.path.basename(pdfs[0]).split("-")[1].split(".")[0]
         if oc in estado.falla_en:
@@ -245,7 +245,7 @@ def test_los_correos_sin_pdf_no_cuentan_para_el_lote(robot):
     assert r.resultado["ignorados"] == 7 and r.resultado["procesados"] == 1
 
 
-def _sin_oc_ni_factura(pdfs):
+def _sin_oc_ni_factura(pdfs, recibido=None):
     """Lo que devuelve el OCR de una liquidación o una planilla: ninguna página es OC ni factura."""
     return {"NIT": "NIT_DESCONOCIDO", "OrdenCompra": "OC_DESCONOCIDA", "FacturaReferencia": "FACTURA_DESCONOCIDA",
             "Empresa": "EMPRESA_DESCONOCIDA", "Autorizador": "AUTORIZADOR_DESCONOCIDO", "OCTotales": {},
@@ -326,7 +326,7 @@ class TestCorreoDeOtroTramite:
         assert r.resultado["procesados"] == 1 and [s.msg_id for s in Solicitud.query.all()] == ["ID-1"]
 
     def test_no_cuenta_para_el_lote(self, otro, monkeypatch):
-        def leer(pdfs):
+        def leer(pdfs, recibido=None):
             return _metadata(pdfs, "9") if "OC-9" in pdfs[0] else _sin_oc_ni_factura(pdfs)
         monkeypatch.setattr(correo, "extract_metadata_from_documents", leer)
         otro.buzon = BuzonFalso([dict(_mensaje(1), subject="Planilla IGSS"), _mensaje(9)], {"ID-1": [_adjunto("Voucher.pdf")], "ID-9": [_adjunto("OC-9.pdf")]})
@@ -395,7 +395,7 @@ def test_cada_correo_toma_el_siguiente_numero_de_su_lista(robot, monkeypatch):
     gasta número: lo toma cuando se vuelve a procesar."""
     import os
 
-    def leer(pdfs):
+    def leer(pdfs, recibido=None):
         nombre = os.path.basename(pdfs[0])
         if nombre.startswith("scan"):
             return _sin_oc_ni_factura(pdfs)
@@ -443,7 +443,7 @@ def test_lo_que_no_tramita_tesoreria_no_se_muestra_ni_toma_numero(robot, monkeyp
     admitida no le interesan; quedan en la base pero no en el panel (N.º 101, 102 y 107 del 21/12)."""
     import os
     monkeypatch.setattr(correo, "extract_metadata_from_documents",
-                        lambda pdfs: dict(_metadata(pdfs, os.path.basename(pdfs[0]).split("-")[1].split(".")[0]), **marca))
+                        lambda pdfs, recibido=None: dict(_metadata(pdfs, os.path.basename(pdfs[0]).split("-")[1].split(".")[0]), **marca))
     robot.buzon = BuzonFalso([_mensaje(1), _mensaje(2)], {"ID-1": [_adjunto("OC-1.pdf")], "ID-2": [_adjunto("OC-2.pdf")]})
     _correr(lote="2")
     oculta = Solicitud.query.filter_by(msg_id="ID-1").one()
@@ -459,7 +459,7 @@ def test_lo_que_no_tramita_tesoreria_no_se_muestra_ni_toma_numero(robot, monkeyp
 
 
 def test_si_una_oc_del_registro_si_es_de_tesoreria_el_rechazo_se_muestra(robot, monkeypatch):
-    def leer(pdfs):
+    def leer(pdfs, recibido=None):
         m = _metadata(pdfs, "1")
         m["OCTotales"] = {"1": 100.0, "2": 50.0}
         m["FacturasIndividuales"].append({"referencia": "F2", "total": "80.00", "orden_compra": "2", "nit_emisor": "COINCIDE"})

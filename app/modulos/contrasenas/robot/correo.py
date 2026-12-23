@@ -1099,8 +1099,8 @@ def _procesar_un_correo(msg, buzon, stod, emitir=None) -> bool:
     
     log.info(f"Se descargaron {len(rutas_pdfs)} adjuntos al directorio temporal.")
     
-    # 2. Extraer datos con OCR
-    metadata = extract_metadata_from_documents(rutas_pdfs)
+    # 2. Extraer datos con OCR (con el día de llegada en Guatemala: ninguna factura se emite después)
+    metadata = extract_metadata_from_documents(rutas_pdfs, reglas.dia_de_llegada(_fecha_recibido(msg)))
     # Imágenes adjuntas como archivo (no las pegadas en el cuerpo, que son logos y firmas): si falta la OC o la
     # factura, suele ser ella y se le pide al proveedor en PDF
     metadata["ImagenesAdjuntas"] = [a.get("name") for a in adjuntos if not a.get("isInline") and (
@@ -1559,7 +1559,7 @@ def _confirmar_totales_con_letras(metadata, datos) -> list:
     deduce: al leer los documentos el total de la OC escaneada también puede estar mal (Globustek, rechazada N.º 71
     del 18/12/2026: «SEISC/E/VIOS» y la OC leída Q3.65; se tomó una línea de Q2,761.00 por total y se rechazó la OC
     de Q3,651.00 por faltante). Devuelve las referencias corregidas."""
-    from .ocr import total_en_letras_confirma, total_sin_punto_confirma
+    from .ocr import texto_completo, total_en_letras_confirma, total_sin_punto_confirma
     facturas = metadata.get("FacturasIndividuales") or []
     confirmadas = []
     for oc, d in datos.items():
@@ -1571,8 +1571,8 @@ def _confirmar_totales_con_letras(metadata, datos) -> list:
             falta = round(total_sap - sum(_monto_factura(f.get("total")) for f in de_la_oc if f is not fac), 2)
             if falta <= 0 or abs(falta - _monto_factura(fac.get("total"))) <= 0.05:
                 continue
-            como = ("su total en letras" if total_en_letras_confirma(fac.get("texto"), falta) else
-                    "su fila de totales sin el punto decimal" if total_sin_punto_confirma(fac.get("texto"), falta)
+            como = ("su total en letras" if total_en_letras_confirma(texto_completo(fac), falta) else
+                    "su fila de totales sin el punto decimal" if total_sin_punto_confirma(texto_completo(fac), falta)
                     else None)
             if como:
                 log.info(f"Factura {fac.get('referencia')}: total Q{falta:,.2f}, confirmado por {como} y el "
@@ -1919,7 +1919,8 @@ def recalcular_propuesta(log_entry, stod):
     if not pdfs:
         raise RuntimeError("La carpeta del registro no tiene los PDF de la OC y las facturas.")
 
-    metadata = extract_metadata_from_documents(pdfs)
+    metadata = extract_metadata_from_documents(
+        pdfs, reglas.dia_de_llegada(log_entry.recibido) if log_entry.recibido else None)
     stod_db = stod
     _completar_con_sap(metadata, stod_db)
     esperadas = {str(l['referencia']): l for l in propias}
