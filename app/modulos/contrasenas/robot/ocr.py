@@ -1343,6 +1343,54 @@ def mencion_otra_empresa(texto):
     return plano[max(0, m.start() - 40):m.end() + 25].strip()
 
 
+# Empresas del grupo con contraseñas en STOD, con el NIT y la razón social de su base de SAP (OADM, 23/12/2026):
+# NIT → (empresa en STOD, razón social, nombre en la factura). Tesorería hace la contraseña de una factura a su
+# nombre en esa empresa (MQ-1125, IP-322, D-207 y D-208 de nov-dic 2026), no en Canella
+EMPRESAS_DEL_GRUPO = {
+    '3454118': ('TALLER', 'Mantenimiento Automotriz, S.A.', r'MANTENIMIENTO\s*AUTOMOTRI[ZS]'),
+    '97256110': ('Soluciones en Colocación y Recuperación, S.A.', 'Soluciones en Colocación y Recuperación, S.A.',
+                 r'SOLUCIONES\s*EN\s*COLOCACI'),
+    '335924': ('MAQUIPOS', 'Maquinaria y Equipos, S.A.', r'MAQUINARIA\s*Y\s*EQUIPOS'),
+    '45587000': ('VESA', 'Vehículos Económicos, S.A.', r'VEH[IÍ]CULOS\s*ECON[OÓ]MICOS'),
+    '574872': ('INVERCA', 'Inverca, S.A.', r'INVERCA'),
+}
+_RE_NIT_RECEPTOR = re.compile(r'NI[TlI1]\s*(?:DEL\s*)?(?:RECEPTOR|COMPRADOR|ADQUIRIENTE|CLIENTE)\s*[:.;]?\s*'
+                              r'([0-9][0-9 -]{3,11}[0-9Kk])(?![0-9])', re.IGNORECASE)
+_RE_NOMBRE_CANELLA = re.compile(r'C\s?A\s?N\s?[EI]\s?L\s?L?\s?A', re.IGNORECASE)
+_RE_NIT_CANELLA = re.compile(r'(?<![0-9])0*3\s?2\s?5\s?6\s?[1Il]\s?-?\s?[9g](?![0-9])')
+
+
+def _es_nit_canella(digitos: str) -> bool:
+    """True si los dígitos son el NIT de Canella (325619), recortado o con un dígito mal leído."""
+    digitos = digitos.lstrip('0')
+    return (len(digitos) >= 5 and '325619'.startswith(digitos)) or (
+        len(digitos) == 6 and sum(a != b for a, b in zip(digitos, '325619')) <= 1)
+
+
+def receptor_de_otro(texto: str) -> dict | None:
+    """{nit, empresa_stod, nombre} si la factura está a nombre de otro y no de Canella, o None. Vale el NIT del
+    receptor etiquetado («NIT Receptor», «NIT del cliente»…) y, sin él, que una factura FEL no nombre a Canella ni
+    su NIT en ninguna parte; entonces se busca el NIT o el nombre de otra empresa del grupo. ``empresa_stod`` y
+    ``nombre`` solo para las empresas del grupo. En 2,157 facturas FEL de nov-dic 2026 marca 1 de 1,134 aceptadas
+    (la A-96149, a nombre de Grupo Los Tres: el proveedor la cambió por otra a nombre de Canella y la contraseña
+    quedó duplicada) y 58 de 1,023 rechazadas y escaneos, 47 de ellas a nombre de otra empresa del grupo."""
+    texto = texto or ''
+    nits = [re.sub(r'[^0-9K]', '', m.group(1).upper()).lstrip('0') for m in _RE_NIT_RECEPTOR.finditer(texto)]
+    if nits:
+        if any(_es_nit_canella(n) for n in nits):
+            return None
+        nit = nits[0]
+    elif _RE_NOMBRE_CANELLA.search(texto) or _RE_NIT_CANELLA.search(texto) or not _tiene_autorizacion_fel(texto):
+        return None
+    else:
+        nit = next((n for n, (_, _, nombre) in EMPRESAS_DEL_GRUPO.items()
+                    if re.search(r'(?<![0-9])%s\s?-?\s?%s(?![0-9])' % (n[:-1], n[-1]), texto)
+                    or re.search(nombre, texto, re.IGNORECASE)), None)
+    empresa = EMPRESAS_DEL_GRUPO.get(nit)
+    return {"nit": f"{nit[:-1]}-{nit[-1]}" if nit else None,
+            "empresa_stod": empresa[0] if empresa else None, "nombre": empresa[1] if empresa else None}
+
+
 def gerentes_de_persona(texto, nombre_oc, autorizadores_db):
     """Gerentes autorizadores (tabla Autorizadores) de quien realizó la OC, en el orden del panel; [] si no
     está registrado. Una persona puede tener varios (Excel de Tesorería): el de cada OC lo decide elegir_gerente.
@@ -2412,6 +2460,15 @@ def extract_metadata_from_documents(pdf_paths: list, recibido=None) -> dict:
             log.warning(f"No se pudo sumar totales: {e}")
             metadata["FacturaTotal"] = totales_encontrados[0]
     
+    # Con el texto completo de cada factura (sus hojas de continuación ya unidas). Solo en las OC de Canella: las de
+    # VESA o Maquipos van a nombre de su empresa
+    if metadata.get("Empresa") in ("CANELLA SOCIEDAD ANONIMA", "EMPRESA_DESCONOCIDA"):
+        for f in facturas_individuales:
+            otro = receptor_de_otro(texto_completo(f))
+            if otro:
+                f["receptor_otro"] = otro
+                log.warning(f"  ⚠️ La factura {f.get('referencia')} no está a nombre de Canella: {otro}")
+
     # Exportar la lista individual para que el PDF la renderice fila por fila
     metadata["FacturasIndividuales"] = facturas_individuales
 

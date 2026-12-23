@@ -263,6 +263,21 @@ def armar_contrasena_propuesta(registro, metadata, datos_comprobante, stod, line
             leido = f" (se leyó '{f['nit_emisor_leido']}')" if f.get("nit_emisor_leido") else ""
             alerta("revisar", f"No se pudo confirmar que la factura {f.get('referencia')} sea del NIT {nit}{leido}; "
                               "verifique el emisor en el documento.", "nit", f.get("referencia"))
+        if f.get("receptor_otro"):
+            # No se rechaza: Tesorería grabó a mano facturas a nombre de terceros (A-96149, A-96213) y las de otra
+            # empresa del grupo las hace en esa empresa; sin la alerta la contraseña se crearía sola
+            otro, ref = f["receptor_otro"], f.get("referencia")
+            if otro.get("empresa_stod"):
+                mensaje = (f"Factura a nombre de otro: la factura {ref} está a nombre de {otro['nombre']} (NIT "
+                           f"{otro['nit']}), no de Canella. Si corresponde, su contraseña se hace en la empresa "
+                           f"{otro['empresa_stod']} de STOD.")
+            elif otro.get("nit"):
+                mensaje = (f"Factura a nombre de otro: la factura {ref} está a nombre del NIT {otro['nit']}, no de "
+                           "Canella, S.A. (NIT 32561-9). Confirme con el proveedor antes de crear la contraseña.")
+            else:
+                mensaje = (f"Factura a nombre de otro: en la factura {ref} no aparece Canella, S.A. ni su NIT 32561-9. "
+                           "Confirme a nombre de quién está antes de crear la contraseña.")
+            alerta("revisar", mensaje, "receptor", ref)
         if "fecha_emision" in f and not f["fecha_emision"]:
             # Solo se tramitan facturas del mes vigente; sin la fecha el robot no pudo comprobarlo y no la crea solo
             alerta("revisar", f"No se pudo leer la fecha de emisión de la factura {f.get('referencia')}; confirme que "
