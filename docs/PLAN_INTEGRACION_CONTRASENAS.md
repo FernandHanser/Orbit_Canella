@@ -199,6 +199,18 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      `test_formatos_del_22_de_diciembre`, `test_una_fecha_posterior_a_la_llegada_no_es_la_emision`,
      `test_si_el_pdf_empieza_con_factura_va_con_la_oc_vecina_de_su_monto`, `test_valor_en_letras`,
      `TestNumeroConUnDigitoMalLeido` y `TestHojaDeContinuacion`.
+   - **Factura a nombre de otro (23/12/2026).** La factura debe estar a nombre de Canella, S.A. (NIT 32561-9). Antes
+     no se revisaba: solo el emisor (factura de otro NIT) y la mención de Mauto. En STOD de producción, Tesorería
+     hace la contraseña de una factura a nombre de otra empresa del grupo en esa empresa (MQ-1125, IP-322, D-207 y
+     D-208 de nov-dic 2026). Las dos de terceros con contraseña de Canella (A-96149, Grupo Los Tres Guatemala, y
+     A-96213, Multicopy) no se pagaron: el proveedor mandó después otra factura a nombre de Canella, SAP registró y
+     pagó esa, y las dos contraseñas quedaron duplicadas en STOD. Por eso no se rechaza: la factura lleva la alerta
+     «Factura a nombre de otro» (revisar) y la contraseña no se crea sola. Vale el NIT del receptor etiquetado
+     («NIT Receptor», «NIT del cliente») y, sin él, que una factura FEL no nombre a Canella ni su NIT. Si es de
+     Taller, SCR, Maquipos, VESA o INVERCA (NIT de su base de SAP), la alerta dice en qué empresa de STOD va. Solo
+     en las OC de Canella. En 2,157 facturas FEL de nov-dic 2026 marca 1 de las 1,134 aceptadas (la A-96149) y 58
+     de las 1,023 rechazadas y escaneos (47 de otra empresa del grupo). Pruebas: `TestFacturaANombreDeOtro`,
+     `test_factura_a_nombre_de_otro_no_se_crea_sola` y `test_factura_a_nombre_de_otro_entra_aceptada_y_no_se_crea_sola`.
    - **Liquidación de la gestora de placas (21/12/2026).** Las gestoras de placas (Zamara Rodas y Osberto Salazar,
      «Placascanella») cobran con una sola OC sus honorarios, que facturan («Factura presentada por gestora en su
      Liquidación»), y lo que pagaron por Canella sin factura propia: el impuesto de circulación (cuenta 21020210,

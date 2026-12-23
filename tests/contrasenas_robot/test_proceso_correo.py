@@ -871,6 +871,19 @@ class TestRegistroCompleto:
         assert ("lista de facturas de terceros" in alerta["mensaje"]) is en_lista
         assert propuesta["estado"] != "BLOQUEADA"      # la alerta no impide aceptar
 
+    def test_factura_a_nombre_de_otro_entra_aceptada_y_no_se_crea_sola(self, bd, stod_falso):
+        from app.modulos.contrasenas.robot.propuesta import armar_contrasena_propuesta
+        otro = {"nit": "33592-4", "empresa_stod": "MAQUIPOS", "nombre": "Maquinaria y Equipos, S.A."}
+        [r] = self.evaluar(stod_falso(), receptor_otro=otro)
+        assert r["estado"] == "Aceptada" and r["estado_final"] == "COMPLETO_ACEPTADO"
+        datos = {"nit": "3037029-9", "nombre": "DISTRIBUIDORA EJEMPLO, S.A.", "codigo_proveedor": "P000123",
+                 "forma_pago": "BI-TRANSF-GTQ", "fecha_cheque": "2026-12-11"}
+        propuesta = armar_contrasena_propuesta(dict(r, autorizador="JUAN PEREZ - COMPRAS"), {"Empresa": "CANELLA"},
+                                               datos, stod_falso())
+        [alerta] = [a for a in propuesta["alertas"] if a["tipo"] == "receptor"]
+        assert alerta["nivel"] == "revisar" and "empresa MAQUIPOS de STOD" in alerta["mensaje"]
+        assert propuesta["estado"] == "REVISAR"
+
 
 class TestOcEnCero:
     """Caso 7 (#248 Daveco): la OC adjunta tiene total 0 en SAP. Nunca se genera contraseña con ella, el robot no la

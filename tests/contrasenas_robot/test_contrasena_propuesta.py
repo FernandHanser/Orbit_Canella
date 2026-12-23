@@ -138,6 +138,19 @@ class TestArmarPropuesta:
         p = armar(stod_falso(), facturas=[factura(nit_emisor="TERCERO", nit_emisor_leido="777")])
         assert "tercero" in tipos(p, "revisar")
 
+    @pytest.mark.parametrize("otro, texto", [
+        ({"nit": "57487-2", "empresa_stod": "INVERCA", "nombre": "Inverca, S.A."},
+         "está a nombre de Inverca, S.A. (NIT 57487-2), no de Canella. Si corresponde, su contraseña se hace en la "
+         "empresa INVERCA de STOD."),
+        ({"nit": "4651658-1", "empresa_stod": None, "nombre": None}, "está a nombre del NIT 4651658-1"),
+        ({"nit": None, "empresa_stod": None, "nombre": None}, "no aparece Canella, S.A. ni su NIT 32561-9"),
+    ])
+    def test_factura_a_nombre_de_otro_no_se_crea_sola(self, stod_falso, otro, texto):
+        p = armar(stod_falso(), facturas=[factura(receptor_otro=otro)])
+        [alerta] = [a for a in p["alertas"] if a["tipo"] == "receptor"]
+        assert alerta["nivel"] == "revisar" and alerta["referencia"] == "123456" and p["estado"] == "REVISAR"
+        assert alerta["mensaje"].startswith("Factura a nombre de otro:") and texto in alerta["mensaje"]
+
     def test_nota_del_proveedor_segun_sap(self, stod_falso):
         p = armar(stod_falso(), nota_proveedor={"nivel": "info", "mensaje": "Proveedor tomado de SAP"})
         assert "proveedor_sap" in tipos(p, "info") and p["estado"] == "LISTA"

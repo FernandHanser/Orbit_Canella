@@ -1616,3 +1616,65 @@ class TestHojaDeContinuacion:
         monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
         metadata = ocr.extract_metadata_from_documents([f"C:/t/{p}" for p in paginas])
         assert "texto_continuacion" not in metadata["FacturasIndividuales"][0]
+
+
+class TestFacturaANombreDeOtro:
+    """La factura debe estar a nombre de Canella. Tesorería hace la de otra empresa del grupo en esa empresa de STOD
+    (MQ-1125, D-207…) y no la rechaza: dos a nombre de terceros tienen contraseña de Canella (A-96149, A-96213),
+    pero el proveedor mandó después otra a nombre de Canella, que es la que SAP registró y pagó. Por eso el robot
+    no la rechaza: la marca para que la contraseña no se cree sola (23/12/2026)."""
+    # Water System Management a INVERCA (10/12/2026), como la de Claro del N.º 124 rechazado del 22/12/2026
+    INVERCA = ("Factura WATER SYSTEM MANAGEMENT, SOCIEDAD ANONIMA NÚMERO DE AUTORIZACIÓN: Nit Emisor: 100005942 "
+               "98DA8F09-636C-433B-B85A-DBCBADD4A97D WATER SYSTEM MANAGEMENT Serie: 98DA8F09 Número de DTE: 1668039483 "
+               "17 AVENIDA B 0-66 COLONIA EL MAESTRO, zona 15, GUATEMALA Numero Acceso: NIT Receptor: 574872 Fecha y hora "
+               "de emision: 10-dic-2026 14:12:06 Nombre Receptor: INVERCA, SOCIEDAD ANONIMA Moneda: GTQ")
+    # El mismo trabajo facturado a otra empresa (Solución Técnica Industrial, factura 2520989952 del 23/11/2026)
+    GRUPO_LOS_TRES = ("SOLUCION TECNICA INDUSTRIAL VICTOR MANUEL, IVOY CHICAS NIT: 29366836 Factura Cambiaria Electrónica "
+                      "Serie: 470EC556 No.: 2520989952 NOMBRE: GRUPO LOS TRES GUATEMALA SOCIEDAD ANONIMA DIRECCIÓN: "
+                      "Boulevard Liberacion 1-87 zona 9 NIT: 46516581 TOTAL Q 24,450.00 NÚMERO DE AUTORIZACIÓN: "
+                      "470EC556-9643-4100-BB90-2DD92CBA3DB4 FECHA DE CERTIFICACIÓN. 2026-11-23T15:48:18-06:00")
+    MAQUIPOS = ("Nombre: Dirección: NIT: Guatemala Serie: No.: Factura Electrónica D76CC91A 2006076171 MAQUINARIA Y "
+                "EQUIPOS, S.A. 7 AVENIDA 8-86 ZONA 9 GUATEMALA, GUATEMALA 335924 DOCUMENTO TRIBUTARIO ELECTRÓNICO "
+                "Autorización: D76CC91A-7794-4E5B-9C0A-1F2E3D4C5B6A")
+
+    def test_receptor_etiquetado_de_otra_empresa_del_grupo(self):
+        assert ocr.receptor_de_otro(self.INVERCA) == {"nit": "57487-2", "empresa_stod": "INVERCA",
+                                                      "nombre": "Inverca, S.A."}
+
+    def test_receptor_etiquetado_de_otro_nit(self):
+        texto = self.INVERCA.replace("NIT Receptor: 574872", "NIT Receptor: 46516581")
+        assert ocr.receptor_de_otro(texto) == {"nit": "4651658-1", "empresa_stod": None, "nombre": None}
+
+    def test_sin_receptor_etiquetado_ni_canella_en_la_factura(self):
+        assert ocr.receptor_de_otro(self.GRUPO_LOS_TRES) == {"nit": None, "empresa_stod": None, "nombre": None}
+        assert ocr.receptor_de_otro(self.MAQUIPOS) == {"nit": "33592-4", "empresa_stod": "MAQUIPOS",
+                                                       "nombre": "Maquinaria y Equipos, S.A."}
+
+    @pytest.mark.parametrize("texto", [
+        "Nit Emisor: 28416716 7CA27811-BA4E-4850-9AE8-B45D60419BEB NIT Receptor: 325619 Fecha y hora de emision",
+        # El OCR leyó mal el último dígito
+        "Nit Emisor: 28416716 7CA27811-BA4E-4850-9AE8-B45D60419BEB NIT Receptor: 32561-g Fecha y hora de emision",
+        GRUPO_LOS_TRES.replace("GRUPO LOS TRES GUATEMALA SOCIEDAD ANONIMA", "CANELLA SOCIEDAD ANONIMA"),
+        GRUPO_LOS_TRES.replace("NIT: 46516581", "NIT: 325619"),
+        # Sin autorización FEL legible no se puede decir que no nombra a Canella: puede ser un escaneo malo
+        "FACTURA No. 12345 NOMBRE: GRUPO LOS TRES GUATEMALA TOTAL Q 100.00",
+    ])
+    def test_factura_a_nombre_de_canella(self, texto):
+        assert ocr.receptor_de_otro(texto) is None
+
+    def test_la_lectura_marca_la_factura(self, bd, monkeypatch):
+        oc = ("Canella, S.A. NIT: 32561-9 Orden de compra número : 26013992 Código de Proveedor : P002423 NIT: "
+              "2936683-6 Nombre :VICTOR MANUEL IVOY CHICAS HERRAMIENTAS 24,450.00 TOTAL 24,450.00")
+        paginas = {"OC-26013992.pdf": [oc], "FAC-2520989952.pdf": [self.GRUPO_LOS_TRES]}
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
+        metadata = ocr.extract_metadata_from_documents([f"C:/t/{p}" for p in paginas])
+        factura, = metadata["FacturasIndividuales"]
+        assert factura["referencia"] == "2520989952" and factura["receptor_otro"]["nit"] is None
+
+    def test_en_la_oc_de_otra_empresa_no_se_compara_con_canella(self, bd, monkeypatch):
+        oc = ("VESA Vehículos Económicos, S.A. Orden de compra número : 26013992 Código de Proveedor : P002423 NIT: "
+              "2936683-6 Nombre :VICTOR MANUEL IVOY CHICAS HERRAMIENTAS 24,450.00 TOTAL 24,450.00")
+        paginas = {"OC-26013992.pdf": [oc], "FAC-2520989952.pdf": [self.GRUPO_LOS_TRES]}
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
+        metadata = ocr.extract_metadata_from_documents([f"C:/t/{p}" for p in paginas])
+        assert "receptor_otro" not in metadata["FacturasIndividuales"][0]
