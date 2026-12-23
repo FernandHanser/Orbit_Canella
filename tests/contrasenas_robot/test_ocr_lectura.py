@@ -27,6 +27,15 @@ class TestTotalEnLetras:
     def test_sin_total_en_letras(self):
         assert ocr._total_en_letras("Factura sin montos escritos") is None
 
+    @pytest.mark.parametrize("texto, total", [
+        # Disatel, rechazada N.º 126 del 22/12/2026
+        ("Valor en Letras: DIEZ MIL CUATROCIENTOS TREINTA 00/100 QUETZALES Tasa Referencia: 7.80 GTQ 10,430.00", 10430.0),
+        ("VALOR EN LETRAS SEIS MIL OCHOCIENTOS SESENTA Y OCHO CON 88/00 6,868.88Q Régimen de impuestos", 6868.88),
+        ("VALOR EN LETRAS MIL CIENTO NOVENTA Y SIETE EXACTOS 1,197.00Q Régimen de impuestos", 1197.0),
+    ])
+    def test_valor_en_letras(self, texto, total):
+        assert ocr._total_en_letras(texto) == total
+
 
 class TestNitEmisor:
     def test_coincide_con_guion_y_receptor_canella(self):
@@ -351,6 +360,12 @@ class TestNumerosDeOcYFactura:
         assert re.search(ocr.RE_FACTURA_NO_OCR, texto, re.IGNORECASE).group(1) == "16991698"
         assert re.search(ocr.RE_FACTURA_NO_OCR, "Arrendamiento No. 202859", re.IGNORECASE) is None
         assert re.search(ocr.RE_FACTURA_NO_OCR, "Orden de Compra No: 32001948", re.IGNORECASE) is None
+
+    def test_numero_de_factura_con_comillas_en_lugar_de_dos_puntos(self):
+        # SILSA, rechazada N.º 127 del 22/12/2026: la hoja se descartó por no tener número y faltaron Q5,656.00
+        import re
+        texto = 'SILSA Factura Electrónica Serie: CC4B1D87 SILSA AVENIDA A 9-67 No." 2925283377 GUATEMALA'
+        assert re.search(ocr.RE_FACTURA_NO_OCR, texto, re.IGNORECASE).group(1) == "2925283377"
 
 
 class TestOcQueNombraSuFactura:
@@ -678,6 +693,26 @@ class TestParejasOcFacturaIntercaladas:
         monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: hojas)
         metadata = ocr.extract_metadata_from_documents(["C:/t/FACTURAS.pdf"])
         assert [f["vinculo"] for f in metadata["FacturasIndividuales"]] == ["global"]
+
+    def test_si_el_pdf_empieza_con_factura_va_con_la_oc_vecina_de_su_monto(self, bd, monkeypatch):
+        # Claro, rechazada N.º 124 del 22/12/2026: factura, OC, factura, OC… y cada factura quedaba con la OC de la
+        # factura anterior
+        hojas = []
+        for oc, total, autorizacion, numero in self.PAREJAS:
+            hojas += [self._factura(autorizacion, numero, total), self._oc(oc, total)]
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: hojas)
+        metadata = ocr.extract_metadata_from_documents(["C:/t/OC-44021927 y 2 más.pdf"])
+        asignadas = {f["referencia"]: f["orden_compra"] for f in metadata["FacturasIndividuales"]}
+        assert asignadas == {numero: oc for oc, _, _, numero in self.PAREJAS}
+
+    def test_si_las_oc_vecinas_tienen_el_mismo_total_manda_el_orden_del_pdf(self, bd, monkeypatch):
+        hojas = []
+        for oc, _, autorizacion, numero in self.PAREJAS:
+            hojas += [self._factura(autorizacion, numero, "4,500.00"), self._oc(oc, "4,500.00")]
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: hojas)
+        metadata = ocr.extract_metadata_from_documents(["C:/t/OC-44021927 y 2 más.pdf"])
+        asignadas = {f["referencia"]: f["orden_compra"] for f in metadata["FacturasIndividuales"]}
+        assert asignadas == {numero: oc for oc, _, _, numero in self.PAREJAS}
 
 
 class TestRechazosPorLectura:
@@ -1395,6 +1430,13 @@ class TestTotalEnLetrasConRuido:
                 "Q120,00 Q35.00 Q60.oo SUJETO A PAGOS TRIMESTRALES AGENTE DE RETENCTóN OEI ¡VN TOTAL EN LETRAS: TRES MIL "
                 "SEISC/E/VIOS CINCUENTA Y UNO CON O/1OO@t§[[ Q3,os1.ooSERIE:47882877 FECHA: 1711212026 NO.: 1015366506")
 
+    def test_palabra_destrozada_que_se_parece_a_la_que_da_el_monto_de_sap(self):
+        # FERCA, rechazada N.º 125 del 22/12/2026: TREINTA gana por 0.13 a TREINTA Y UN, menos que el margen para deducir
+        texto = "Total en letras: UN MIL CIENTO IRIINTA Y SEIS QUETZALES EXACTOS TOTAL Q: 1.136 {0"
+        assert ocr.total_en_letras_confirma(texto, 1136.0) is True
+        assert ocr.total_en_letras_confirma(texto, 1131.0) is False
+        assert ocr._palabras_parecidas("IRIINTA") is None
+
     def test_palabra_partida_por_el_escaneo(self):
         assert ocr._total_en_letras(self.FAC_2946) == 2946.0
         assert ocr._total_en_letras("TOTAL EN LETRAS: CUARE NTA QUETZALES CON 00/100") == 40.0
@@ -1472,6 +1514,39 @@ class TestFechaEmisionFactura:
         texto = "Fecha de emisión: 15/03/2021 ... Fecha de emisión: 14/12/2026"
         assert ocr.fecha_emision_factura(texto).isoformat() == "2026-12-14"
 
+    @pytest.mark.parametrize("texto, esperada", [
+        # Facturas del 22/12/2026 que se marcaron «sin fecha de emisión»: casillas DÍA MES AÑO, con el NIT del emisor
+        # o del cliente en medio
+        ("PLONA ZONA 13 DIA MES ANO NIT: 93549059 22 DICIEMBRE 2026 Nombre: CANELLA SOCIEDAD ANONIMA", "2026-12-22"),
+        ("DIA MES AÑO NIT: 101887361 15 12 2026 Nombre: CANELLA, S.A. Dirección: 7A. AVENIDA 8-65", "2026-12-15"),
+        ("GUATEMALA, 21 12 2026 NIT 325619 Nombre: CANELLA, S.A.", "2026-12-21"),
+        ("DHL GUATEMALA 325619 09 12 2026 PATENTE DE COMERCIO No. 19297", "2026-12-09"),
+        # Sello de certificación con la T y los dos puntos mal escaneados
+        ("Serie: 4D1B110F1 Fecha de Certificación: 2026-12-10715.21.49-06:00 CERTIFICADOR: INFILE", "2026-12-10"),
+        # Etiqueta en un encabezado de tabla y la fecha más adelante (N.º 136 aceptada del 22/12)
+        ("NIT: 54729319 FACTURA CAMBIARIASerie: No. DTE: Fecha Emisión: FEL - DOCUMENTO TRIBUTARIO ELECTRÓNICO 0CD44FDD "
+         "1885096922 21/12/2026, 09:19:00 Nombre: Dirección: Nit: CANELLA, S.A.", "2026-12-21"),
+        # «FECHA:» sola (Disatel)
+        ("FACTURA ELECTRÓNICA UUID: SERIE: FECHA:9A173826-3C8E-4EDC-8B57-F5C51394C392 9A173826 22/12/2026NÚMERO "
+         "MONEDA:1015959260 GTQ certificado por DIGIFACT SERVICIOS en fecha 2026-12-22T12:12:52.", "2026-12-22"),
+        # Encabezado de Claro con tres fechas: la emisión es la segunda
+        ("PERIODO FACTURADO AL Fecha DE EmisiÓn FECHA Limite dE PAGO 01/DIC/2026 08/DIC/2026 31/DIC/2026 AJUSTE", "2026-12-08"),
+    ])
+    def test_formatos_del_22_de_diciembre(self, texto, esperada):
+        assert ocr.fecha_emision_factura(texto).isoformat() == esperada
+
+    def test_una_fecha_posterior_a_la_llegada_no_es_la_emision(self):
+        # Galma, rechazada N.º 128 del 22/12/2026: el vencimiento (08/01/2027) se tomaba por emisión
+        from datetime import date
+        texto = ("FACTURA CAMBIARIA Fecha de Emisión: Sujeto a Pagos Trimestrales ISR CIENTO CINCUENTA CON 0 CTS. TOTAL "
+                 "8/01/2027 09:53:01 Fecha Vencimien 2EB6E280-997B-4180-AD24-1E1BFCBF290B 9/12/2026 09:53:01 Número de "
+                 "Autorización")
+        assert ocr.fecha_emision_factura(texto, date(2026, 12, 22)).isoformat() == "2026-12-09"
+
+    def test_la_fecha_lejos_de_su_etiqueta_no_se_impone_a_la_certificacion(self):
+        texto = "FACTURA FECHA: SERIE ABC 19/12/2026 VENDEDOR ... Fecha de Certificación: 2026-11-19T10:20:00-06:00"
+        assert ocr.fecha_emision_factura(texto).isoformat() == "2026-11-19"
+
     @pytest.mark.parametrize("texto", [
         "",
         "FECHA INSTALACION 29-10-2026. PROXIMO SERVICIO 29-11-2026. GARANTIA CADUCA: 29-10-2027.",
@@ -1479,3 +1554,65 @@ class TestFechaEmisionFactura:
     ])
     def test_sin_fecha_de_la_factura(self, texto):
         assert ocr.fecha_emision_factura(texto) is None
+
+
+class TestNumeroConUnDigitoMalLeido:
+    """FERCA (rechazada N.º 125 del 22/12/2026): el escaneo leyó «No 4136549683» y la autorización da 4136649683. La
+    factura se descartaba por no tener número y faltaban Q1,136.00."""
+    FERCA = ("Folio de FERCA, SOCIEDAD ANÓNIMA Factura Cambiaria Electrónica SERIE 923F028A NIT: 7269595 f@( No 4136549683 "
+             "CONECTIVIDAD Fecha de Emision 17/12/2026 UUID: 923F028A-F690-43D3-AA9A-C3EF526F01/37 Serie Interna: Numero "
+             "Inlerno: 923F028A 17-167547 Nombre CANELLA SOCIEDAD ANONIMA NIT 325619 Total en letras: UN MIL CIENTO "
+             "IRIINTA Y SEIS QUETZALES EXACTOS TOTAL Q: 1.136 {0 Fecha de Certificación: 2026-12-17716.51.52-06.00")
+
+    def test_usa_el_numero_de_la_autorizacion(self):
+        assert ocr._numero_fel_con_un_digito_mal_leido(self.FERCA) == ("4136649683", "4136549683")
+
+    def test_no_se_acepta_si_el_digito_distinto_esta_en_las_unidades_o_decenas(self):
+        # Una letra mal leída en la autorización cambia las últimas cifras del número: no se sabe cuál es el bueno
+        assert ocr._numero_fel_con_un_digito_mal_leido(self.FERCA.replace("4136549683", "4136649603")) is None
+
+    def test_no_se_acepta_sin_la_serie_escrita_aparte(self):
+        texto = self.FERCA.replace("SERIE 923F028A", "SERIE").replace("Inlerno: 923F028A", "Inlerno:")
+        assert ocr._numero_fel_con_un_digito_mal_leido(texto) is None
+
+    def test_la_factura_queda_con_el_numero_de_la_autorizacion_y_una_nota(self, bd, monkeypatch):
+        oc = ("Canella, S.A. NIT: 32561-9 Orden de compra número : 47006905 Código de Proveedor : P000321 NIT: 726959-5 "
+              "Nombre :FERCA SOCIEDAD ANONIMA BATERIA 12 VOLTIOS 9 AMPERIOS 1,136.00 TOTAL 1,136.00")
+        paginas = {"OC-47006905.pdf": [oc], "1255_001.pdf": [self.FERCA]}
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
+        metadata = ocr.extract_metadata_from_documents([f"C:/t/{p}" for p in paginas])
+        factura, = metadata["FacturasIndividuales"]
+        assert factura["referencia"] == "4136649683"
+        assert "se leyó 4136549683" in factura["nota"]
+        assert metadata["FacturasSinNumero"] == []
+
+
+class TestHojaDeContinuacion:
+    """Disatel (rechazada N.º 126 del 22/12/2026): la factura de 3 hojas trae el total solo en la última, que repite
+    la autorización pero no el número. Esa hoja se descartaba como «factura sin número» y el total quedaba en 0."""
+    OC = ("Canella, S.A. NIT: 32561-9 Orden de compra número : 26014302 Código de Proveedor : P000123 NIT: 2981388-3 "
+          "Nombre :CORPORACION DISATEL SA SERVICIO DE MONITOREO GPS 10,430.00 TOTAL 10,430.00")
+    HOJAS = [("CORPORACIÓN DISATEL S.A. NIT: 2981388-321 FACTURA ELECTRÓNICA DOCUMENTO TRIBUTARIO ELECTRÓNICO UUID: "
+              "SERIE: FECHA:9A173826-3C8E-4EDC-8B57-F5C51394C392 9A173826 22/12/2026NÚMERO MONEDA:1015959260 GTQ NIT: "
+              "NOMBRE DEL CLIENTE: 325619 CANELLA, S.A. Cantidad Descripción Precio Unitario 1 MONITOREO GPS 250.00"),
+             "1 MONITOREO GPS UNIDAD C172BLV GTQ 250.00 1 MONITOREO GPS UNIDAD C173BLV GTQ 250.00",
+             ("No. transporte: C171BLVGTQ 250.00 GTQ 26.79 GTQ 250.00 Valor en Letras: DIEZ MIL CUATROCIENTOS TREINTA "
+              "00/100 QUETZALES Tasa Referencia: 7.80 GTQ 1,117.50 GTQ 10,430.00 NO ACEPTAMOS CAMBIOS NI DEVOLUCIONES DE "
+              "ESTA FACTURA DESPUES DE 5 DIAS DE RECIBIDA SUJETO A PAGOS TRIMESTRALES ISR página 1/1El presente "
+              "documento tributario electrónico fue certificado por DIGIFACT SERVICIOS, SOCIEDAD ANONIMA (NIT 77454820) "
+              "en fecha 2026-12-22T12:12:52. https://www.fegora.com/dtes/9A173826-3C8E-4EDC-8B57-F5C51394C392")]
+
+    def test_la_ultima_hoja_completa_la_factura(self, bd, monkeypatch):
+        paginas = {"OC-26014302.pdf": [self.OC], "FAC-1015959260.pdf": self.HOJAS}
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
+        metadata = ocr.extract_metadata_from_documents([f"C:/t/{p}" for p in paginas])
+        factura, = metadata["FacturasIndividuales"]
+        assert (factura["referencia"], factura["total_letras"]) == ("1015959260", 10430.0)
+        assert "DIEZ MIL CUATROCIENTOS TREINTA" in ocr.texto_completo(factura)
+        assert metadata["FacturasSinNumero"] == []
+
+    def test_una_hoja_de_otro_pdf_no_es_continuacion(self, bd, monkeypatch):
+        paginas = {"OC-26014302.pdf": [self.OC], "FAC-1015959260.pdf": self.HOJAS[:1], "OTRA.pdf": self.HOJAS[2:]}
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
+        metadata = ocr.extract_metadata_from_documents([f"C:/t/{p}" for p in paginas])
+        assert "texto_continuacion" not in metadata["FacturasIndividuales"][0]

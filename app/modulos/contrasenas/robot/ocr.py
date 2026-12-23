@@ -430,8 +430,9 @@ def numero_oc(texto: str) -> str | None:
 
 # Número de factura en escaneos donde el OCR lee "No.:" como "No.=" o "No.;" (ej. "No.= 16991698"). Sin esta
 # regla se toma el primer "No." de la página, que puede ser de la descripción ("Arrendamiento No. 202859").
-# No toma "Orden de Compra No: 32001948" (cartas del proveedor que citan la OC).
-RE_FACTURA_NO_OCR = r'(?<!COMPRA\s)(?<!COMPRA)\bN[oº°]\s*\.?\s*[:=;]\s*([0-9]{8,20})'
+# No toma "Orden de Compra No: 32001948" (cartas del proveedor que citan la OC). Los dos puntos también salen como
+# comillas: 'No." 2925283377' (SILSA, rechazada N.º 127 del 22/12/2026, que se descartó por no tener número).
+RE_FACTURA_NO_OCR = r'(?<!COMPRA\s)(?<!COMPRA)\bN[oº°]\s*\.?\s*[:=;"\'”“]\s*([0-9]{8,20})'
 # Número de factura con la etiqueta "No. DTE:" (ecofactura). En un escaneo es el único lugar donde queda escrito: si
 # la autorización sale mal leída no hay otra forma de obtenerlo (Perinola, rechazadas N.º 65 y 70 del 18/12/2026).
 # Las comprobaciones con la autorización se hacen igual que con cualquier número leído.
@@ -452,7 +453,8 @@ def _segmento_en_letras(texto: str) -> tuple:
     """(texto sin tildes en mayúsculas, coincidencia cuyo grupo 1 son las palabras del total en letras, o None)."""
     import unicodedata
     plano = unicodedata.normalize("NFKD", texto.upper().replace("¡", "I")).encode("ascii", "ignore").decode()
-    m = re.search(r'TOTAL\s+EN\s+LETRAS\W*(.{5,200}?)(?:\bQUETZAL|\bDOLAR|\bCON\b|/100|\bEXACTOS?\b|$)', plano)
+    # «Valor en letras: DIEZ MIL CUATROCIENTOS TREINTA 00/100 QUETZALES» (Disatel, rechazada N.º 126 del 22/12/2026)
+    m = re.search(r'(?:TOTAL|VALOR)\s+EN\s+LETRAS\W*(.{5,200}?)(?:\bQUETZAL|\bDOLAR|\bCON\b|/100|\bEXACTOS?\b|$)', plano)
     if not m:
         m = re.search(r'([A-Z ]{5,200}?)\s+(?:QUETZAL|DOLAR)', plano)
     if not m:
@@ -505,8 +507,9 @@ def _valor_de_palabras(palabras: list[str]) -> tuple:
 
 
 def _centavos_en_letras(plano: str, m) -> float:
-    # "CON 50/100", "QUETZALES 68/100" (sin CON, #6986) o "CON 23" (sin /100, #7021)
-    centavos = re.search(r'(?:CON\s*)?([0-9OIl]{2})\s*/\s*100|CON\s*([0-9]{2})(?![0-9/])', plano[m.end() - 6:m.end() + 40])
+    # "CON 50/100", "QUETZALES 68/100" (sin CON, #6986), "CON 23" (sin /100, #7021) o "CON 88/00" (valor en letras)
+    centavos = re.search(r'(?:CON\s*)?([0-9OIl]{2})\s*/\s*100|CON\s*([0-9]{2})(?:\s*/\s*00)?(?![0-9/])',
+                         plano[m.end() - 6:m.end() + 40])
     if centavos:
         return int((centavos.group(1) or centavos.group(2)).replace("O", "0").replace("I", "1").replace("l", "1")) / 100
     # Centavos escritos en palabras: "... QUETZALES CON NOVENTA CENTAVOS" (Perinola #5406)
@@ -540,16 +543,16 @@ def _vocabulario_tolerante() -> dict:
     return vocabulario
 
 
-def _palabras_parecidas(tramo: str) -> list[str] | None:
+def _palabras_parecidas(tramo: str, margen: float = 0.15) -> list[str] | None:
     """Palabras de número que representa un tramo ilegible, o None si no se parece con claridad a una sola: la que
-    más se le parece debe ganar por buen margen a cualquiera de otro valor (SESENTA y SETENTA no se separan)."""
+    más se le parece debe ganar por ``margen`` a cualquiera de otro valor (SESENTA y SETENTA no se separan)."""
     from difflib import SequenceMatcher
     vocabulario = _vocabulario_tolerante()
     puntajes = sorted(((SequenceMatcher(None, tramo, v).ratio(), v) for v in vocabulario), reverse=True)
     puntaje, mejor = puntajes[0]
     valor = _valor_de_palabras(vocabulario[mejor])[0]
     rival = next((p for p, v in puntajes[1:] if _valor_de_palabras(vocabulario[v])[0] != valor), 0.0)
-    return vocabulario[mejor] if puntaje >= 0.7 and puntaje - rival >= 0.15 else None
+    return vocabulario[mejor] if puntaje >= 0.7 and puntaje - rival >= margen else None
 
 
 def total_en_letras_confirma(texto: str, esperado: float) -> bool:
@@ -557,7 +560,9 @@ def total_en_letras_confirma(texto: str, esperado: float) -> bool:
     OC en SAP) cambiando cada tramo ilegible por la palabra de número que más se le parece. Solo confirma: una
     palabra legible nunca se cambia, los centavos deben coincidir y basta un tramo dudoso para no confirmar (si se
     saltara, el monto quedaría corto sin que nadie lo note). Globustek, rechazada N.º 71 del 18/12/2026: «TRES MIL
-    SEISC/E/VIOS CINCUENTA Y UNO» con la OC en Q3,651.00."""
+    SEISC/E/VIOS CINCUENTA Y UNO» con la OC en Q3,651.00. Basta un margen menor que al deducir, porque el monto debe
+    salir igual al de la otra fuente: FERCA, rechazada N.º 125 del 22/12/2026, «UN MIL CIENTO IRIINTA Y SEIS» (TREINTA
+    gana por 0.13 a TREINTA Y UN) con la OC en Q1,136.00."""
     plano, m = _segmento_en_letras(texto or "")
     if not m or not esperado:
         return False
@@ -567,7 +572,7 @@ def total_en_letras_confirma(texto: str, esperado: float) -> bool:
             tramo += palabra
             continue
         if len(tramo) >= 2:
-            parecidas = _palabras_parecidas(tramo)
+            parecidas = _palabras_parecidas(tramo, margen=0.1)
             if parecidas is None:
                 return False
             palabras += parecidas
@@ -871,6 +876,61 @@ def _numero_de_autorizacion(texto: str) -> str | None:
     return numeros[0] if numeros else None
 
 
+def _numero_fel_con_un_digito_mal_leido(texto: str) -> tuple | None:
+    """(número según la autorización FEL, número escrito) si el número escrito en la factura difiere en un solo dígito
+    del que da la autorización (bloques 2 y 3) y la serie de esa autorización también está escrita aparte. FERCA,
+    rechazada N.º 125 del 22/12/2026: «No 4136549683» y la autorización 923F028A-F690-43D3 = 4136649683. El dígito mal
+    leído es el del número escrito: una letra mal leída en la autorización cambia el número en varios dígitos, salvo
+    en las unidades o las decenas, que por eso no se aceptan."""
+    for a in _RE_SERIE_AUTORIZACION.finditer(texto or ''):
+        bloques = _corregir_serie(a.group(2) + a.group(3))
+        if not re.fullmatch(r'[0-9A-F]{8}', bloques):
+            continue
+        numero, serie = str(int(bloques, 16)), a.group(1)
+        if len(numero) < 8 or len(re.findall(re.escape(serie), texto, re.IGNORECASE)) < 2:
+            continue
+        for escrito in sorted(set(re.findall(r'(?<![0-9])[0-9]{%d}(?![0-9])' % len(numero), texto))):
+            distintos = [i for i, (a, b) in enumerate(zip(escrito, numero)) if a != b]
+            if len(distintos) == 1 and distintos[0] < len(numero) - 2:
+                return numero, escrito
+    return None
+
+
+def _factura_que_continua(texto: str, entrada: dict, entradas: list) -> dict | None:
+    """Factura de una hoja anterior del mismo PDF cuyo número es el que da una autorización FEL de esta hoja: esta
+    hoja es su continuación. Sin exigir que el número esté escrito (_numero_de_autorizacion): coincide con una
+    factura ya leída en el mismo archivo, que es otra lectura del mismo dato."""
+    numeros = {str(int(m.group(1) + m.group(2), 16)) for m in re.finditer(RE_AUTORIZACION_FEL, texto or '', re.IGNORECASE)}
+    if not numeros:
+        return None
+    return next((e["factura"] for e in entradas
+                 if e.get("factura") and e["pdf"] == entrada["pdf"] and e["idx"] < entrada["idx"]
+                 and re.sub(r'\D', '', str(e["factura"].get("referencia") or '')) in numeros), None)
+
+
+def texto_completo(factura: dict) -> str:
+    """Texto de la factura con el de sus hojas de continuación (_factura_que_continua)."""
+    return f"{factura.get('texto') or ''} {factura.get('texto_continuacion') or ''}".strip()
+
+
+def _oc_de_su_pareja(entrada: dict, oc_de_hoja: dict, paginas: list, total_fac: str | None, totales: dict) -> str | None:
+    """OC de una factura en un PDF de parejas intercaladas (tantas facturas como OC): la OC vecina (hoja anterior o
+    siguiente) con el mismo total que la factura; si no hay una sola, la del orden del PDF: OC y después su factura
+    (Accesorios Ilimitados) o, si el PDF empieza con una factura, factura y después su OC (Claro, rechazada N.º 124
+    del 22/12/2026: cada factura quedó con la OC de la factura anterior)."""
+    anterior = oc_de_hoja.get((entrada["pdf"], entrada["idx"] - 1))
+    siguiente = oc_de_hoja.get((entrada["pdf"], entrada["idx"] + 1))
+    try:
+        monto = float(str(total_fac).replace(',', '')) if total_fac else None
+    except ValueError:
+        monto = None
+    por_monto = {oc for oc in (anterior, siguiente) if oc and monto and abs((totales.get(oc) or 0) - monto) <= 0.05}
+    if len(por_monto) == 1:
+        return por_monto.pop()
+    del_pdf = [e for e in paginas if e["pdf"] == entrada["pdf"]]
+    return siguiente if del_pdf and del_pdf[0]["tipo"] == 'FAC' else anterior
+
+
 _RE_FECHA_FEL = re.compile(r'(?<![0-9])(?:([0-9]{2})/([0-9]{2})/([0-9]{4})|([0-9]{4})-([0-9]{2})-([0-9]{2}))(?![0-9])')
 
 
@@ -921,9 +981,37 @@ _RE_FECHA_EMISION = re.compile(r'FECHA\s*(?:Y\s*HORA\s*)?(?:DE\s*)?EMISI[OÓ]N(?
                                r'\s*[:.]?\s*' + _FECHA_FACTURA, re.IGNORECASE)
 _RE_FECHA_CERTIFICACION = re.compile(r'FECHA\s*(?:Y\s*|/\s*)?(?:HORA\s*)?(?:DE\s*)?CERTIFICACI[OÓ]N\s*[:.]?\s*'
                                      + _FECHA_FACTURA, re.IGNORECASE)
-# Sello de certificación FEL ("2026-11-03T12:15:09-06:00"), sin etiqueta en muchos certificadores
-_RE_SELLO_FEL = re.compile(r'(?<![0-9])(20[0-9]{2})-([0-9]{2})-([0-9]{2})T[0-9]{2}:[0-9]{2}')
+# Sello de certificación FEL ("2026-11-03T12:15:09-06:00"), sin etiqueta en muchos certificadores. En el escaneo la
+# «T» sale como 7, 1, I o | (o como espacio) y la hora con puntos o comas: "2026-12-10715.21.49" (SILSA, 22/12/2026)
+_RE_SELLO_FEL = re.compile(r'(?<![0-9])(20[0-9]{2})-([0-9]{2})-([0-9]{2})(?:T[0-9]{2}:[0-9]{2}'
+                           r'|\s?[T71Il|]\s?[0-2][0-9]\s?[:.,]?\s?[0-5][0-9]\s?[:.,]'
+                           r'|\s[0-2][0-9][:.,][0-5][0-9][:.,])')
 _RE_FECHA_CON_HORA = re.compile(_FECHA_FACTURA + r'\s+[0-9]{1,2}:[0-9]{2}', re.IGNORECASE)
+# Fecha en casillas «DÍA MES AÑO»: día, mes y año separados por espacios ("15 12 2026", "21 / 12 2026", "22 DICIEMBRE
+# 2026"; SILSA, GRETECA, Crowley, Ocean Network Express, 22/12/2026). Solo detrás de su etiqueta, de «Fecha» o de la
+# ciudad: tres números sueltos pueden ser cualquier cosa. Entre la etiqueta y la fecha puede ir el NIT del emisor, y
+# entre la ciudad y la fecha el NIT del cliente sin la palabra NIT (DHL escaneado: "GUATEMALA 325619 09 12 2026")
+_FECHA_EN_CASILLAS = (r'(?P<d>[0-3]?[0-9])\s*[/.-]?\s+(?P<m>1[0-2]|0?[1-9]|(?:ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|SET|'
+                      r'OCT|NOV|DIC)[A-Z]*)\s*[/.-]?\s*(?P<a>20[0-9]{2})(?![0-9])')
+_RE_EMISION_EN_CASILLAS = re.compile(
+    r'(?:MES\s*A[ÑN]O|FECHA\s*(?:Y\s*HORA\s*)?(?:DE\s*)?(?:EMISI[OÓ]N|FACTURA)?\s*[:.]?'
+    r'|GUATEMALA\s*[,.;:_]?(?:\s*[0-9]{5,9}(?=\s+[0-3]?[0-9]\s))?)'
+    r'\s*(?:NI[TlI1]\s*[:;.]?\s*[0-9Kk-]{5,14}\s*)?' + _FECHA_EN_CASILLAS, re.IGNORECASE)
+_RE_CERTIFICACION_EN_CASILLAS = re.compile(r'FECHA\s*(?:Y\s*|/\s*)?(?:HORA\s*)?(?:DE\s*)?CERTIFICACI[OÓ]N\s*[:.]?\s*'
+                                           + _FECHA_EN_CASILLAS, re.IGNORECASE)
+# Etiqueta de emisión sin la fecha pegada: encabezado de tabla con los valores más adelante ("Serie: No. DTE: Fecha
+# Emisión: … [autorización] 21/12/2026", N.º 136 del 22/12/2026), el lugar en medio ("Fecha de Emisión:
+# Guatemala,19-12-2026") o «Emisión» mal escaneado ("Emlslón"). «Fecha:» sola y «Fecha de factura»: Disatel y DHL
+_RE_ETIQUETA_EMISION = re.compile(r'FECHA\s*(?:Y\s*HORA\s*)?(?:DE\s*)?(?:EM[IL1]S[IL1][OÓ0]N|FACTURA)'
+                                  r'(?!\s*(?:DOC|DEL\s*DOC|DE\s*LA\s*MISMA))|(?<![A-Z])FECHA\s*:', re.IGNORECASE)
+# La fecha que sigue a estas etiquetas no es la de emisión aunque venga después de la de emisión
+_RE_ANTES_DE_OTRA_FECHA = re.compile(r'(?:VENC\w*|L[IÍ]MITE\s*DE\s*PAGO|ARRIBO|PERIODO\s*FACTURADO\s*AL|CIERRE)\W{0,25}$',
+                                     re.IGNORECASE)
+# Encabezado con varias fechas y sus valores en el mismo orden: "PERIODO FACTURADO AL  FECHA DE EMISIÓN  FECHA LÍMITE
+# DE PAGO  01/DIC/2026 08/DIC/2026 31/DIC/2026" (Claro, 22/12/2026)
+_RE_ETIQUETA_DE_FECHA = re.compile(r'PERIODO\s*FACTURADO(?:\s*AL)?|FECHA\s*(?:DE\s*)?(?:EMISI[OÓ]N|L[IÍ]MITE\s*DE\s*PAGO|'
+                                   r'VENCIMIENTO|CORTE)', re.IGNORECASE)
+_RE_FECHA_SUELTA = re.compile(_FECHA_FACTURA, re.IGNORECASE)
 
 
 def _fecha_de_coincidencia(m):
@@ -938,18 +1026,62 @@ def _fecha_de_coincidencia(m):
         return None
 
 
-def fecha_emision_factura(texto: str):
-    """Fecha de emisión de la factura (date) o None si no se puede leer. En orden: la etiquetada «Fecha de emisión»,
-    la de certificación (etiquetada o el sello FEL con hora) y una fecha seguida de su hora. De cada fuente se toma la
-    más reciente, y si la emisión no cae en los 5 días antes de la certificación, la más reciente de las dos: con ella
-    se rechaza la factura de un mes anterior, y una mala lectura (el vencimiento, otra factura vieja dentro del PDF,
-    #7201) nunca debe dar una fecha más antigua que la real. La fecha más cercana a la autorización
+def _fecha_en_casillas(m):
+    from datetime import date
+    mes = m.group('m')
+    try:
+        return date(int(m.group('a')), int(mes) if mes.isdigit() else _MESES_ABREVIADOS[mes.upper()[:3]],
+                    int(m.group('d')))
+    except (ValueError, KeyError):
+        return None
+
+
+def _emision_por_encabezado(texto: str, etiqueta) -> object:
+    """Fecha de emisión de un encabezado con varias fechas (_RE_ETIQUETA_DE_FECHA): la que ocupa el lugar de su
+    etiqueta entre las fechas que siguen a la última etiqueta. None si no es un encabezado así."""
+    etiquetas = list(_RE_ETIQUETA_DE_FECHA.finditer(texto, max(0, etiqueta.start() - 80), etiqueta.end() + 80))
+    if len(etiquetas) < 2:
+        return None
+    fechas = list(_RE_FECHA_SUELTA.finditer(texto[etiquetas[-1].end():etiquetas[-1].end() + 120]))
+    lugar = next((i for i, e in enumerate(etiquetas) if e.start() >= etiqueta.start() - 2), None)
+    if lugar is None or len(fechas) < len(etiquetas):
+        return None
+    return _fecha_de_coincidencia(fechas[lugar])
+
+
+def _emision_lejos_de_su_etiqueta(texto: str) -> list:
+    """Fechas de emisión cuya etiqueta no trae la fecha pegada (_RE_ETIQUETA_EMISION): la primera fecha de los 250
+    caracteres siguientes que no sigue a «vencimiento», «límite de pago» o «arribo», o la de su lugar en un
+    encabezado con varias fechas."""
+    fechas = []
+    for etiqueta in _RE_ETIQUETA_EMISION.finditer(texto):
+        por_encabezado = _emision_por_encabezado(texto, etiqueta)
+        if por_encabezado:
+            fechas.append(por_encabezado)
+            continue
+        ventana = texto[etiqueta.end():etiqueta.end() + 250]
+        for f in _RE_FECHA_SUELTA.finditer(ventana):
+            if not _RE_ANTES_DE_OTRA_FECHA.search(ventana[:f.start()][-40:]):
+                fechas.append(_fecha_de_coincidencia(f))
+                break
+    return fechas
+
+
+def fecha_emision_factura(texto: str, hasta=None):
+    """Fecha de emisión de la factura (date) o None si no se puede leer. En orden: la etiquetada «Fecha de emisión»
+    (pegada a su etiqueta, en casillas «DÍA MES AÑO» o, si no hay ninguna, más adelante en el encabezado), la de
+    certificación (etiquetada o el sello FEL) y una fecha seguida de su hora. De cada fuente se toma la más reciente,
+    y si la emisión no cae en los 5 días antes de la certificación, la más reciente de las dos: con ella se rechaza
+    la factura de un mes anterior, y una mala lectura (el vencimiento, otra factura vieja dentro del PDF, #7201) nunca
+    debe dar una fecha más antigua que la real. ``hasta`` (el día en que llegó el correo) descarta las fechas
+    posteriores: ninguna factura se emite después de llegar, y el vencimiento tomado por emisión (Galma, rechazada
+    N.º 128 del 22/12/2026: 08/01/2027) ocultaba la fecha real. La fecha más cercana a la autorización
     (_fechas_de_autorizaciones) no sirve aquí: en muchas facturas es la de vencimiento."""
     from datetime import date
     texto = texto or ''
 
     def mas_reciente(fechas):
-        fechas = [f for f in fechas if f]
+        fechas = [f for f in fechas if f and (hasta is None or f <= hasta)]
         return max(fechas) if fechas else None
 
     sellos = []
@@ -958,9 +1090,17 @@ def fecha_emision_factura(texto: str):
             sellos.append(date(int(a), int(m), int(d)))
         except ValueError:
             continue
-    emision = mas_reciente(_fecha_de_coincidencia(m) for m in _RE_FECHA_EMISION.finditer(texto))
-    certificacion = mas_reciente(_fecha_de_coincidencia(m) for m in _RE_FECHA_CERTIFICACION.finditer(texto)) \
+    emision = mas_reciente([_fecha_de_coincidencia(m) for m in _RE_FECHA_EMISION.finditer(texto)]
+                           + [_fecha_en_casillas(m) for m in _RE_EMISION_EN_CASILLAS.finditer(texto)])
+    certificacion = mas_reciente([_fecha_de_coincidencia(m) for m in _RE_FECHA_CERTIFICACION.finditer(texto)]
+                                 + [_fecha_en_casillas(m) for m in _RE_CERTIFICACION_EN_CASILLAS.finditer(texto)]) \
         or mas_reciente(sellos)
+    if not emision:
+        # La fecha lejos de su etiqueta puede ser otra del encabezado: no se impone a la certificación (factura del
+        # 19/11 con «FECHA:» seguida de otra fecha del 19/12), solo vale sin ella o si cuadra con ella
+        lejos = mas_reciente(_emision_lejos_de_su_etiqueta(texto))
+        if lejos and (not certificacion or 0 <= (certificacion - lejos).days <= 5):
+            emision = lejos
     if emision and certificacion and not 0 <= (certificacion - emision).days <= 5:
         return max(emision, certificacion)
     return emision or certificacion or mas_reciente(_fecha_de_coincidencia(m) for m in _RE_FECHA_CON_HORA.finditer(texto))
@@ -1561,7 +1701,7 @@ def _sumar_boletas(facturas, totales, boletas) -> list:
     return sumadas
 
 
-def extract_metadata_from_documents(pdf_paths: list) -> dict:
+def extract_metadata_from_documents(pdf_paths: list, recibido=None) -> dict:
     """
     Recibe una lista de rutas de PDFs adjuntos de un correo.
     Soporta 3 escenarios:
@@ -1571,6 +1711,7 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
 
     La clasificación se realiza a nivel de PÁGINA, no de archivo,
     para poder manejar correctamente todos los escenarios anteriores.
+    ``recibido`` (date): día en que llegó el correo en Guatemala; ninguna fecha de emisión puede ser posterior.
     """
     metadata = {
         "Empresa": "EMPRESA_DESCONOCIDA",
@@ -1953,6 +2094,14 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
         elif numero_fel and _pegado_a_su_serie(texto_fac, ref, numero_fel):
             log.info(f"  Número de factura {numero_fel} en lugar de {ref}: se había tomado el inicio de su serie")
             ref = numero_fel
+        # Sin número válido, el escrito con un dígito mal leído no descarta la factura: se usa el de la autorización
+        # y la propuesta lo dice para que se compare con el documento
+        numero_mal_escrito = None
+        if ref is None or len(re.sub(r'\D', '', ref)) < 8:
+            casi = _numero_fel_con_un_digito_mal_leido(texto_fac)
+            if casi:
+                ref, numero_mal_escrito = casi
+                log.info(f"  Número de factura {ref} (Número de Autorización FEL): el escrito se leyó {numero_mal_escrito}")
         # Hoja con varias facturas FEL (#7201: el PDF de CUIDARE trae en su texto otra factura de 2021): si la OC
         # adjunta nombra solo a una de ellas ("FAC. 2615232144" en Comentarios), esa es la factura del trámite
         fel_de_la_hoja = _numeros_de_autorizacion(texto_fac)
@@ -2046,11 +2195,12 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
         elif match_segun_oc:
             oc_de_esta_factura = match_segun_oc.group(1)
             log.info(f"  🔗 Plan A: Factura vinculada a OC {oc_de_esta_factura} por campo 'SEGUN OC'")
-        elif (entrada["pdf"], entrada["idx"] - 1) in oc_de_hoja and entrada["pdf"] in pdfs_en_parejas:
-            # Plan B2: PDF de parejas intercaladas OC, factura, OC, factura… (Accesorios Ilimitados): la factura es
-            # de la OC de la hoja anterior. Solo si el PDF trae tantas facturas como OC; si no, el orden no prueba nada
-            oc_de_esta_factura = oc_de_hoja[(entrada["pdf"], entrada["idx"] - 1)]
-            log.info(f"  🔗 Plan B2: Factura vinculada a OC {oc_de_esta_factura} (la OC de la hoja anterior)")
+        elif entrada["pdf"] in pdfs_en_parejas and (de_su_pareja := _oc_de_su_pareja(
+                entrada, oc_de_hoja, paginas, total_fac, metadata.get("OCTotales", {}))):
+            # Plan B2: PDF de parejas intercaladas OC y factura (Accesorios Ilimitados, Claro). Solo si el PDF trae
+            # tantas facturas como OC; si no, el orden no prueba nada
+            oc_de_esta_factura = de_su_pareja
+            log.info(f"  🔗 Plan B2: Factura vinculada a OC {oc_de_esta_factura} (la OC de su pareja en el PDF)")
         else:
             # Fallback: usar la OC global encontrada en los documentos OC
             # (después se intenta corregir por monto, ver Plan C)
@@ -2093,6 +2243,20 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
         # Esto elimina el SOBREMONTO falso por páginas de relleno/scan.
         # -------------------------------------------------------------------
         entrada["ref"] = ref
+        continuada = _factura_que_continua(texto_fac, entrada, entradas_a_buscar) if ref is None else None
+        if continuada:
+            # Última hoja de una factura de muchas líneas (Disatel, rechazada N.º 126 del 22/12/2026): no trae el
+            # número escrito pero sí la autorización de la factura de la hoja anterior, y en ella están el valor en
+            # letras, el total y el sello de certificación. Se suma a esa factura en lugar de marcarse ilegible
+            log.info(f"  Página {entrada['idx'] + 1}: continuación de la factura {continuada['referencia']} "
+                     f"(misma autorización FEL)")
+            continuada["texto_continuacion"] = f"{continuada.get('texto_continuacion', '')} {texto_fac}".strip()
+            if not continuada.get("total_letras"):
+                continuada["total_letras"] = _total_en_letras(texto_fac)
+            if not continuada.get("fecha_emision"):
+                fecha = fecha_emision_factura(texto_fac, recibido)
+                continuada["fecha_emision"] = fecha.isoformat() if fecha else None
+            continue
         if ref is None:
             if total_fac:
                 log.warning(f"  ⚠️ FIX2: Página sin ref válida (total Q{total_fac}). Descartada completamente.")
@@ -2123,7 +2287,7 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
             if _numero_verificado_fel(texto_fac, ref):
                 previa["numero_verificado"] = True
             if not previa.get("fecha_emision"):
-                fecha = fecha_emision_factura(texto_fac)
+                fecha = fecha_emision_factura(texto_fac, recibido)
                 previa["fecha_emision"] = fecha.isoformat() if fecha else None
             continue
 
@@ -2140,7 +2304,10 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
             "texto": texto_fac
         }
         # Solo se tramitan facturas del mes en que llega el correo (Tesorería, 21/12/2026): ver _conciliar_por_oc
-        fecha = fecha_emision_factura(texto_fac)
+        if numero_mal_escrito:
+            entrada["factura"]["nota"] = (f"El número de la factura {ref} se leyó {numero_mal_escrito} en el documento; "
+                                          "se usó el de su Número de Autorización.")
+        fecha = fecha_emision_factura(texto_fac, recibido)
         entrada["factura"]["fecha_emision"] = fecha.isoformat() if fecha else None
         entrada["factura"]["serie"], confiable = _leer_serie_dte(texto_fac, ref)
         # Serie con formato inválido o que no coincide con el Número de Autorización: la validación la alerta
@@ -2201,7 +2368,7 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
         mayor_valido = letras > numero and (not total_oc or otros + letras <= total_oc + 0.05)
         escrito_en_numeros = letras > numero and bool(re.search(
             r'(?<![0-9,])(?:' + re.escape(f"{letras:,.2f}") + '|' + re.escape(f"{letras:.2f}") + r')(?![0-9])',
-            fac.get("texto") or ''))
+            texto_completo(fac)))
         if cuadra_oc or mayor_valido or escrito_en_numeros:
             log.info(f"  Factura {fac['referencia']}: se usa el TOTAL EN LETRAS Q{letras:,.2f} (en números se leyó Q{fac['total']})")
             fac["total"] = f"{letras:,.2f}"
@@ -2270,7 +2437,8 @@ def extract_metadata_from_documents(pdf_paths: list) -> dict:
     # Las condiciones de pago (fecha de cheque) NO se leen con OCR: salen de la OC en SAP (datos_ocs_sap)
 
     log.info("Metadata extraída: %s", dict(metadata, FacturasIndividuales=[
-        {k: v for k, v in f.items() if k != "texto"} for f in metadata.get("FacturasIndividuales", [])]))
+        {k: v for k, v in f.items() if k not in ("texto", "texto_continuacion")}
+        for f in metadata.get("FacturasIndividuales", [])]))
     
     # =========================================================================
     # Paso final: Renombrar los archivos originales según su contenido.
