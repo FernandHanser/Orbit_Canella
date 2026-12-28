@@ -2,6 +2,7 @@
 corriendo como en el Programador de tareas (``ejecutar_tarea``)."""
 import base64
 import json
+import os
 from dataclasses import replace
 from datetime import date, datetime
 from types import SimpleNamespace
@@ -16,7 +17,7 @@ from app.modulos.contrasenas.robot import correo
 
 from .conftest import StodFalso
 
-PDF = b"%PDF-1.4 " + b"x" * 20000   # más de 10 KB, como exige el robot para tomar un adjunto
+PDF = b"%PDF-1.4 " + b"x" * 20000
 
 
 def _mensaje(i, adjuntos=True):
@@ -122,6 +123,18 @@ def test_sin_pdf_se_ignora_y_queda_anotado(robot):
     assert r.resultado["ignorados"] == 2 and Solicitud.query.count() == 0
     assert {c.msg_id for c in CorreoProcesado.query.all()} == {"ID-1", "ID-2"}
     assert _correr().estado == "sin_cambios"
+
+
+def test_la_factura_en_un_pdf_de_menos_de_10_kb_tambien_se_lee(robot, monkeypatch):
+    # Gala, OC 43004138 (23/12/2026): su factura electrónica pesaba 7.6 KB y quedó rechazada por «falta la factura»
+    leidos, leer = [], correo.extract_metadata_from_documents
+    monkeypatch.setattr(correo, "extract_metadata_from_documents",
+                        lambda pdfs, recibido=None: leidos.append([os.path.basename(p) for p in pdfs]) or leer(pdfs, recibido))
+    robot.buzon = BuzonFalso([_mensaje(1)], {"ID-1": [_adjunto("OC-1.pdf"),
+                                                      _adjunto("101421802 CANELLA C5A-273896.pdf", b"%PDF-1.4 " + b"x" * 7600),
+                                                      _adjunto("vacio.pdf", b"")]})
+    assert _correr().resultado["procesados"] == 1
+    assert leidos == [["OC-1.pdf", "101421802 CANELLA C5A-273896.pdf"]]
 
 
 def _de_un_dia_anterior(ident, estado, estado_contrasena):

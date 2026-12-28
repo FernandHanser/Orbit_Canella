@@ -144,6 +144,15 @@ def _reservar(msg) -> bool:
         return False
 
 
+def _tamano_aceptable(adjunto) -> bool:
+    """El PDF de una factura electrónica puede pesar menos de 10 KB (Restaurantes y Servicios, 7.6 KB, 23/12/2026):
+    a un PDF solo se le pide que no esté vacío; uno que no sea OC ni factura ya se descarta por su contenido."""
+    extension, tamano = os.path.splitext(adjunto.get("name", ""))[1].lower(), adjunto.get("size", 0)
+    if extension == ".pdf":
+        return tamano > 0
+    return extension in EXTENSIONES_VALIDAS and tamano > 10000
+
+
 def _ignorar_sin_pdf(msg_id, subject):
     """Un correo sin ningún PDF no es un trámite de contraseña: no se registra ni se rechaza (queda reservado para
     no volver a descargar sus adjuntos)."""
@@ -1073,7 +1082,7 @@ def _procesar_un_correo(msg, buzon, stod, emitir=None) -> bool:
     
     archivos_validos = [a for a in adjuntos if a.get("@odata.type") == "#microsoft.graph.fileAttachment"
                         and not a.get("isInline") and not str(a.get("contentType", "")).lower().startswith("image/")
-                        and os.path.splitext(a.get("name", ""))[1].lower() in EXTENSIONES_VALIDAS and a.get("size", 0) > 10000]
+                        and _tamano_aceptable(a)]
     ignoradas = [a.get("name") for a in adjuntos if es_imagen(a.get("name")) or str(a.get("contentType", "")).lower().startswith("image/")]
     if ignoradas:
         log.info(f"Imágenes del correo ignoradas (no se guardan): {', '.join(map(str, ignoradas))}")

@@ -211,6 +211,12 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      en las OC de Canella. En 2,157 facturas FEL de nov-dic 2026 marca 1 de las 1,134 aceptadas (la A-96149) y 58
      de las 1,023 rechazadas y escaneos (47 de otra empresa del grupo). Pruebas: `TestFacturaANombreDeOtro`,
      `test_factura_a_nombre_de_otro_no_se_crea_sola` y `test_factura_a_nombre_de_otro_entra_aceptada_y_no_se_crea_sola`.
+   - **PDF de menos de 10 KB (28/12/2026).** El robot, como el prototipo, descartaba todo adjunto de 10 KB o menos.
+     La factura electrónica de Restaurantes y Servicios para la OC 43004138 (Gala, 23/12/2026) pesaba 7.6 KB: el
+     robot no la leyó y rechazó el trámite por «Faltan documentos base: Factura» (rechazada N.º 140). Ahora a un
+     PDF solo se le pide que no esté vacío; uno que no sea OC ni factura ya se descarta por su contenido. Los XML
+     siguen con el límite. De 499 correos con adjuntos desde el pase, ese fue el único PDF tan pequeño. Prueba:
+     `test_la_factura_en_un_pdf_de_menos_de_10_kb_tambien_se_lee`.
    - **Liquidación de la gestora de placas (21/12/2026).** Las gestoras de placas (Zamara Rodas y Osberto Salazar,
      «Placascanella») cobran con una sola OC sus honorarios, que facturan («Factura presentada por gestora en su
      Liquidación»), y lo que pagaron por Canella sin factura propia: el impuesto de circulación (cuenta 21020210,
