@@ -217,6 +217,15 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      PDF solo se le pide que no esté vacío; uno que no sea OC ni factura ya se descarta por su contenido. Los XML
      siguen con el límite. De 499 correos con adjuntos desde el pase, ese fue el único PDF tan pequeño. Prueba:
      `test_la_factura_en_un_pdf_de_menos_de_10_kb_tambien_se_lee`.
+   - **Texto tapado en el PDF (28/12/2026).** Gastech (OC 26014306, por Solitek) arma cada factura sobre una vieja:
+     la tapa con rectángulos blancos y escribe encima la nueva. En la hoja solo se ve la nueva (F0811425-2387495997
+     por Q1,083.07 y CE24DCF3-1289962364 por Q43.79, que suman el total de la OC), pero el texto del PDF trae las
+     dos y el robot leyó la vieja (1688813965, de 2022, a Puma Energy, Q17,904.69): rechazada N.º 158 por
+     «sobremonto». Ahora, antes de leer una hoja, se quita el texto que un rectángulo blanco opaco dibujado después
+     tapa por completo (la base y la mitad de la altura de la letra; un subrayado blanco no tapa, ni un rectángulo
+     gris, semitransparente o solo con borde). Un PDF sin texto tapado se lee igual que antes. En los 949 PDF
+     guardados desde el pase solo cambian esas 2 hojas; leyendo solo lo visible, el trámite sale aceptado por
+     Q1,126.86. Pruebas: `TestTextoTapado`.
    - **Liquidación de la gestora de placas (21/12/2026).** Las gestoras de placas (Zamara Rodas y Osberto Salazar,
      «Placascanella») cobran con una sola OC sus honorarios, que facturan («Factura presentada por gestora en su
      Liquidación»), y lo que pagaron por Canella sin factura propia: el impuesto de circulación (cuenta 21020210,

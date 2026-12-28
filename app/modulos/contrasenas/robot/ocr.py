@@ -5,6 +5,7 @@ Copia de ``ocr_service.py`` del prototipo. Diferencias: EasyOCR se carga la prim
 (no al iniciar el hub, porque tarda y necesita torch); Poppler y la caché del OCR salen de ``CONTRASENAS_POPPLER_DIR``
 y ``CONTRASENAS_OCR_CACHE``; las tablas son las del módulo (``Autorizador``, ``ReglaProveedor``).
 """
+import io
 import os
 import re
 import tempfile
@@ -332,6 +333,162 @@ def _numero_dte_de_tabla(pdf_path: str, idx: int, texto: str) -> str:
     return ""
 
 
+_IDENTIDAD = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+_RELLENOS = {b"f", b"F", b"f*", b"b", b"B", b"b*", b"B*"}
+_MUESTRAN_TEXTO = {b"Tj", b"TJ", b"'", b'"'}
+_COMPONENTES_COLOR = {"/DeviceGray": 1, "/G": 1, "/DeviceRGB": 3, "/RGB": 3, "/DeviceCMYK": 4, "/CMYK": 4}
+
+
+def _por(m, n):
+    a, b, c, d, e, f = m
+    A, B, C, D, E, F = n
+    return a * A + b * C, a * B + b * D, c * A + d * C, c * B + d * D, e * A + f * C + E, e * B + f * D + F
+
+
+def _punto(x, y, m):
+    return x * m[0] + y * m[2] + m[4], x * m[1] + y * m[3] + m[5]
+
+
+def _es_blanco(valores, componentes) -> bool:
+    if not componentes or len(valores) != componentes:
+        return False
+    return all(v <= 0.01 for v in valores) if componentes == 4 else all(v >= 0.99 for v in valores)
+
+
+def _componentes_de(nombre, recursos):
+    """Componentes del espacio de color; None si no se sabe qué color es (Indexed, Pattern, Separation)."""
+    if str(nombre) in _COMPONENTES_COLOR:
+        return _COMPONENTES_COLOR[str(nombre)]
+    try:
+        espacio = recursos["/ColorSpace"][nombre].get_object()
+        if str(espacio[0]) == "/ICCBased":
+            return int(espacio[1].get_object()["/N"])
+    except Exception:
+        pass
+    return None
+
+
+def _sigue_opaco(nombre, recursos, actual) -> bool:
+    try:
+        estado = recursos["/ExtGState"][nombre].get_object()
+    except Exception:
+        return actual
+    if "/ca" in estado:
+        actual = float(estado["/ca"]) >= 0.99
+    if str(estado.get("/BM", "/Normal")) not in ("/Normal", "/Compatible"):
+        actual = False
+    return actual
+
+
+def _tiene_letras(args) -> bool:
+    partes = args[-1] if args else ""
+    partes = partes if isinstance(partes, list) else [partes]
+    return any((p.decode("latin-1") if isinstance(p, bytes) else p).strip() for p in partes if isinstance(p, (str, bytes)))
+
+
+def _textos_tapados(operaciones, recursos) -> set:
+    """Índices de las operaciones de texto que un rectángulo blanco opaco, dibujado después, tapa por completo (la
+    base y la mitad de la altura de la letra: un subrayado blanco bajo un texto blanco no lo tapa). La posición es la
+    del inicio de cada tramo de texto; los dibujos dentro de un Form XObject no se miran."""
+    tapados, textos = set(), []
+    estado = {"ctm": _IDENTIDAD, "componentes": 1, "blanco": False, "opaco": True}
+    pila, rectangulos, otra_figura = [], [], False
+    tm = tlm = _IDENTIDAD
+    interlineado = tamano = 0.0
+    for i, (args, op) in enumerate(operaciones):
+        if op == b"q":
+            pila.append(dict(estado))
+        elif op == b"Q":
+            estado = pila.pop() if pila else estado
+        elif op == b"cm" and len(args) == 6:
+            estado["ctm"] = _por(tuple(float(a) for a in args), estado["ctm"])
+        elif op == b"g" and len(args) == 1:
+            estado.update(componentes=1, blanco=_es_blanco([float(args[0])], 1))
+        elif op == b"rg" and len(args) == 3:
+            estado.update(componentes=3, blanco=_es_blanco([float(a) for a in args], 3))
+        elif op == b"k" and len(args) == 4:
+            estado.update(componentes=4, blanco=_es_blanco([float(a) for a in args], 4))
+        elif op == b"cs" and args:
+            estado.update(componentes=_componentes_de(args[0], recursos), blanco=False)
+        elif op in (b"sc", b"scn"):
+            try:
+                valores = [float(a) for a in args]
+            except (TypeError, ValueError):
+                valores = []
+            estado["blanco"] = _es_blanco(valores, estado["componentes"])
+        elif op == b"gs" and args:
+            estado["opaco"] = _sigue_opaco(args[0], recursos, estado["opaco"])
+        elif op == b"re" and len(args) == 4:
+            x, y, w, h = (float(a) for a in args)
+            esquinas = [_punto(px, py, estado["ctm"]) for px, py in ((x, y), (x + w, y), (x, y + h), (x + w, y + h))]
+            xs, ys = [p[0] for p in esquinas], [p[1] for p in esquinas]
+            rectangulos.append((min(xs), min(ys), max(xs), max(ys)))
+        elif op in (b"m", b"l", b"c", b"v", b"y"):
+            otra_figura = True
+        elif op in _RELLENOS or op in (b"n", b"S", b"s"):
+            if op in _RELLENOS and estado["blanco"] and estado["opaco"] and not otra_figura:
+                for x0, y0, x1, y1 in rectangulos:
+                    tapados.update(j for j, puntos in textos
+                                   if all(x0 - 1 <= x <= x1 + 1 and y0 - 1 <= y <= y1 + 1 for x, y in puntos))
+            rectangulos, otra_figura = [], False
+        elif op == b"BT":
+            tm = tlm = _IDENTIDAD
+        elif op == b"Tm" and len(args) == 6:
+            tm = tlm = tuple(float(a) for a in args)
+        elif op in (b"Td", b"TD") and len(args) == 2:
+            if op == b"TD":
+                interlineado = -float(args[1])
+            tm = tlm = _por((1.0, 0.0, 0.0, 1.0, float(args[0]), float(args[1])), tlm)
+        elif op == b"Tf" and len(args) == 2:
+            tamano = float(args[1])
+        elif op == b"TL" and args:
+            interlineado = float(args[0])
+        elif op in (b"T*", b"'", b'"'):
+            tm = tlm = _por((1.0, 0.0, 0.0, 1.0, 0.0, -interlineado), tlm)
+        if op in _MUESTRAN_TEXTO and _tiene_letras(args):
+            matriz = _por(tm, estado["ctm"])
+            textos.append((i, (_punto(0.0, 0.0, matriz), _punto(0.0, tamano * 0.4, matriz))))
+    return tapados
+
+
+def _pdf_sin_texto_tapado(pdf_path) -> bytes | None:
+    """El PDF sin el texto que no se ve, o None si ninguna hoja lo tiene. Gastech (OC 26014306, 28/12/2026) arma su
+    factura sobre otra vieja: la tapa con rectángulos blancos y escribe encima la nueva. En la hoja solo se ve la
+    nueva (Q43.79, a Canella), pero el texto del PDF trae las dos y el robot leyó la vieja (Q17,904.69, de 2022, a
+    otra empresa) y rechazó el trámite por sobremonto (rechazada N.º 158). En 949 PDF guardados desde el pase solo
+    esas 2 hojas cambian."""
+    try:
+        from pypdf import PdfWriter
+        escritor = PdfWriter(clone_from=pdf_path)
+        hojas = 0
+        for pagina in escritor.pages:
+            contenido = pagina.get_contents()
+            tapados = (_textos_tapados(contenido.operations, pagina.get("/Resources") or {})
+                       if contenido is not None else set())
+            if not tapados:
+                continue
+            nuevas = []
+            for i, (args, op) in enumerate(contenido.operations):
+                # ' y " también bajan de renglón (" además fija espacios): se conserva eso para no mover lo que sigue
+                if i not in tapados:
+                    nuevas.append((args, op))
+                elif op == b"'":
+                    nuevas.append(([], b"T*"))
+                elif op == b'"':
+                    nuevas.extend([([args[0]], b"Tw"), ([args[1]], b"Tc"), ([], b"T*")])
+            contenido.operations = nuevas
+            pagina.replace_contents(contenido)
+            hojas += 1
+        if not hojas:
+            return None
+        salida = io.BytesIO()
+        escritor.write(salida)
+        log.info(f"{os.path.basename(str(pdf_path))}: se quitó el texto tapado de {hojas} hoja(s)")
+        return salida.getvalue()
+    except Exception:
+        return None   # el PDF se lee tal cual y, si está dañado, la lectura normal lo reporta
+
+
 def _extract_pages_from_pdf(pdf_path: str, ilegibles: list | None = None) -> list:
     """
     Intenta extraer el texto digitalmente primero (1 milisegundo por página).
@@ -344,8 +501,13 @@ def _extract_pages_from_pdf(pdf_path: str, ilegibles: list | None = None) -> lis
     import PyPDF2
     import numpy as np
     
+    limpio = _pdf_sin_texto_tapado(pdf_path)
+
+    def origen():
+        return io.BytesIO(limpio) if limpio else pdf_path
+
     try:
-        reader_pdf = PyPDF2.PdfReader(pdf_path)
+        reader_pdf = PyPDF2.PdfReader(origen())
         total_pages = len(reader_pdf.pages)
         
         # Generar las imágenes de antemano SÓLO si hay lector OCR disponible
@@ -363,7 +525,7 @@ def _extract_pages_from_pdf(pdf_path: str, ilegibles: list | None = None) -> lis
             
             # Si el texto digital es válido y abundante, lo usamos al instante.
             if len(text_limpio) > 100:
-                pages_text.append(text_limpio + _numero_dte_de_tabla(pdf_path, i, text_limpio))
+                pages_text.append(text_limpio + _numero_dte_de_tabla(origen(), i, text_limpio))
                 log.info(f"Página {i+1} leída digitalmente en milisegundos.")
             else:
                 # PLAN DE RESPALDO: La página no tiene texto digital (es una imagen)

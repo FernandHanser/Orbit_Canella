@@ -1040,6 +1040,55 @@ class TestPdfQuePopplerNoAbre:
         assert ocr._extract_pages_from_pdf(str(xml), []) == []
 
 
+class TestTextoTapado:
+    """Gastech (OC 26014306, rechazada N.º 158 del 28/12/2026): su PDF trae una factura vieja tapada con rectángulos
+    blancos y la nueva escrita encima. Solo se lee lo que se ve."""
+
+    VIEJA = ("BT /F1 10 Tf 72 700 Td (Factura 1688813965 Puma Energy Guatemala 01/04/2022 Clearing fee segun contrato "
+             "anexo B Marzo 2022 TOTAL Q.17,904.69) Tj ET ")
+    NUEVA = ("BT /F1 10 Tf 72 700 Td (Factura 1289962364 CANELLA, S.A. 01/12/2026 TOTAL Q.43.79) Tj "
+             "0 -14 Td (Renta Puma Control Basico 01/12/2026 al 31/12/2026 Certificador Megaprint) Tj ET ")
+
+    @staticmethod
+    def _pdf(tmp_path, contenido, transparente=False):
+        from pypdf import PdfWriter
+        from pypdf.generic import DecodedStreamObject, DictionaryObject, FloatObject, NameObject
+        escritor = PdfWriter()
+        hoja = escritor.add_blank_page(width=612, height=792)
+        flujo = DecodedStreamObject()
+        flujo.set_data(contenido.encode("latin-1"))
+        hoja[NameObject("/Contents")] = escritor._add_object(flujo)
+        fuente = DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"),
+                                   NameObject("/BaseFont"): NameObject("/Helvetica")})
+        recursos = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): fuente})})
+        if transparente:
+            recursos[NameObject("/ExtGState")] = DictionaryObject(
+                {NameObject("/GS1"): DictionaryObject({NameObject("/ca"): FloatObject(0.5)})})
+        hoja[NameObject("/Resources")] = recursos
+        ruta = tmp_path / "factura.pdf"
+        with open(ruta, "wb") as f:
+            escritor.write(f)
+        return str(ruta)
+
+    def test_la_factura_tapada_con_blanco_no_se_lee(self, tmp_path):
+        ruta = self._pdf(tmp_path, self.VIEJA + "1 1 1 rg 60 690 480 30 re f 0 0 0 rg " + self.NUEVA)
+        texto = ocr._extract_pages_from_pdf(ruta, [])[0]
+        assert "1289962364" in texto and "Q.43.79" in texto
+        assert "1688813965" not in texto and "17,904.69" not in texto and "Puma Energy" not in texto
+
+    @pytest.mark.parametrize("dibujo", [
+        "1 1 1 rg 60 690 480 30 re f 0 0 0 rg " + VIEJA,                                  # fondo blanco antes del texto
+        "1 g " + VIEJA + "72 699.5 400 0.75 re f 0 g",                                    # subrayado blanco
+        VIEJA + "0.9 g 60 690 480 30 re f 0 g",                                           # rectángulo gris
+        VIEJA + "/DeviceRGB cs 1 1 1 sc 60 690 480 30 re S 0 0 0 sc",                     # solo el borde
+        VIEJA + "q /GS1 gs 1 1 1 rg 60 690 480 30 re f Q",                               # blanco semitransparente
+    ])
+    def test_lo_que_se_ve_se_sigue_leyendo(self, tmp_path, dibujo):
+        ruta = self._pdf(tmp_path, dibujo, transparente="/GS1" in dibujo)
+        assert ocr._pdf_sin_texto_tapado(ruta) is None
+        assert "1688813965" in ocr._extract_pages_from_pdf(ruta, [])[0]
+
+
 class TestVincularPorMonto:
     """Planes C y D: facturas que no dicen su OC se unen a la OC de su mismo total."""
 
