@@ -1308,9 +1308,10 @@ def _separar_por_proveedor(metadata, facturas):
         emisor = [k for k, g in grupos.items() if f.get("texto") and _verificar_nit_emisor(f["texto"], g["nit"])[0] == "COINCIDE"]
         if len(emisor) == 1 and emisor[0] != clave:
             # La factura es de otro proveedor del correo (el OCR la emparejó con una OC ajena, p. ej. por monto):
-            # va con su emisor, a la OC de ese proveedor con su mismo total si hay una sola
-            mismo_total = [oc for oc in grupos[emisor[0]]["ocs"]
-                           if abs(float(totales[oc] or 0) - float(str(f.get("total") or 0).replace(",", ""))) < 0.01]
+            # va con su emisor, a la única OC de ese proveedor en el correo o a la de su mismo total si hay una sola
+            mismo_total = grupos[emisor[0]]["ocs"] if len(grupos[emisor[0]]["ocs"]) == 1 else [
+                oc for oc in grupos[emisor[0]]["ocs"]
+                if abs(float(totales[oc] or 0) - float(str(f.get("total") or 0).replace(",", ""))) < 0.01]
             f = dict(f, orden_compra=mismo_total[0] if len(mismo_total) == 1 else None)
             clave = emisor[0]
         elif clave not in grupos:
@@ -1330,6 +1331,7 @@ def _separar_por_proveedor(metadata, facturas):
                    DatosSAP={oc: d for oc, d in (metadata.get("DatosSAP") or {}).items() if oc in g["ocs"]},
                    FacturasIndividuales=facs,
                    FacturaReferencia=" / ".join(refs) if refs else "FACTURA_DESCONOCIDA")
+        _ajustar_con_sap(sub, sub["DatosSAP"])
         partes.append((sub, facs))
     log.info("🔀 Correo con OC de varios proveedores, separado en " + ", ".join(
         f"NIT {g['nit']} ({len(g['ocs'])} OC, {len(g['facturas'])} factura(s))" for g in grupos.values()))
@@ -1393,7 +1395,12 @@ def _evaluar_registros(metadata, facturas_individuales, stod_db, fecha_correo):
         grupos = []
         for ocs in _agrupar_por_realizador(metadata, list(por_oc)):
             aparte = [oc for oc in ocs if oc in repetidas]
-            grupos += [g for g in ([oc for oc in ocs if oc not in repetidas], aparte) if g]
+            # Una OC que Tesorería no tramita (gestión propia, fuera de cartera…) no es parte de la contraseña: va
+            # aparte y no rechaza las demás de la misma persona (rechazada N.º 168 del 28/12/2026: una OC del Taller
+            # zona 13 rechazó otras siete de la gestora que cuadraban)
+            fuera = [oc for oc in ocs if oc not in repetidas
+                     and por_oc[oc]["resultado"].estado in reglas.RECHAZOS_FUERA_DE_TESORERIA]
+            grupos += [g for g in ([oc for oc in ocs if oc not in repetidas and oc not in fuera], fuera, aparte) if g]
         for ocs in grupos:
             # Las OC que ya tienen contraseña (del robot o hecha a mano en STOD) se dejan fuera y la contraseña
             # se arma con las nuevas; si todas la tienen, el registro se rechaza como DUPLICADO
@@ -1567,8 +1574,9 @@ def _confirmar_totales_con_letras(metadata, datos) -> list:
     punto decimal leído como espacio (ocr.total_sin_punto_confirma). Solo se confirma el monto de SAP, nunca se
     deduce: al leer los documentos el total de la OC escaneada también puede estar mal (Globustek, rechazada N.º 71
     del 18/12/2026: «SEISC/E/VIOS» y la OC leída Q3.65; se tomó una línea de Q2,761.00 por total y se rechazó la OC
-    de Q3,651.00 por faltante). Devuelve las referencias corregidas."""
-    from .ocr import texto_completo, total_en_letras_confirma, total_sin_punto_confirma
+    de Q3,651.00 por faltante). También si trae escritos ese monto y su IVA (ocr.total_con_iva_confirma), en su texto o
+    en la hoja sin número que la sigue en su PDF. Devuelve las referencias corregidas."""
+    from .ocr import texto_completo, total_con_iva_confirma, total_en_letras_confirma, total_sin_punto_confirma
     facturas = metadata.get("FacturasIndividuales") or []
     confirmadas = []
     for oc, d in datos.items():
@@ -1580,9 +1588,10 @@ def _confirmar_totales_con_letras(metadata, datos) -> list:
             falta = round(total_sap - sum(_monto_factura(f.get("total")) for f in de_la_oc if f is not fac), 2)
             if falta <= 0 or abs(falta - _monto_factura(fac.get("total"))) <= 0.05:
                 continue
-            como = ("su total en letras" if total_en_letras_confirma(texto_completo(fac), falta) else
-                    "su fila de totales sin el punto decimal" if total_sin_punto_confirma(texto_completo(fac), falta)
-                    else None)
+            texto = f"{texto_completo(fac)} {fac.get('texto_hoja_siguiente') or ''}"
+            como = ("su total en letras" if total_en_letras_confirma(texto, falta) else
+                    "su fila de totales sin el punto decimal" if total_sin_punto_confirma(texto, falta) else
+                    "su total y su IVA escritos" if total_con_iva_confirma(texto, falta) else None)
             if como:
                 log.info(f"Factura {fac.get('referencia')}: total Q{falta:,.2f}, confirmado por {como} y el "
                          f"de la OC {oc} en SAP (en números se leyó Q{fac.get('total')})")
@@ -1599,7 +1608,9 @@ def _sumar_gastos_de_liquidacion(metadata, datos) -> list:
     contraseñas de gestoras de 2026) y SAP la registra igual; el robot la rechazaba por faltante (N.º 86 y 88 a 92 del
     18/12/2026). Con las líneas de la OC en SAP, a la única factura de la OC que da exacto lo facturable (total menos
     esos gastos) se le suman los gastos. Una factura que no nombra su OC pasa antes a la OC cuyo facturable iguala
-    (N.º 86: tres OC y sus tres facturas cayeron en la primera). Devuelve ``[(factura, gastos sumados)]``."""
+    (N.º 86: tres OC y sus tres facturas cayeron en la primera); si varias OC tienen ese facturable, a la que tiene su
+    hoja pegada a la factura en el PDF (rechazada N.º 168 del 28/12/2026: cuatro OC de honorarios de Q448, cada una
+    escaneada junto a su factura). Devuelve ``[(factura, gastos sumados)]``."""
     facturas = metadata.get("FacturasIndividuales") or []
     totales = metadata.get("OCTotales") or {}
     gastos = {oc: round(float(d.get("gastos_sin_factura") or 0), 2) for oc, d in datos.items()
@@ -1619,6 +1630,9 @@ def _sumar_gastos_de_liquidacion(metadata, datos) -> list:
                 actual in facturable and abs(suma(actual) - facturable[actual]) <= 0.05):
             continue
         destino = [oc for oc, v in facturable.items() if abs(v - _monto_factura(fac.get("total"))) <= 0.05]
+        if len(destino) > 1:
+            junto = _ocs_junto_a_la_factura(metadata.get("PaginasPorOC") or {}, fac.get("referencia"))
+            destino = [oc for oc in destino if oc in junto]
         if len(destino) == 1 and destino[0] != actual:
             log.info(f"Factura {fac.get('referencia')}: pasa de la OC {actual} a la {destino[0]}, cuyos honorarios "
                      f"facturables según SAP dan su monto")
@@ -1636,6 +1650,21 @@ def _sumar_gastos_de_liquidacion(metadata, datos) -> list:
                  f"(OC {oc} queda en Q{fac['total']})")
         sumadas.append((fac, gastos[oc]))
     return sumadas
+
+
+def _ocs_junto_a_la_factura(paginas_por_oc, referencia) -> set:
+    """OC cuya hoja está justo antes o justo después de la factura en su PDF (después de la factura y de las hojas sin
+    número que la siguen)."""
+    hojas = {(h["pdf"], h["idx"]): (oc, h) for oc, lista in paginas_por_oc.items() for h in lista}
+    junto = set()
+    for (pdf, idx), (_, hoja) in hojas.items():
+        if hoja.get("tipo") == "OC" or str(hoja.get("ref") or "") != str(referencia):
+            continue
+        fin = idx + 1
+        while (sigue := hojas.get((pdf, fin))) and not sigue[1].get("ref") and sigue[1].get("tipo") != "OC":
+            fin += 1
+        junto |= {str(hojas[p][0]) for p in ((pdf, idx - 1), (pdf, fin)) if p in hojas and hojas[p][1].get("tipo") == "OC"}
+    return junto
 
 
 def _apartar_facturas_sin_su_oc(metadata, facturas):
@@ -1689,6 +1718,16 @@ def _mover_hojas_de_factura(paginas_por_oc, referencia, anterior, nueva):
     if not paginas_por_oc[anterior]:
         del paginas_por_oc[anterior]
     paginas_por_oc.setdefault(nueva, []).extend(mover)
+
+
+def _ajustar_con_sap(metadata, datos, total_corregido=False):
+    """Totales de factura confirmados con el de SAP, vínculo por monto y gastos de liquidación. En un correo de varios
+    proveedores se repite en cada parte (_separar_por_proveedor): con las facturas de los demás proveedores mezcladas
+    en sus OC, una OC no cuadra ni tiene una sola factura."""
+    confirmadas = _confirmar_totales_con_letras(metadata, datos)
+    if total_corregido or confirmadas:
+        _vincular_con_totales_de_sap(metadata)
+    _sumar_gastos_de_liquidacion(metadata, datos)
 
 
 def _completar_con_sap(metadata, stod_db):
@@ -1758,10 +1797,7 @@ def _completar_con_sap(metadata, stod_db):
             log.info(f"OC {oc}: total {d['total']:,.2f} según SAP (no se pudo leer en la OC)")
             totales[oc] = d["total"]
             total_corregido = True
-    confirmadas = _confirmar_totales_con_letras(metadata, datos)
-    if total_corregido or confirmadas:
-        _vincular_con_totales_de_sap(metadata)
-    _sumar_gastos_de_liquidacion(metadata, datos)
+    _ajustar_con_sap(metadata, datos, total_corregido)
     faltantes = ocs - set(datos)
     if faltantes:
         log.info(f"OC no encontradas en SAP (se usa el OCR): {', '.join(sorted(faltantes))}")
