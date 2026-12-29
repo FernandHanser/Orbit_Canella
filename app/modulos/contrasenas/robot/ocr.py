@@ -386,15 +386,42 @@ def _tiene_letras(args) -> bool:
     return any((p.decode("latin-1") if isinstance(p, bytes) else p).strip() for p in partes if isinstance(p, (str, bytes)))
 
 
+def _caja_de_trazo(puntos):
+    """(x0, y0, x1, y1) si el trazo es un rectángulo recto de 4 esquinas, o None."""
+    esquinas = []
+    for x, y in puntos:
+        if not esquinas or abs(x - esquinas[-1][0]) > 0.01 or abs(y - esquinas[-1][1]) > 0.01:
+            esquinas.append((x, y))
+    if len(esquinas) == 5 and abs(esquinas[0][0] - esquinas[4][0]) <= 0.01 and abs(esquinas[0][1] - esquinas[4][1]) <= 0.01:
+        esquinas.pop()
+    if len(esquinas) != 4 or any(abs(a[0] - b[0]) > 0.01 and abs(a[1] - b[1]) > 0.01
+                                 for a, b in zip(esquinas, esquinas[1:] + esquinas[:1])):
+        return None
+    xs, ys = [x for x, _ in esquinas], [y for _, y in esquinas]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
 def _textos_tapados(operaciones, recursos) -> set:
     """Índices de las operaciones de texto que un rectángulo blanco opaco, dibujado después, tapa por completo (la
-    base y la mitad de la altura de la letra: un subrayado blanco bajo un texto blanco no lo tapa). La posición es la
-    del inicio de cada tramo de texto; los dibujos dentro de un Form XObject no se miran."""
+    base y la mitad de la altura de la letra: un subrayado blanco bajo un texto blanco no lo tapa). El rectángulo puede
+    venir con «re» o trazado con cuatro líneas rectas (Revtec). La posición es la del inicio de cada tramo de texto;
+    los dibujos dentro de un Form XObject no se miran."""
     tapados, textos = set(), []
     estado = {"ctm": _IDENTIDAD, "componentes": 1, "blanco": False, "opaco": True}
-    pila, rectangulos, otra_figura = [], [], False
+    pila, rectangulos, otra_figura, trazo = [], [], False, []
     tm = tlm = _IDENTIDAD
     interlineado = tamano = 0.0
+
+    def cerrar_trazo():
+        nonlocal trazo, otra_figura
+        if trazo:
+            caja = _caja_de_trazo(trazo)
+            if caja:
+                rectangulos.append(caja)
+            else:
+                otra_figura = True
+        trazo = []
+
     for i, (args, op) in enumerate(operaciones):
         if op == b"q":
             pila.append(dict(estado))
@@ -419,13 +446,20 @@ def _textos_tapados(operaciones, recursos) -> set:
         elif op == b"gs" and args:
             estado["opaco"] = _sigue_opaco(args[0], recursos, estado["opaco"])
         elif op == b"re" and len(args) == 4:
+            cerrar_trazo()
             x, y, w, h = (float(a) for a in args)
             esquinas = [_punto(px, py, estado["ctm"]) for px, py in ((x, y), (x + w, y), (x, y + h), (x + w, y + h))]
             xs, ys = [p[0] for p in esquinas], [p[1] for p in esquinas]
             rectangulos.append((min(xs), min(ys), max(xs), max(ys)))
-        elif op in (b"m", b"l", b"c", b"v", b"y"):
-            otra_figura = True
+        elif op == b"m" and len(args) == 2:
+            cerrar_trazo()
+            trazo = [_punto(float(args[0]), float(args[1]), estado["ctm"])]
+        elif op == b"l" and len(args) == 2 and trazo:
+            trazo.append(_punto(float(args[0]), float(args[1]), estado["ctm"]))
+        elif op in (b"l", b"c", b"v", b"y"):
+            trazo, otra_figura = [], True
         elif op in _RELLENOS or op in (b"n", b"S", b"s"):
+            cerrar_trazo()
             if op in _RELLENOS and estado["blanco"] and estado["opaco"] and not otra_figura:
                 for x0, y0, x1, y1 in rectangulos:
                     tapados.update(j for j, puntos in textos
@@ -455,8 +489,9 @@ def _pdf_sin_texto_tapado(pdf_path) -> bytes | None:
     """El PDF sin el texto que no se ve, o None si ninguna hoja lo tiene. Gastech (OC 26014306, 28/12/2026) arma su
     factura sobre otra vieja: la tapa con rectángulos blancos y escribe encima la nueva. En la hoja solo se ve la
     nueva (Q43.79, a Canella), pero el texto del PDF trae las dos y el robot leyó la vieja (Q17,904.69, de 2022, a
-    otra empresa) y rechazó el trámite por sobremonto (rechazada N.º 158). En 949 PDF guardados desde el pase solo
-    esas 2 hojas cambian."""
+    otra empresa) y rechazó el trámite por sobremonto (rechazada N.º 158). Revtec (OC 32001871, 18/12/2026) tapa un
+    documento de prueba de 2019 con rectángulos trazados con líneas, y el robot tomó su número (814500411) en vez del
+    de la factura (3689303479). En 969 PDF guardados hasta el 28/12/2026 solo cambian las hojas de esos dos casos."""
     try:
         from pypdf import PdfWriter
         escritor = PdfWriter(clone_from=pdf_path)
@@ -756,6 +791,22 @@ def total_sin_punto_confirma(texto: str, esperado: float) -> bool:
     patron = (r'\bTOTAL(?:ES)?\b[^A-Za-z]{0,40}?(?<![0-9,.])' + re.escape(entero) + r'\s' + centavos
               + r'(?![0-9])')
     return re.search(patron, texto or '', re.IGNORECASE) is not None
+
+
+_MONTO_CON_CENTAVOS = re.compile(r'(?<![0-9.,])[0-9]{1,3}(?:,[0-9]{3})+\.[0-9]{2}(?![0-9])|(?<![0-9.,])[0-9]+\.[0-9]{2}(?![0-9])')
+
+
+def total_con_iva_confirma(texto: str, esperado: float) -> bool:
+    """True si la factura trae escritos ``esperado`` (un monto de otra fuente, lo que falta en la OC según SAP) y su
+    IVA (12/112, a un centavo): el total y el impuesto incluido en él. Disatel escaneada (rechazada N.º 169 del
+    28/12/2026): «GT01,117.50 GTQ 10,430.00» sin la palabra TOTAL, con el total en letras destrozado («DIEZ VIL
+    cuaTROCIEHTOS TRENTA») y el de números tomado de una línea de Q250. Una factura de pequeño contribuyente no
+    desglosa el IVA y no se confirma así."""
+    if not esperado or esperado <= 0:
+        return False
+    montos = {round(float(m.group().replace(',', '')), 2) for m in _MONTO_CON_CENTAVOS.finditer(texto or '')}
+    iva = round(float(esperado) * 12 / 112, 2)
+    return round(float(esperado), 2) in montos and any(abs(m - iva) <= 0.01 for m in montos)
 
 
 # NIT que aparecen en las facturas pero NO son del emisor: comprador (Canella) y certificadores FEL
@@ -1070,6 +1121,22 @@ def _factura_que_continua(texto: str, entrada: dict, entradas: list) -> dict | N
                  and re.sub(r'\D', '', str(e["factura"].get("referencia") or '')) in numeros), None)
 
 
+def _factura_a_la_que_sigue(texto: str, entrada: dict, entradas: list, hojas_de_oc) -> dict | None:
+    """Factura de la hoja anterior del mismo PDF, sin una hoja de OC (``hojas_de_oc``: (pdf, índice)) en medio, para
+    una hoja de factura sin número ni autorización FEL. Disatel escaneada (rechazada N.º 169 del 28/12/2026): el total
+    va en la tercera hoja, sin número y con la autorización ilegible. Como no se sabe con certeza que sea la misma
+    factura, la hoja solo le aporta su texto para confirmar el monto de SAP (correo._confirmar_totales_con_letras)."""
+    if _tiene_autorizacion_fel(texto):
+        return None
+    previas = [e for e in entradas if e.get("factura") and e["pdf"] == entrada["pdf"] and e["idx"] < entrada["idx"]]
+    if not previas:
+        return None
+    previa = max(previas, key=lambda e: e["idx"])
+    if any((entrada["pdf"], i) in hojas_de_oc for i in range(previa["idx"] + 1, entrada["idx"])):
+        return None
+    return previa["factura"]
+
+
 def texto_completo(factura: dict) -> str:
     """Texto de la factura con el de sus hojas de continuación (_factura_que_continua)."""
     return f"{factura.get('texto') or ''} {factura.get('texto_continuacion') or ''}".strip()
@@ -1133,11 +1200,13 @@ def _fel_vigente_por_fecha(texto: str, numeros: list[str]) -> str | None:
 
 _MESES_ABREVIADOS = {"ENE": 1, "FEB": 2, "MAR": 3, "ABR": 4, "MAY": 5, "JUN": 6, "JUL": 7, "AGO": 8, "SEP": 9,
                      "SET": 9, "OCT": 10, "NOV": 11, "DIC": 12}
-# "2026-11-20", "09/11/2026", "3-11-2026", "04.11.2026", "02-NOV-2026", "11/nov/2026", "12 de diciembre de 2026"
+# "2026-11-20", "09/11/2026", "3-11-2026", "04.11.2026", "02-NOV-2026", "11/nov/2026", "12 de diciembre de 2026". El
+# sistema de Megaprint de algunos emisores escribe el año con coma de miles: "14/12/2,026", "17/Dic/2,026" (Isuzu,
+# Cofiño Stahl y Hino, 17-22/12/2026)
 _FECHA_FACTURA = (r'(?:(?P<a1>20[0-9]{2})-(?P<m1>[0-9]{1,2})-(?P<d1>[0-9]{1,2})'
-                  r'|(?P<d2>[0-9]{1,2})[/.-](?P<m2>[0-9]{1,2})[/.-](?P<a2>20[0-9]{2})'
+                  r'|(?P<d2>[0-9]{1,2})[/.-](?P<m2>[0-9]{1,2})[/.-](?P<a2>2,?0[0-9]{2})'
                   r'|(?P<d3>[0-9]{1,2})[-/. ]\s?(?:DE\s+)?(?P<m3>ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|SET|OCT|NOV|DIC)'
-                  r'[A-Z]*\.?[-/. ]\s?(?:DEL?\s+)?(?P<a3>20[0-9]{2}))(?![0-9])')
+                  r'[A-Z]*\.?[-/. ]\s?(?:DEL?\s+)?(?P<a3>2,?0[0-9]{2}))(?![0-9])')
 # La «Fecha de emisión del documento origen» de las notas y abonos es de otra factura
 _RE_FECHA_EMISION = re.compile(r'FECHA\s*(?:Y\s*HORA\s*)?(?:DE\s*)?EMISI[OÓ]N(?!\s*(?:DOC|DEL\s*DOC|DE\s*LA\s*MISMA))'
                                r'\s*[:.]?\s*' + _FECHA_FACTURA, re.IGNORECASE)
@@ -1182,8 +1251,8 @@ def _fecha_de_coincidencia(m):
         if m.group('a1'):
             return date(int(m.group('a1')), int(m.group('m1')), int(m.group('d1')))
         if m.group('a2'):
-            return date(int(m.group('a2')), int(m.group('m2')), int(m.group('d2')))
-        return date(int(m.group('a3')), _MESES_ABREVIADOS[m.group('m3').upper()[:3]], int(m.group('d3')))
+            return date(int(m.group('a2').replace(',', '')), int(m.group('m2')), int(m.group('d2')))
+        return date(int(m.group('a3').replace(',', '')), _MESES_ABREVIADOS[m.group('m3').upper()[:3]], int(m.group('d3')))
     except (ValueError, KeyError):
         return None
 
@@ -1238,12 +1307,24 @@ def fecha_emision_factura(texto: str, hasta=None):
     debe dar una fecha más antigua que la real. ``hasta`` (el día en que llegó el correo) descarta las fechas
     posteriores: ninguna factura se emite después de llegar, y el vencimiento tomado por emisión (Galma, rechazada
     N.º 128 del 22/12/2026: 08/01/2027) ocultaba la fecha real. La fecha más cercana a la autorización
-    (_fechas_de_autorizaciones) no sirve aquí: en muchas facturas es la de vencimiento."""
+    (_fechas_de_autorizaciones) no sirve aquí: en muchas facturas es la de vencimiento. Sin ninguna de esas fuentes,
+    con ``hasta`` vale cualquier fecha de la hoja, pero solo si todas las de hasta ese día son de su mes: una fecha
+    suelta de otro mes puede ser cualquier otra y rechazaría la factura."""
     from datetime import date
     texto = texto or ''
 
+    # Infile en Cemaco escribe la certificación mes/día ("12/1/2026 9:40:42AM", emitida el 01/12/2026; 16/12/2026):
+    # leída día/mes es el 12 de enero y la factura se rechazaría por vieja. Una fecha que se lee de las dos formas se
+    # lee al revés si así es otra fecha de la hoja, y solo hacia una fecha más reciente: nunca causa un rechazo
+    sueltas = [(m, _fecha_de_coincidencia(m)) for m in _RE_FECHA_SUELTA.finditer(texto)]
+    leidas = [f for _, f in sueltas if f]
+    al_reves = {f: date(f.year, f.day, f.month) for m, f in sueltas
+                if f and m.group('a2') and f.month < f.day <= 12 and leidas.count(f) == 1
+                and date(f.year, f.day, f.month) in leidas}
+
     def mas_reciente(fechas):
-        fechas = [f for f in fechas if f and (hasta is None or f <= hasta)]
+        fechas = [al_reves.get(f, f) for f in fechas if f]
+        fechas = [f for f in fechas if hasta is None or f <= hasta]
         return max(fechas) if fechas else None
 
     sellos = []
@@ -1265,7 +1346,15 @@ def fecha_emision_factura(texto: str, hasta=None):
             emision = lejos
     if emision and certificacion and not 0 <= (certificacion - emision).days <= 5:
         return max(emision, certificacion)
-    return emision or certificacion or mas_reciente(_fecha_de_coincidencia(m) for m in _RE_FECHA_CON_HORA.finditer(texto))
+    fecha = emision or certificacion or mas_reciente(_fecha_de_coincidencia(m) for m in _RE_FECHA_CON_HORA.finditer(texto))
+    if fecha or hasta is None:
+        return fecha
+    # Fecha sin etiqueta ni hora: Baco («GUATEMALA : 23/12/2026», la etiqueta en otra columna), Oropín («17 de
+    # Diciembre de 2026») o una factura de Megaprint con «FECHA:» después de su fecha
+    previas = [f for f in (al_reves.get(f, f) for f in leidas) if f <= hasta]
+    if previas and all((f.year, f.month) == (hasta.year, hasta.month) for f in previas):
+        return max(previas)
+    return None
 
 
 def _numeros_de_autorizacion(texto: str) -> list[str]:
@@ -2244,6 +2333,7 @@ def extract_metadata_from_documents(pdf_paths: list, recibido=None) -> dict:
             ocs_por_pdf[e["pdf"]].append(e["oc"])
     # Hojas de OC (con su número) y los PDF que son parejas OC + factura: varias OC y una factura por cada OC
     oc_de_hoja = {(e["pdf"], e["idx"]): e["oc"] for e in oc_entries if e.get("oc")}
+    hojas_de_oc = {(e["pdf"], e["idx"]) for e in paginas if e["tipo"] == 'OC'}
     pdfs_en_parejas = {pdf for pdf, ocs in ocs_por_pdf.items()
                        if len(ocs) > 1 and len(ocs) == sum(1 for e in entradas_a_buscar if e["pdf"] == pdf)}
     # Texto de cada OC, para las OC que nombran su factura en los comentarios ("Comentarios:4EDC85AC-3110159251")
@@ -2467,6 +2557,13 @@ def extract_metadata_from_documents(pdf_paths: list, recibido=None) -> dict:
                 fecha = fecha_emision_factura(texto_fac, recibido)
                 continuada["fecha_emision"] = fecha.isoformat() if fecha else None
             continue
+        sigue_a = (_factura_a_la_que_sigue(texto_fac, entrada, entradas_a_buscar, hojas_de_oc)
+                   if ref is None and entrada["tipo"] == 'FAC' else None)
+        if sigue_a:
+            log.info(f"  Página {entrada['idx'] + 1}: sin número ni autorización, sigue a la factura "
+                     f"{sigue_a['referencia']} (su texto solo sirve para confirmar el monto de SAP)")
+            sigue_a["texto_hoja_siguiente"] = f"{sigue_a.get('texto_hoja_siguiente', '')} {texto_fac}".strip()
+            continue
         if ref is None:
             if total_fac:
                 log.warning(f"  ⚠️ FIX2: Página sin ref válida (total Q{total_fac}). Descartada completamente.")
@@ -2656,7 +2753,7 @@ def extract_metadata_from_documents(pdf_paths: list, recibido=None) -> dict:
     # Las condiciones de pago (fecha de cheque) NO se leen con OCR: salen de la OC en SAP (datos_ocs_sap)
 
     log.info("Metadata extraída: %s", dict(metadata, FacturasIndividuales=[
-        {k: v for k, v in f.items() if k not in ("texto", "texto_continuacion")}
+        {k: v for k, v in f.items() if k not in ("texto", "texto_continuacion", "texto_hoja_siguiente")}
         for f in metadata.get("FacturasIndividuales", [])]))
     
     # =========================================================================

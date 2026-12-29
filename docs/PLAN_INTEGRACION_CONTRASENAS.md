@@ -226,6 +226,27 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      gris, semitransparente o solo con borde). Un PDF sin texto tapado se lee igual que antes. En los 949 PDF
      guardados desde el pase solo cambian esas 2 hojas; leyendo solo lo visible, el trámite sale aceptado por
      Q1,126.86. Pruebas: `TestTextoTapado`.
+   - **Formatos de fecha y texto tapado con líneas (28/12/2026).** Revisión de las 613 hojas de factura guardadas
+     del 16 al 28/12:
+     1. *Rectángulo trazado con líneas.* Revtec (OC 32001871, aceptada N.º 99) tapa un documento de prueba de
+        Novica de 2019 con rectángulos blancos dibujados con cuatro líneas, no con «re». El robot tomó la serie y el
+        número de ese documento (0EB71D5F-814500411, fecha 21/06/2019) en vez de los de la factura
+        (F8E47517-3689303479, 18/12/2026), y así quedó en la contraseña A-96789. Hoy esa fecha la rechazaría
+        «fuera de mes». Ahora el trazo cerrado de cuatro esquinas rectas cuenta como rectángulo; una figura blanca
+        de otra forma no tapa. En 969 PDF solo cambia esa hoja además de las de Gastech.
+     2. *Fecha que se lee de dos formas.* Infile en Cemaco escribe la certificación mes/día («12/1/2026
+        9:40:42AM» con la emisión 01/12/2026): se leía 12 de enero y hoy se rechazaría «fuera de mes». Una fecha
+        así se lee al revés si así es otra fecha de la hoja, y solo hacia una fecha más reciente.
+     3. *Año con coma.* El sistema de Megaprint de Isuzu, Cofiño Stahl y Hino escribe «14/12/2,026» y
+        «17/Dic/2,026»: ahora se lee.
+     4. *Fecha sin etiqueta.* Si no hay fecha etiquetada, de certificación ni con hora (Baco: «GUATEMALA :
+        23/12/2026»; Oropín: «17 de Diciembre de 2026»), vale una fecha de la hoja solo si todas las de hasta el día
+        del correo son de ese mes: confirma el mes, nunca rechaza.
+     Siguen sin leerse, con la alerta «Revisar»: la fecha pegada al número («18-12-20261178094924», facturas
+     cambiarias de Megaprint), los escaneos con la fecha destrozada («1711212026») y las hojas sin fecha. No se
+     reprocesa nada de lo ya aceptado o rechazado. Pruebas: `test_formatos_del_28_de_diciembre`,
+     `test_una_fecha_ambigua_no_se_lee_al_reves_hacia_atras`, `test_fecha_sin_etiqueta_del_mes_del_correo`,
+     `test_fecha_sin_etiqueta_que_no_se_toma` y los casos de trazo en `TestTextoTapado`.
    - **Liquidación de la gestora de placas (21/12/2026).** Las gestoras de placas (Zamara Rodas y Osberto Salazar,
      «Placascanella») cobran con una sola OC sus honorarios, que facturan («Factura presentada por gestora en su
      Liquidación»), y lo que pagaron por Canella sin factura propia: el impuesto de circulación (cuenta 21020210,
@@ -239,6 +260,35 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      2, la contraseña la revisa Tesorería antes de crearse, y la propuesta avisa de cuánto es la factura y cuánto
      los gastos. Esto reemplaza lo que el prototipo hacía con esas OC (caso 10, OC 44022450: rechazar y pedir más
      documentos), que no era lo que hace Tesorería: grabó esa misma OC como A-95877 por el total.
+   - **Escaneo de pendientes de varios proveedores (28/12/2026).** Un escaneo de 37 hojas con 14 OC de cinco
+     proveedores (las dos gestoras, Disatel, Soluciones y Servicios, Claudia Muñiz) quedó rechazado en las
+     N.º 167 a 170 aunque 11 OC cuadraban. Cuatro causas, cuatro reglas:
+     1. *Honorarios iguales.* Cuatro OC de Osberto Salazar tienen honorarios de Q448; con varias OC posibles la
+        factura no se movía. Ahora va a la OC cuya hoja está pegada a la factura en el PDF (antes, o después de la
+        factura y sus hojas sin número). Con una OC posible a cada lado no se adivina.
+     2. *Cada parte se ajusta con SAP.* Los gastos de la liquidación y la confirmación del total se calculaban antes
+        de separar el correo por proveedor, con facturas de otros proveedores mezcladas en la OC de la gestora: la
+        OC no tenía una sola factura y no se sumaron los Q33,850.50. Ahora se repiten en cada parte. Una factura de
+        otro proveedor del correo va a la única OC de ese proveedor, si tiene una sola.
+     3. *Lo que Tesorería no tramita va aparte.* La OC 44023177 (Taller zona 13, gestión propia) rechazó las otras
+        siete de Osberto. Una OC de gestión propia, fuera de cartera, de otra empresa del grupo o con cuenta no
+        admitida va ahora en su propio registro, que no se muestra; las demás de la misma persona se evalúan sin
+        ella. Cualquier otro problema (sobremonto, falta la factura…) sigue rechazando la contraseña entera.
+     4. *Total y su IVA.* La factura escaneada de Disatel trae el total en la tercera hoja, sin número y con la
+        autorización ilegible, y su total en letras salió destrozado («DIEZ VIL cuaTROCIEHTOS TRENTA»). Una hoja de
+        factura sin número ni autorización que sigue a otra factura del mismo PDF, sin una OC en medio, le aporta
+        su texto solo para confirmar el monto de SAP. El monto que le falta a la OC se confirma si la factura trae
+        escritos ese monto y su IVA (12/112, a un centavo): «GT01,117.50 GTQ 10,430.00».
+     Siguen rechazadas, y está bien: la 44023177 (gestión propia), la 26014307 (Mauto) y la 37001406 (ya en
+     A-96373). Al repetir con estas reglas los 326 registros del panel desde el pase, solo cambian además las
+     rechazadas N.º 118 y 124 (la OC 34015660 del Taller Isuzu Periférico rechazaba otras dos que cuadran) y la
+     N.º 155 (Rexcargo: «TOTALES 7,556.00 906.72 8,462.72», se tomó el subtotal sin IVA y faltaban Q906.72).
+     No se reprocesa nada: Carol debe reenviar el correo. Pruebas:
+     `test_con_el_mismo_facturable_va_a_la_oc_pegada_a_su_factura`,
+     `test_en_la_parte_de_la_gestora_se_suman_los_gastos_de_su_liquidacion`,
+     `test_factura_de_otro_proveedor_va_a_su_unica_oc_y_se_confirma_su_total`,
+     `test_la_oc_de_gestion_propia_no_rechaza_las_demas_de_la_persona`, `TestTotalConIva` y
+     `test_la_hoja_sin_numero_ni_autorizacion_sirve_para_confirmar_el_monto`.
 3. **Consulta STOD y SAP** (servidores vinculados), solo con `SELECT`. Valida el proveedor, la
    condición de pago, los anticipos y si las facturas ya tienen contraseña.
    - Si la factura tiene una contraseña vigente del mismo proveedor, se bloquea.

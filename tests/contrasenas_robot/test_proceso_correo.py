@@ -334,6 +334,18 @@ class TestGestionPropia:
         fac = [{"referencia": "F1", "total": "50", "orden_compra": "100", "nit_emisor": "COINCIDE"}]
         assert es._conciliar_por_oc(md, fac, "PROV", "Q", simular=True)["200"]["resultado"].estado == "GESTION_PROPIA"
 
+    def test_la_oc_de_gestion_propia_no_rechaza_las_demas_de_la_persona(self, bd, stod_falso):
+        """Rechazada N.º 168 del 28/12/2026: una OC del Taller zona 13 rechazó otras siete de la gestora que cuadraban."""
+        md = {"NIT": "2670362-9", "OrdenCompra": "1", "FacturaReferencia": "F1 / F2", "Empresa": "CANELLA",
+              "Autorizador": "GERENTE", "OCTotales": {"1": 100.0, "2": 50.0},
+              "GestionPropiaPorOC": {"2": {"area": "TALLER ZONA 13", "completa": True, "detalle": "centro de beneficio"}}}
+        facturas = [{"referencia": "F1", "total": "100.00", "orden_compra": "1", "nit_emisor": "COINCIDE"},
+                    {"referencia": "F2", "total": "50.00", "orden_compra": "2", "nit_emisor": "COINCIDE"}]
+        registros = {tuple(r["ocs"]): r for r in es._evaluar_registros(md, facturas, stod_falso(), datetime.now())}
+        assert set(registros) == {("1",), ("2",)}
+        assert registros[("1",)]["estado"] == "Aceptada"
+        assert registros[("2",)]["estado_final"] == "GESTION_PROPIA" and es._no_la_tramita_tesoreria(registros[("2",)])
+
 
 class TestArchivos:
     @pytest.mark.parametrize("texto, esperado", [
@@ -491,6 +503,33 @@ class TestSepararPorProveedor:
     @pytest.mark.parametrize("cambio", [{"OrdenCompra": "OC_DESCONOCIDA"}, {"FacturaReferencia": "FACTURA_DESCONOCIDA"}])
     def test_sin_oc_o_sin_factura_no_se_separa(self, cambio):
         assert es._separar_por_proveedor(self.metadata(**cambio), self.FACTURAS) is None
+
+    def test_factura_de_otro_proveedor_va_a_su_unica_oc_y_se_confirma_su_total(self):
+        """Rechazada N.º 169 del 28/12/2026: la factura escaneada de Disatel cayó en una OC de la gestora. Con su
+        proveedor va a su única OC del correo, y su total y su IVA escritos confirman el total de SAP."""
+        md = self.metadata(OCTotales={"100": 500.0, "300": 10430.0},
+                           ProveedorPorOC={"100": {"nit": "1111111-1"}, "300": {"nit": "3333333-3"}},
+                           DatosSAP={"100": {"total": 500.0}, "300": {"total": 10430.0}}, PaginasPorOC={})
+        disatel = {"referencia": "1015959260", "total": "250.00", "orden_compra": "100", "vinculo": "global",
+                   "texto": "NIT Emisor: 3333333-3 MONITOREO GTQ 250.00", "texto_hoja_siguiente": "GT01,117.50 GTQ 10,430.00"}
+        partes = es._separar_por_proveedor(md, [dict(self.FACTURAS[0]), disatel])
+        [movida] = {m["NIT"]: facs for m, facs in partes}["3333333-3"]
+        assert (movida["orden_compra"], movida["total"]) == ("300", "10,430.00")
+
+    def test_en_la_parte_de_la_gestora_se_suman_los_gastos_de_su_liquidacion(self):
+        """Rechazada N.º 167 del 28/12/2026: con facturas de otros proveedores en la OC de la gestora, la OC no tenía una
+        sola factura y no se le sumaron los gastos de la liquidación; en la parte de la gestora sí."""
+        md = self.metadata(OCTotales={"100": 1000.0, "200": 50.0},
+                           ProveedorPorOC={"100": {"nit": "1111111-1"}, "200": {"nit": "2222222-2"}},
+                           DatosSAP={"100": {"total": 1000.0, "gastos_sin_factura": 600.0}, "200": {"total": 50.0}},
+                           PaginasPorOC={})
+        facturas = [{"referencia": "F1", "total": "400.00", "orden_compra": "100", "vinculo": "global",
+                     "texto": "NIT Emisor: 1111111-1"},
+                    {"referencia": "F2", "total": "50.00", "orden_compra": "100", "vinculo": "global",
+                     "texto": "NIT Emisor: 2222222-2"}]
+        por_nit = {m["NIT"]: facs for m, facs in es._separar_por_proveedor(md, facturas)}
+        assert [(f["referencia"], f["orden_compra"], f["total"]) for f in por_nit["1111111-1"]] == [("F1", "100", "1,000.00")]
+        assert [(f["referencia"], f["orden_compra"]) for f in por_nit["2222222-2"]] == [("F2", "200")]
 
 
 class TestOcsYaConContrasena:
@@ -1425,6 +1464,37 @@ class TestLiquidacionDeGestora:
         assert es._sumar_gastos_de_liquidacion(m, datos) == []
         assert m["FacturasIndividuales"][0]["total"] == "22,948.14"
 
+    def _hoja(self, idx, tipo, ref=None):
+        return {"pdf": "escaneo.pdf", "idx": idx, "tipo": tipo, "ref": ref}
+
+    def test_con_el_mismo_facturable_va_a_la_oc_pegada_a_su_factura(self):
+        """Rechazada N.º 168 del 28/12/2026: varias OC de la gestora con honorarios de Q448, cada una escaneada junto a
+        su factura (factura, OC y un anexo)."""
+        totales = {"44023164": 55802.50, "44023182": 1919.36, "44023179": 1327.14}
+        datos = {"44023164": {"gastos_sin_factura": 33850.50}, "44023182": {"gastos_sin_factura": 1471.36},
+                 "44023179": {"gastos_sin_factura": 879.14}}
+        m = self._metadata(self._factura("3133883966", "21,952.00", "44023164", "global"),
+                           self._factura("945572831", "448.00", "44023164", "global"),
+                           self._factura("4172041535", "448.00", "44023164", "global"), totales=totales)
+        m["PaginasPorOC"] = {
+            "44023164": [self._hoja(0, "FAC", "3133883966"), self._hoja(1, "OC"), self._hoja(2, "FAC", "945572831"),
+                         self._hoja(5, "FAC", "4172041535")],
+            "44023182": [self._hoja(3, "OC"), self._hoja(4, "UNK")],
+            "44023179": [self._hoja(6, "OC"), self._hoja(7, "UNK")]}
+        assert len(es._sumar_gastos_de_liquidacion(m, datos)) == 3
+        assert {f["referencia"]: (f["orden_compra"], f["total"]) for f in m["FacturasIndividuales"]} == {
+            "3133883966": ("44023164", "55,802.50"), "945572831": ("44023182", "1,919.36"),
+            "4172041535": ("44023179", "1,327.14")}
+        assert sorted(h["idx"] for h in m["PaginasPorOC"]["44023182"]) == [2, 3, 4]
+
+    def test_con_el_mismo_facturable_y_una_oc_a_cada_lado_no_se_adivina(self):
+        totales = {"1": 548.0, "2": 548.0}
+        datos = {"1": {"gastos_sin_factura": 100.0}, "2": {"gastos_sin_factura": 100.0}}
+        m = self._metadata(self._factura("F", "448.00", "9", "global"), totales=totales)
+        m["PaginasPorOC"] = {"1": [self._hoja(0, "OC")], "9": [self._hoja(1, "FAC", "F")], "2": [self._hoja(2, "OC")]}
+        assert es._sumar_gastos_de_liquidacion(m, datos) == []
+        assert m["FacturasIndividuales"][0]["orden_compra"] == "9"
+
 
 class TestTotalSinPuntoConfirmadoPorSap:
     """Rechazadas N.º 59 y 64 del 18/12/2026 (Marcelo Ardón): el escaneo leyó «12,527 53» sin el punto decimal y el
@@ -1448,3 +1518,23 @@ class TestTotalSinPuntoConfirmadoPorSap:
              "OCTotales": {"38000232": 12527.53}}
         es._confirmar_totales_con_letras(m, {"38000232": {"total": 12527.53}})
         assert m["FacturasIndividuales"][0]["total"] == "15.52"
+
+
+class TestTotalConIvaConfirmadoPorSap:
+    """Disatel escaneada (rechazada N.º 169 del 28/12/2026): el total en números se tomó de una línea de Q250 y el de
+    letras salió destrozado; la hoja sin número que sigue a la factura trae el total y su IVA."""
+    HOJA_1 = "FACTURA ELECTRÓNICA SERIE: 94173826 NÚMERO 1015959260 Servicio de marchamo GTQ 250.00 GTQ 26.79 GTQ 250 00"
+    HOJA_3 = "Valren Lebas; DIEZ VIL cuaTROCIEHTOS TRENTA Ouh0d QUETZALES esa Reterencia 7 80 GT01,117.50 GTQ 10,430.00"
+
+    def _confirmar(self, **factura):
+        m = {"FacturasIndividuales": [dict({"referencia": "1015959260", "total": "250.00", "orden_compra": "26014301",
+                                            "texto": self.HOJA_1}, **factura)], "OCTotales": {"26014301": 10430.0}}
+        es._confirmar_totales_con_letras(m, {"26014301": {"total": 10430.0}})
+        return m["FacturasIndividuales"][0]["total"]
+
+    def test_la_hoja_que_sigue_a_la_factura_confirma_el_total_de_sap(self):
+        assert self._confirmar(texto_hoja_siguiente=self.HOJA_3) == "10,430.00"
+
+    def test_sin_el_iva_del_monto_no_se_toca(self):
+        assert self._confirmar(texto_hoja_siguiente=self.HOJA_3.replace("01,117.50", "01,171.50")) == "250.00"
+        assert self._confirmar() == "250.00"

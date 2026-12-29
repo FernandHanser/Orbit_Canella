@@ -471,7 +471,9 @@ def test_lo_que_no_tramita_tesoreria_no_se_muestra_ni_toma_numero(robot, monkeyp
     assert [s.msg_id for s in en_panel] == ["ID-2"] and reglas.contar_correos(en_panel)["rechazados"] == 0
 
 
-def test_si_una_oc_del_registro_si_es_de_tesoreria_el_rechazo_se_muestra(robot, monkeypatch):
+def test_la_oc_que_si_es_de_tesoreria_muestra_su_rechazo_y_la_otra_queda_aparte(robot, monkeypatch):
+    """La OC que Tesorería no tramita va en su propio registro, que no se muestra; la otra OC del mismo gerente se
+    evalúa sola y su rechazo sí se muestra (rechazada N.º 168 del 28/12/2026)."""
     def leer(pdfs, recibido=None):
         m = _metadata(pdfs, "1")
         m["OCTotales"] = {"1": 100.0, "2": 50.0}
@@ -482,8 +484,10 @@ def test_si_una_oc_del_registro_si_es_de_tesoreria_el_rechazo_se_muestra(robot, 
     monkeypatch.setattr(correo, "_avisar_proveedor", lambda *a, **k: None)
     robot.buzon = BuzonFalso([_mensaje(1)])
     _correr()
-    s = Solicitud.query.one()
-    assert s.estado == "Rechazada" and s.estado_contrasena is None and s.numero_rechazada == 1 and reglas.visible(s)
+    oculta, visible = sorted(Solicitud.query.all(), key=reglas.visible)
+    assert (visible.estado, visible.estado_contrasena, visible.numero_rechazada) == ("Rechazada", None, 1)
+    assert (oculta.estado, oculta.estado_contrasena, oculta.numero_rechazada) == \
+        ("Rechazada", reglas.NO_LA_TRAMITA_TESORERIA, None) and not reglas.visible(oculta)
 
 def test_la_solicitud_de_un_excluido_solo_toma_numero_de_rechazada(robot, monkeypatch):
     # El robot la rechaza al crearla («No es de Tesorería»): no debe gastar un número de aceptadas

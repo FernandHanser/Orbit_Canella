@@ -1,4 +1,5 @@
 """Lectura de datos del texto de la OC y la factura (ocr_service): NIT, totales, serie, moneda y clasificación."""
+from datetime import date
 from types import SimpleNamespace
 
 import pytest
@@ -1070,8 +1071,13 @@ class TestTextoTapado:
             escritor.write(f)
         return str(ruta)
 
-    def test_la_factura_tapada_con_blanco_no_se_lee(self, tmp_path):
-        ruta = self._pdf(tmp_path, self.VIEJA + "1 1 1 rg 60 690 480 30 re f 0 0 0 rg " + self.NUEVA)
+    @pytest.mark.parametrize("tapa", [
+        "1 1 1 rg 60 690 480 30 re f 0 0 0 rg ",
+        # Revtec (OC 32001871, 18/12/2026): el rectángulo trazado con líneas
+        "1 1 1 rg 60 720 m 540 720 l 540 690 l 60 690 l 60 720 l h f* 0 0 0 rg ",
+    ])
+    def test_la_factura_tapada_con_blanco_no_se_lee(self, tmp_path, tapa):
+        ruta = self._pdf(tmp_path, self.VIEJA + tapa + self.NUEVA)
         texto = ocr._extract_pages_from_pdf(ruta, [])[0]
         assert "1289962364" in texto and "Q.43.79" in texto
         assert "1688813965" not in texto and "17,904.69" not in texto and "Puma Energy" not in texto
@@ -1082,6 +1088,8 @@ class TestTextoTapado:
         VIEJA + "0.9 g 60 690 480 30 re f 0 g",                                           # rectángulo gris
         VIEJA + "/DeviceRGB cs 1 1 1 sc 60 690 480 30 re S 0 0 0 sc",                     # solo el borde
         VIEJA + "q /GS1 gs 1 1 1 rg 60 690 480 30 re f Q",                               # blanco semitransparente
+        VIEJA + "1 1 1 rg 60 690 m 540 690 l 300 760 l h f 0 g",                          # figura blanca que no es rectángulo
+        VIEJA + "1 1 1 rg 60 690 m 540 690 l 540 720 l 60 720 l h S 0 g",                 # trazo de rectángulo sin relleno
     ])
     def test_lo_que_se_ve_se_sigue_leyendo(self, tmp_path, dibujo):
         ruta = self._pdf(tmp_path, dibujo, transparente="/GS1" in dibujo)
@@ -1596,6 +1604,41 @@ class TestFechaEmisionFactura:
         texto = "FACTURA FECHA: SERIE ABC 19/12/2026 VENDEDOR ... Fecha de Certificación: 2026-11-19T10:20:00-06:00"
         assert ocr.fecha_emision_factura(texto).isoformat() == "2026-11-19"
 
+    @pytest.mark.parametrize("texto, esperada", [
+        # Año con coma de miles (Megaprint: Isuzu y Cofiño Stahl, 17/12/2026)
+        ("Nombre cliente: Dirección:Fecha: 14/12/2,026 Nit:EF0B956C 105138553 No. factura:Serie:", "2026-12-14"),
+        ("FACTURA E3A6FC61 1056917138 17/Dic/2,026 16:54:33COFIÑO STAHL Y COMPAÑIA, SOCIEDAD ANONIMA", "2026-12-17"),
+        # Cemaco (Infile), 16/12/2026: la certificación «12/1/2026» es mes/día, el 1 de diciembre
+        ("Vive tu hogar 01/12/2026  09:40 FECHA: FACTURA ELECTRÓNICA Folio: 1 de 1 PEDIDO CERTIFICADOR: INFILE, S.A. "
+         "Autorización: DBF72306-4653-455A-985B-40B770F5675F Fecha Certificación:  12/1/2026   9:40:42AM", "2026-12-01"),
+    ])
+    def test_formatos_del_28_de_diciembre(self, texto, esperada):
+        assert ocr.fecha_emision_factura(texto, date(2026, 12, 28)).isoformat() == esperada
+
+    def test_una_fecha_ambigua_no_se_lee_al_reves_hacia_atras(self):
+        # Al revés sería el 11 de mayo, otra fecha de la hoja: así se rechazaría la factura, por eso no se voltea
+        texto = "Fecha de emisión: 05/11/2026 Pedido del 11/05/2026"
+        assert ocr.fecha_emision_factura(texto, date(2026, 12, 28)).isoformat() == "2026-11-05"
+
+    @pytest.mark.parametrize("texto, esperada", [
+        ("MOSTRADORCANELLA SOCIEDAD ANONIMA 23/12/2026LIBRE DE PROTESTO Moneda: GTQ", "2026-12-23"),            # Baco
+        ("ESCANEA EL CÓDIGO QR17 de Diciembre de 2026DIAGONAL 6 12-42 FECHA: Mantenimiento y Soporte", "2026-12-17"),
+        ("Despacho 10-dic-2026 Recibido 18/12/2026 Vence 17/01/2027", "2026-12-18"),
+    ])
+    def test_fecha_sin_etiqueta_del_mes_del_correo(self, texto, esperada):
+        assert ocr.fecha_emision_factura(texto, date(2026, 12, 28)).isoformat() == esperada
+
+    @pytest.mark.parametrize("texto", [
+        "MOSTRADORCANELLA SOCIEDAD ANONIMA 23/11/2026LIBRE DE PROTESTO",       # de otro mes: no basta para rechazar
+        "Pedido 23/11/2026 Despacho 02/12/2026",                               # no se sabe cuál es la emisión
+        "FECHA DE VENCIMIENTO 17-01-2027",                                     # posterior a la llegada
+    ])
+    def test_fecha_sin_etiqueta_que_no_se_toma(self, texto):
+        assert ocr.fecha_emision_factura(texto, date(2026, 12, 28)) is None
+
+    def test_sin_el_dia_del_correo_no_se_toma_la_fecha_sin_etiqueta(self):
+        assert ocr.fecha_emision_factura("MOSTRADORCANELLA 23/12/2026LIBRE DE PROTESTO") is None
+
     @pytest.mark.parametrize("texto", [
         "",
         "FECHA INSTALACION 29-10-2026. PROXIMO SERVICIO 29-11-2026. GARANTIA CADUCA: 29-10-2027.",
@@ -1665,6 +1708,46 @@ class TestHojaDeContinuacion:
         monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
         metadata = ocr.extract_metadata_from_documents([f"C:/t/{p}" for p in paginas])
         assert "texto_continuacion" not in metadata["FacturasIndividuales"][0]
+
+    # Disatel escaneada (rechazada N.º 169 del 28/12/2026): la última hoja no trae el número y su autorización salió
+    # ilegible
+    ESCANEADA = HOJAS[2].replace("https://www.fegora.com/dtes/9A173826-3C8E-4EDC-8B57-F5C51394C392",
+                                 "https Ilrara fegora comldies/9A173826-3CBe <EDC *857-F5cS1394c392")
+
+    def _leer(self, monkeypatch, paginas):
+        monkeypatch.setattr(ocr, "_extract_pages_from_pdf", lambda ruta, ilegibles=None: paginas[ruta.split("/")[-1]])
+        return ocr.extract_metadata_from_documents([f"C:/t/{p}" for p in paginas])
+
+    def test_la_hoja_sin_numero_ni_autorizacion_sirve_para_confirmar_el_monto(self, bd, monkeypatch):
+        metadata = self._leer(monkeypatch, {"OC-26014302.pdf": [self.OC],
+                                            "FAC-1015959260.pdf": self.HOJAS[:2] + [self.ESCANEADA]})
+        factura, = metadata["FacturasIndividuales"]
+        assert "GTQ 10,430.00" in factura["texto_hoja_siguiente"]
+        # No es seguro que sea la misma factura: no se le suma a su texto (receptor, fecha, total en letras)
+        assert "texto_continuacion" not in factura and not factura.get("total_letras")
+        assert metadata["FacturasSinNumero"] == []
+
+    def test_con_una_oc_en_medio_la_hoja_no_sigue_a_la_factura(self, bd, monkeypatch):
+        metadata = self._leer(monkeypatch, {"ESCANEO.pdf": [self.HOJAS[0], self.OC, self.ESCANEADA]})
+        assert "texto_hoja_siguiente" not in metadata["FacturasIndividuales"][0]
+
+
+class TestTotalConIva:
+    """La factura trae escritos el monto que falta en la OC según SAP y su IVA (12/112)."""
+    @pytest.mark.parametrize("texto, esperado", [
+        ("Reterencia 7 80 GT01,117.50 GTQ 10,430.00 Nota:", True),     # Disatel, rechazada N.º 169 del 28/12/2026
+        ("IVA 1117.50 TOTAL 10430.00", True),
+        ("GTQ 10,430.00", False),                                       # sin su IVA
+        ("GT01,117.50 GTQ 10,480.00", False),                           # el IVA junto a otro monto
+        ("GT01,117.50 GTQ 10,430", False),                              # sin centavos
+        ("IVA 1,123.39 TOTAL 10,430.00", False),                        # el IVA de otro monto
+        ("", False),
+    ])
+    def test_monto_y_su_iva(self, texto, esperado):
+        assert ocr.total_con_iva_confirma(texto, 10430.0) is esperado
+
+    def test_sin_monto_esperado_no_confirma(self):
+        assert ocr.total_con_iva_confirma("GT01,117.50 GTQ 10,430.00", 0) is False
 
 
 class TestFacturaANombreDeOtro:
