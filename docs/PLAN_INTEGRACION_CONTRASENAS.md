@@ -289,6 +289,14 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      `test_factura_de_otro_proveedor_va_a_su_unica_oc_y_se_confirma_su_total`,
      `test_la_oc_de_gestion_propia_no_rechaza_las_demas_de_la_persona`, `TestTotalConIva` y
      `test_la_hoja_sin_numero_ni_autorizacion_sirve_para_confirmar_el_monto`.
+   - **Texto de signos sin palabras (30/12/2026).** La factura FEL de Trans Express (OC 21003440, rechazada N.º 174)
+     trae una capa de texto cuya fuente da cada glifo como un signo común («!"#$ %%" &'()*%+,»): 1,268 caracteres y
+     ninguna palabra. Pasaba de 100 caracteres, contaba como texto digital, no se leía con OCR y el trámite se
+     rechazó por «Faltan documentos base: Factura». Ahora una hoja es digital solo si su texto trae al menos 3
+     palabras de 3 letras o más; si no, se lee con OCR como una hoja escaneada. En 819 hojas digitales guardadas la
+     que menos palabras tenía traía 7, y solo cambia esa factura. Con OCR se lee la 845695560 por Q7,498.36,
+     verificada con su autorización FEL. No se reprocesa: Carol debe reenviar el correo. Pruebas:
+     `test_hoja_con_texto_de_signos_sin_palabras_se_lee_con_ocr` y `test_un_indice_con_pocas_letras_sigue_siendo_digital`.
 3. **Consulta STOD y SAP** (servidores vinculados), solo con `SELECT`. Valida el proveedor, la
    condición de pago, los anticipos y si las facturas ya tienen contraseña.
    - Si la factura tiene una contraseña vigente del mismo proveedor, se bloquea.

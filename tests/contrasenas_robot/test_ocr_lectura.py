@@ -1026,6 +1026,32 @@ class TestPdfQuePopplerNoAbre:
         monkeypatch.setattr(ocr, "_necesita_relectura", lambda texto: False)
         assert ocr._extract_pages_from_pdf(str(tmp_path / "23057684-chs.pdf"), []) == [leido]
 
+    def test_hoja_con_texto_de_signos_sin_palabras_se_lee_con_ocr(self, monkeypatch, tmp_path):
+        # Trans Express (rechazada N.º 174, 30/12/2026): la fuente de la factura da cada glifo como un signo común
+        # («!"#$ %%" &'()*%+,»). Más de 100 caracteres y ninguna palabra: contaba como texto digital y la factura no
+        # aparecía («Faltan documentos base: Factura»).
+        import PyPDF2
+        signos = '!"#$#$ %%" &\'()*%+,+"+- +-%% ++- .-%% /)*%+,+"" .+ ) 01 0/2 00334 )5"+65 -780) "%9+9+%+6%)6). ' * 6
+        monkeypatch.setattr(PyPDF2, "PdfReader", lambda ruta: SimpleNamespace(
+            pages=[SimpleNamespace(extract_text=lambda: signos)]))
+        monkeypatch.setattr(ocr, "convert_from_path", lambda *a, **k: [[[0]]])
+        monkeypatch.setattr(ocr, "reader", SimpleNamespace())
+        leido = ("Factura Cambiaria FEL Documento Tributario Electrónico Serie: E2F9D407 Número de DTE: 845695560 "
+                 "TELEFACSIMIL, SOCIEDAD ANÓNIMA NIT:432564-8 TOTAL CANCELAR Q.7,498.36")
+        monkeypatch.setattr(ocr, "_ocr_de_imagen", lambda imagen: (leido, 0.8))
+        monkeypatch.setattr(ocr, "_necesita_relectura", lambda texto: False)
+        assert ocr._extract_pages_from_pdf(str(tmp_path / "DAWB34260 fa.pdf"), []) == [leido]
+
+    def test_un_indice_con_pocas_letras_sigue_siendo_digital(self, monkeypatch, tmp_path):
+        # Los puntos de un índice bajan la proporción de letras (16 % en una OC real), pero trae palabras
+        import PyPDF2
+        texto = ("Formato Nuevos Contratos DATOS DE LA SOLICITUD DEL CAMBIO " + "." * 120 + " 2 CATEGORÍA DE CAMBIO "
+                 + "." * 120 + " 2")
+        monkeypatch.setattr(PyPDF2, "PdfReader", lambda ruta: SimpleNamespace(
+            pages=[SimpleNamespace(extract_text=lambda: texto)]))
+        monkeypatch.setattr(ocr, "convert_from_path", lambda *a, **k: pytest.fail("no debía leerse con OCR"))
+        assert "CATEGORÍA DE CAMBIO" in ocr._extract_pages_from_pdf(str(tmp_path / "oc.pdf"), [])[0]
+
     def test_una_hoja_digital_con_algunos_glifos_sigue_siendo_digital(self, monkeypatch, tmp_path):
         import PyPDF2
         texto = "Canella, S.A. Orden de compra número: 44022723 " * 4 + ""
