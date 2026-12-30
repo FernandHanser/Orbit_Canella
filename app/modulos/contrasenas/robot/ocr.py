@@ -298,6 +298,17 @@ def _sin_glifos_ilegibles(texto: str | None) -> str | None:
     return "".join(c for c in texto if c in "\n\r\t" or unicodedata.category(c) not in ("Co", "Cc"))
 
 
+_RE_PALABRA = re.compile(r'[^\W\d_]{3,}')
+
+
+def _tiene_palabras(texto: str) -> bool:
+    """True si el texto trae al menos 3 palabras de 3 letras o más. Hay PDF cuya fuente da cada glifo como un signo
+    común en vez de su letra: la factura de Trans Express (rechazada N.º 174 del 30/12/2026) traía 1,268 caracteres
+    como «!"#$ %%" &'()*%+,» y ninguna palabra; contaba como texto digital, no se leía con OCR y la factura no
+    aparecía. En 819 hojas digitales reales la que menos palabras tenía traía 7."""
+    return len(_RE_PALABRA.findall(texto or "")) >= 3
+
+
 _RE_ETIQUETA_DTE = r'N(?:o\.?|[uú]mero)\s*(?:de\s+)?DTE'
 
 
@@ -559,12 +570,14 @@ def _extract_pages_from_pdf(pdf_path: str, ilegibles: list | None = None) -> lis
                            if extracted_text else "")
             
             # Si el texto digital es válido y abundante, lo usamos al instante.
-            if len(text_limpio) > 100:
+            if len(text_limpio) > 100 and _tiene_palabras(text_limpio):
                 pages_text.append(text_limpio + _numero_dte_de_tabla(origen(), i, text_limpio))
                 log.info(f"Página {i+1} leída digitalmente en milisegundos.")
             else:
                 # PLAN DE RESPALDO: La página no tiene texto digital (es una imagen)
-                log.info(f"Página {i+1} no tiene texto digital. Iniciando OCR pesado...")
+                sin_palabras = len(text_limpio) > 100
+                log.info(f"Página {i+1} {'trae texto digital sin palabras' if sin_palabras else 'no tiene texto digital'}. "
+                         "Iniciando OCR pesado...")
                 if reader:
                     if images is None:
                         images = convert_from_path(pdf_path, dpi=200, poppler_path=_get_poppler_path())
