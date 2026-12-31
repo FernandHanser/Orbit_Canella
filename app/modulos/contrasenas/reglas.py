@@ -308,7 +308,11 @@ CREADA_EN_STOD = "CREADA_EN_STOD"
 # Queda en la base con su motivo y sus documentos en Rechazadas.
 NO_LA_TRAMITA_TESORERIA = "NO_LA_TRAMITA_TESORERIA"
 RECHAZOS_FUERA_DE_TESORERIA = ("GESTION_PROPIA", "FUERA_DE_CARTERA", "OTRA_EMPRESA_GRUPO", "CUENTA_NO_ADMITIDA")
-ESTADOS_OCULTOS = (CREADA_EN_STOD, NO_LA_TRAMITA_TESORERIA)
+# Reenvío de facturas que ya tienen contraseña con esa misma OC: no hay nada que revisar y en el panel confundía
+# (rechazadas N.º 176 y 177 del 30/12/2026, respuestas al correo ya aceptado como N.º 169). Queda en la base con su
+# motivo y sus documentos en Rechazadas.
+REENVIO_YA_PROCESADO = "REENVIO_YA_PROCESADO"
+ESTADOS_OCULTOS = (CREADA_EN_STOD, NO_LA_TRAMITA_TESORERIA, REENVIO_YA_PROCESADO)
 
 
 def visible(s) -> bool:
@@ -367,8 +371,9 @@ _RESUELTAS = {
     "COMPLETADA_EN_OTRO": ("Completada en otro", "yellow", "arrows-split"),
     CREADA_EN_STOD: ("Creada en STOD", "green", "file-certificate"),
     NO_LA_TRAMITA_TESORERIA: ("No la tramita Tesorería", "red", "ban"),
+    REENVIO_YA_PROCESADO: ("Reenvío ya procesado", "green", "copy"),
 }
-_SIN_ENVIO = {"RECHAZADA", "ANULADA", "COMPLETADA_EN_OTRO", CREADA_EN_STOD, NO_LA_TRAMITA_TESORERIA}
+_SIN_ENVIO = {"RECHAZADA", "ANULADA", "COMPLETADA_EN_OTRO", CREADA_EN_STOD, NO_LA_TRAMITA_TESORERIA, REENVIO_YA_PROCESADO}
 _PENDIENTES = {
     "LISTA": ("Validar", "green", "circle-check"),
     "REVISAR": ("Revisar y validar", "yellow", "alert-triangle"),

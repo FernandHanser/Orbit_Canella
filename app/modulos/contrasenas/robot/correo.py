@@ -521,27 +521,32 @@ def _rechazar_si_ya_pagada(registro, por_oc, metadata, stod_db, simbolo):
 
 
 def _ocs_con_contrasena(por_oc, metadata, stod_db, llegada=None):
-    """OC del correo que ya tienen contraseña: ({oc: motivo}, {oc: contraseñas}). Todas sus facturas ya las registró
-    el robot (DUPLICADO en el backlog) o ya están en una contraseña vigente de STOD del mismo proveedor (p. ej. hecha
-    a mano en Tesorería). El segundo diccionario son las de STOD cuyas contraseñas se crearon todas después de
-    ``llegada`` (hora UTC del correo): Tesorería las hizo con este mismo correo mientras esperaba al robot. Solo
-    SELECT en STOD; si no responde, solo cuenta el backlog."""
+    """OC del correo que ya tienen contraseña: ({oc: motivo}, {oc: contraseñas}, {oc}). Todas sus facturas ya las
+    registró el robot (DUPLICADO en el backlog) o ya están en una contraseña vigente de STOD del mismo proveedor (p. ej.
+    hecha a mano en Tesorería). El segundo diccionario son las de STOD cuyas contraseñas se crearon todas después de
+    ``llegada`` (hora UTC del correo): Tesorería las hizo con este mismo correo mientras esperaba al robot. El conjunto
+    son las OC cuyas facturas entraron con esa misma OC: un reenvío de lo ya procesado. Solo SELECT en STOD; si no
+    responde, solo cuenta el backlog."""
     ya = {oc: f"{', '.join(d['resultado'].facturas_duplicadas)} ya ingresada(s) previamente"
           for oc, d in por_oc.items() if d["resultado"].estado == "DUPLICADO"}
+    misma_oc = {oc for oc in ya
+                if all(FacturaAcumulada.query.filter_by(numero_factura=f, orden_compra=oc).first()
+                       for f in por_oc[oc]["resultado"].facturas_duplicadas)}
     refs = {f["referencia"] for oc, d in por_oc.items() if oc not in ya for f in d["facturas"] if f.get("referencia")}
     if not refs:
-        return ya, {}
+        return ya, {}, misma_oc
     try:
         filas = stod_db.contrasenas_de_facturas(sorted(refs))
     except Exception as e:
         log.warning(f"No se pudieron consultar en STOD las contraseñas de las facturas: {e}")
-        return ya, {}
+        return ya, {}, misma_oc
 
     def solo_nit(nit):
         return re.sub(r"[^0-9K]", "", str(nit or "").upper())
     # STOD guarda la fecha en hora de Guatemala
     llegada_local = llegada - timedelta(hours=6) if llegada else None
     en_stod = {}   # {referencia: "SERIE-NUMERO"} de las contraseñas vigentes del mismo proveedor
+    ocs_en_stod = {}   # {referencia: OC con que se grabó en esas contraseñas}
     antes = set()  # referencias con alguna contraseña de antes de que llegara el correo (o sin fecha)
     for fila in filas:
         if solo_nit(fila.get("Proveedor")) != solo_nit(metadata.get("NIT")):
@@ -550,6 +555,7 @@ def _ocs_con_contrasena(por_oc, metadata, stod_db, llegada=None):
         for ref in refs:
             if ref_stod == ref or ref_stod.endswith("-" + ref):
                 en_stod[ref] = f"{fila['Serie']}-{fila['Numero']}" if fila.get("Serie") else f"ID {fila['Contrasena']}"
+                ocs_en_stod.setdefault(ref, set()).add(str(fila.get("OrdenCompra") or "").strip())
                 if not (llegada_local and fila.get("Fecha") and fila["Fecha"] >= llegada_local):
                     antes.add(ref)
     creadas_despues = {}
@@ -560,9 +566,11 @@ def _ocs_con_contrasena(por_oc, metadata, stod_db, llegada=None):
             ya[oc] = f"{', '.join(propias)} ya en la contraseña {', '.join(contrasenas)} de STOD"
             if not any(r in antes for r in propias):
                 creadas_despues[oc] = contrasenas
+            if all(str(oc) in ocs_en_stod[r] for r in propias):
+                misma_oc.add(oc)
     if ya:
         log.info(f"  OC que ya tienen contraseña: {ya}")
-    return ya, creadas_despues
+    return ya, creadas_despues, misma_oc
 
 
 # Rechazos por lo que se leyó o por los montos: si la OC ya tiene contraseña por su total, esa es la causa real
@@ -571,9 +579,9 @@ _RECHAZOS_DE_LECTURA_O_MONTO = ("SOBREMONTO", "DOCUMENTO_ILEGIBLE", "FALTAN_DOCU
 
 
 def _ocs_cubiertas_en_stod(ocs, metadata, stod_db):
-    """{oc: contraseñas} de las OC cuyas contraseñas vigentes de STOD, del mismo proveedor, ya suman su total: ninguna
-    factura nueva cabe en ellas. Sirve cuando el número de factura no se leyó (escaneo interno de New Holland,
-    rechazadas N.º 97 a 100 del 21/12/2026). Solo SELECT; si STOD no responde, {}."""
+    """{oc: (contraseñas, facturas)} de las OC cuyas contraseñas vigentes de STOD, del mismo proveedor, ya suman su
+    total: ninguna factura nueva cabe en ellas. Sirve cuando el número de factura no se leyó (escaneo interno de New
+    Holland, rechazadas N.º 97 a 100 del 21/12/2026). Solo SELECT; si STOD no responde, {}."""
     totales = {}
     for oc in ocs:
         sap = (metadata.get("DatosSAP") or {}).get(oc) or {}
@@ -594,7 +602,7 @@ def _ocs_cubiertas_en_stod(ocs, metadata, stod_db):
 
     def solo_nit(nit):
         return re.sub(r"[^0-9K]", "", str(nit or "").upper())
-    sumas, contrasenas = {}, {}
+    sumas, contrasenas, facturas = {}, {}, {}
     for fila in filas:
         oc = str(fila.get("OrdenCompra") or "").strip()
         if oc not in totales or solo_nit(fila.get("Proveedor")) != solo_nit(metadata.get("NIT")):
@@ -602,7 +610,16 @@ def _ocs_cubiertas_en_stod(ocs, metadata, stod_db):
         sumas[oc] = sumas.get(oc, 0.0) + float(fila.get("Total") or 0)
         contrasenas.setdefault(oc, set()).add(f"{fila['Serie']}-{fila['Numero']}" if fila.get("Serie")
                                               else f"ID {fila.get('Contrasena')}")
-    return {oc: sorted(contrasenas[oc]) for oc, suma in sumas.items() if suma >= totales[oc] - 0.05}
+        facturas.setdefault(oc, set()).add(str(fila.get("Referencia") or "").strip())
+    return {oc: (sorted(contrasenas[oc]), facturas[oc]) for oc, suma in sumas.items() if suma >= totales[oc] - 0.05}
+
+
+def _sin_facturas_nuevas(r, en_stod):
+    """Ninguna factura leída del registro falta en las contraseñas de STOD de sus OC (``en_stod``: sus referencias,
+    también como «SERIE-NÚMERO»): el correo no trae nada nuevo. Una factura nueva en una OC ya cubierta puede ser un
+    cobro doble."""
+    return all(any(x == f["referencia"] or x.endswith("-" + f["referencia"]) for x in en_stod)
+               for f in r.get("facturas") or [] if f.get("referencia"))
 
 
 def _duplicado_si_oc_ya_cubierta(registros, metadata, stod_db):
@@ -618,10 +635,11 @@ def _duplicado_si_oc_ya_cubierta(registros, metadata, stod_db):
     salida = []
     for r in registros:
         if r in candidatos and all(oc in cubiertas for oc in r["ocs"]):
-            contrasenas = sorted({c for oc in r["ocs"] for c in cubiertas[oc]})
+            contrasenas = sorted({c for oc in r["ocs"] for c in cubiertas[oc][0]})
             log.info(f"  OC {', '.join(r['ocs'])} ya con contraseña por su total: {contrasenas} (era {r['estado_final']})")
+            reenvio = _sin_facturas_nuevas(r, {x for oc in r["ocs"] for x in cubiertas[oc][1]})
             r = dict(r, estado_final="DUPLICADO", tipo_notificacion=None, mensaje_notificacion=None, duplicadas=[],
-                     faltantes=[], ilegibles=[], oc_cubierta_en_stod=contrasenas,
+                     faltantes=[], ilegibles=[], oc_cubierta_en_stod=contrasenas, reenvio=reenvio,
                      missing_str=(f"DUPLICADO: la OC {', '.join(r['ocs'])} ya tiene contraseña por su total "
                                   f"({', '.join(contrasenas)}); antes: {r.get('missing_str') or r['estado_final']}")[:255])
         salida.append(r)
@@ -691,6 +709,13 @@ def _no_la_tramita_tesoreria(r):
                     for oc in r["ocs"]))
 
 
+def _es_reenvio(r):
+    """Rechazado solo porque todo lo que trae ya tiene contraseña con esa misma OC: no se muestra en el panel. Si
+    alguna factura entró con otra OC, o el correo trae una factura nueva para una OC ya cubierta, puede ser un cobro
+    doble y el rechazo sí se muestra."""
+    return r.get("estado") == "Rechazada" and r.get("estado_final") == "DUPLICADO" and bool(r.get("reenvio"))
+
+
 def _creada_mientras_esperaba(registro, contrasenas):
     """Todas las OC del registro tienen ya una contraseña que Tesorería creó a mano en STOD después de que llegó el
     correo: no es un duplicado ni un rechazo, es este mismo trámite hecho a mano mientras el robot estaba detenido
@@ -702,12 +727,13 @@ def _creada_mientras_esperaba(registro, contrasenas):
                              "que llegó el correo; no se genera otra.")[:255])
 
 
-def _anotar_ya_con_contrasena(registro, omitidas, ya_con_contrasena, por_oc):
+def _anotar_ya_con_contrasena(registro, omitidas, ya_con_contrasena, por_oc, misma_oc=()):
     """Anota en el registro las OC que se dejaron fuera por tener ya contraseña. Si eran todas sus OC,
-    no hay contraseña que generar: Rechazada (DUPLICADO)."""
+    no hay contraseña que generar: Rechazada (DUPLICADO), y es un reenvío si todas estaban en ``misma_oc``."""
     detalle = "; ".join(f"OC {oc}: {ya_con_contrasena[oc]}" for oc in omitidas)
     if omitidas == registro["ocs"]:
         return dict(registro, estado="Rechazada", estado_final="DUPLICADO", tipo_notificacion="DUPLICADO",
+                    reenvio=all(oc in misma_oc for oc in omitidas),
                     missing_str=f"DUPLICADO: {detalle}."[:255],
                     mensaje_notificacion=(f"Alerta de Duplicado: las facturas de la(s) Orden(es) de Compra "
                                           f"{', '.join(omitidas)} ya tienen contraseña. Se omite el procesamiento."),
@@ -1195,6 +1221,7 @@ def _procesar_un_correo(msg, buzon, stod, emitir=None) -> bool:
             log.error(f"No se pudo armar la contraseña propuesta de {r['etiqueta']}: {e}")
         r["estado_contrasena"] = (reglas.CREADA_EN_STOD if r.get("creada_en_stod") else
                                   reglas.NO_LA_TRAMITA_TESORERIA if _no_la_tramita_tesoreria(r) else
+                                  reglas.REENVIO_YA_PROCESADO if _es_reenvio(r) else
                                   "PENDIENTE" if r["estado"] == "Aceptada" and r["propuesta"] else None)
 
     # --- Solicitudes (una por contraseña), después de mover los documentos. Se confirman junto con las facturas
@@ -1389,7 +1416,7 @@ def _evaluar_registros(metadata, facturas_individuales, stod_db, fecha_correo):
         metadata["EnStodPorOC"] = _en_stod_por_oc(metadata, facturas_individuales, stod_db)
         # 1. Evaluar cada OC SIN grabar nada, para decidir el estado de cada contraseña completa
         por_oc =_conciliar_por_oc(metadata, facturas_individuales, nombre_proveedor, simbolo, simular=True)
-        ya_con_contrasena, creadas_despues = _ocs_con_contrasena(por_oc, metadata, stod_db, fecha_correo)
+        ya_con_contrasena, creadas_despues, misma_oc = _ocs_con_contrasena(por_oc, metadata, stod_db, fecha_correo)
         repetidas = _ocs_con_numero_de_otro_proveedor(por_oc, metadata, stod_db, omitir=ya_con_contrasena)
         _marcar_numero_de_otro_proveedor(por_oc, repetidas)
         grupos = []
@@ -1413,7 +1440,7 @@ def _evaluar_registros(metadata, facturas_individuales, stod_db, fecha_correo):
                 registros.append(registro)
                 continue
             if omitidas:
-                registro = _anotar_ya_con_contrasena(registro, omitidas, ya_con_contrasena, por_oc)
+                registro = _anotar_ya_con_contrasena(registro, omitidas, ya_con_contrasena, por_oc, misma_oc)
             if registro["estado"] != "Rechazada":
                 registro = _rechazar_si_ya_pagada(registro, por_oc, metadata, stod_db, simbolo)
             # 2. Solo una contraseña aceptada registra sus facturas en el backlog
@@ -2243,9 +2270,24 @@ def _hash_archivo(filepath):
         return None
 
 
+# Windows no abre una ruta de 260 caracteres o más si el equipo no tiene activadas las rutas largas: el informe de TEZO
+# (OC 37001423, 29/12/2026) quedaba en 261, el correo fallaba y se reintentaba cada minuto sin registrarse
+_RUTA_MAXIMA = 259
+
+
+def _nombre_que_cabe(carpeta, nombre_base, extension, sufijo=""):
+    """El nombre con su sufijo y extensión, acortado por el final si la ruta pasaría de _RUTA_MAXIMA."""
+    # Windows cuenta en UTF-16: un emoji del nombre ocupa dos
+    sobra = len(os.path.join(carpeta, nombre_base + sufijo + extension).encode("utf-16-le")) // 2 - _RUTA_MAXIMA
+    if sobra > 0:
+        nombre_base = nombre_base[:max(1, len(nombre_base) - sobra)].rstrip()
+    return nombre_base + sufijo + extension
+
+
 def _mover_a_carpeta(origen, carpeta, nombre):
     """Mueve el archivo a la carpeta con el nombre indicado. Si ya existe un archivo idéntico
     (mismo contenido) lo omite; si existe otro con el mismo nombre agrega ' (1)', ' (2)', ...
+    Si la ruta no cabe en Windows, acorta el nombre y conserva la extensión.
     Devuelve el nombre con que quedó el archivo en la carpeta."""
     nuevo_hash = _hash_archivo(origen)
     for existente in os.listdir(carpeta):
@@ -2254,10 +2296,13 @@ def _mover_a_carpeta(origen, carpeta, nombre):
             log.info(f"Omitiendo adjunto duplicado (ya existe en carpeta): {nombre}")
             return existente
     nombre_base, extension = os.path.splitext(nombre)
-    destino = os.path.join(carpeta, nombre)
+    cabe = _nombre_que_cabe(carpeta, nombre_base, extension)
+    if cabe != nombre:
+        log.info(f"Nombre acortado para que la ruta quepa en Windows: {nombre} -> {cabe}")
+    destino = os.path.join(carpeta, cabe)
     contador = 1
     while os.path.exists(destino):
-        destino = os.path.join(carpeta, f"{nombre_base} ({contador}){extension}")
+        destino = os.path.join(carpeta, _nombre_que_cabe(carpeta, nombre_base, extension, f" ({contador})"))
         contador += 1
     shutil.move(origen, destino)
     return os.path.basename(destino)
