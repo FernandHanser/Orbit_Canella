@@ -489,6 +489,23 @@ def test_la_oc_que_si_es_de_tesoreria_muestra_su_rechazo_y_la_otra_queda_aparte(
     assert (oculta.estado, oculta.estado_contrasena, oculta.numero_rechazada) == \
         ("Rechazada", reglas.NO_LA_TRAMITA_TESORERIA, None) and not reglas.visible(oculta)
 
+def test_el_reenvio_de_lo_ya_procesado_no_se_muestra_ni_toma_numero(robot, monkeypatch):
+    """Rechazadas N.º 176 y 177 del 30/12/2026: dos respuestas al correo ya aceptado como N.º 169, con su misma
+    factura y OC. Quedan en la base, sin número ni lugar en el panel, y al proveedor se le confirma lo recibido."""
+    avisos = []
+    monkeypatch.setattr(correo, "_avisar_proveedor", lambda log, para, tipo, *a, **k: avisos.append((para, tipo)))
+    robot.buzon = BuzonFalso([_mensaje(1)])
+    _correr()
+    robot.buzon = BuzonFalso([_mensaje(1), _mensaje(2)])
+    _correr()
+    reenvio = Solicitud.query.filter_by(msg_id="ID-2").one()
+    assert (reenvio.estado, reenvio.estado_contrasena, reenvio.numero_rechazada) == \
+        ("Rechazada", reglas.REENVIO_YA_PROCESADO, None)
+    assert not reglas.visible(reenvio) and reenvio.motivo.startswith("DUPLICADO") and "Rechazadas" in reenvio.carpeta
+    assert avisos == [("ventas@proveedor.com", "ya_recibidos")]
+    assert Solicitud.query.filter_by(msg_id="ID-1").one().numero_aceptada == 1
+
+
 def test_la_solicitud_de_un_excluido_solo_toma_numero_de_rechazada(robot, monkeypatch):
     # El robot la rechaza al crearla («No es de Tesorería»): no debe gastar un número de aceptadas
     monkeypatch.setattr(correo, "_rechazar_excluidas", lambda solicitudes: [

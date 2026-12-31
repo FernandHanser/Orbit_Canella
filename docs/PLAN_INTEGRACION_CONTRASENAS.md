@@ -342,6 +342,13 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
    una **contraseña propuesta** por gerente, moneda y proveedor, con sus alertas.
 5. **Archiva** los documentos en la carpeta de red, en el árbol de empresa, fecha, NIT,
    autorizador y OC.
+   - **Ruta de más de 259 caracteres (31/12/2026).** El .70 no tiene activadas las rutas largas de Windows
+     (`LongPathsEnabled` = 0): no abre una ruta de 260 caracteres o más. El informe de TEZO (OC 37001423, correo
+     «FACTURA TEZO Y ASOCIADOS.» del 29/12) quedaba en 261. Guardarlo fallaba, el correo no se registraba y el robot
+     lo reintentaba cada minuto, con OCR cada vez: 1,819 intentos hasta el 30/12, y todas las corridas terminaban en
+     «advertencia». Ahora, si la ruta no cabe, el nombre del archivo se acorta por el final y conserva su extensión;
+     también con « (1)», « (2)»… Pruebas: `test_nombre_que_no_cabe_en_la_ruta_de_windows_se_acorta`,
+     `test_el_numerado_tambien_cabe` y `test_el_nombre_que_cabe_no_cambia`.
 6. **Panel** (sin inicio de sesión) con estas funciones:
    - Validar y **Aceptar**: graba P1 y P2 en STOD.
    - Imprimir el paquete de Tesorería y el paquete del gerente.
@@ -372,6 +379,23 @@ pago** (el compromiso de pago con fecha de cheque que registra STOD). El prototi
      en esas reglas: si alguna tiene otro problema (sobremonto, ilegible…), el rechazo se ve como siempre. Los
      rechazos de Excluidos («No es de Tesorería», personas marcadas en Autorizadores) siguen a la vista. Aplica a los
      correos que llegan desde ese día: los registros ya rechazados no cambian.
+   - **Reenvíos de lo ya procesado** (31/12/2026). Las rechazadas N.º 176 y 177 del 30/12 eran respuestas al correo
+     de NEXSOFTWARE ya aceptado como N.º 169 (A-96843), con la misma factura y la misma OC: rechazos sin nada que
+     revisar, que confundían en el panel. Ahora nacen como «Reenvío ya procesado»: no se ven en el panel, no toman N.º
+     y quedan en la base con su motivo y sus documentos en Rechazadas. Para eso todo lo que trae el correo ya debe
+     tener contraseña **con esa misma OC**, en el acumulado del robot o en una contraseña vigente de STOD del mismo
+     proveedor. En el caso de una OC ya cubierta por su total en STOD, el correo no debe traer ninguna factura que no
+     esté ya en esas contraseñas.
+     Siguen a la vista, porque pueden ser un cobro doble:
+     - una factura que entró con otra OC;
+     - una factura nueva en una OC ya cubierta.
+
+     Los avisos no cambian: a Canella nunca se le avisa, y al proveedor, una sola vez por factura (si todo venía de
+     trámites aceptados, el aviso le confirma que ya se recibió). De los 41 duplicados desde el pase hasta el 30/12,
+     37 eran la misma factura con la misma OC. Aplica a los correos que llegan desde ese día: los ya rechazados no
+     cambian. Pruebas: clase `TestReenvioDeLoYaProcesado`,
+     `test_sin_factura_nueva_es_un_reenvio`, `test_una_factura_nueva_en_una_oc_ya_cubierta_no_es_un_reenvio` y
+     `test_el_reenvio_de_lo_ya_procesado_no_se_muestra_ni_toma_numero`.
    - **Corregir el número, la OC y el monto de una factura** que el robot leyó mal (16/12/2026; antes solo se podía
      quitarla). Lo corregido se comprueba como lo leído: que el número no sea el de una OC ni tenga otra contraseña
      vigente, que la OC exista en SAP y sea del proveedor, y que las facturas de cada OC sumen su total en SAP (si no,

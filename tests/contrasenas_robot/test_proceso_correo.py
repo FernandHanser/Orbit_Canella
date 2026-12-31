@@ -1,4 +1,5 @@
 """Reglas del proceso de cada correo (email_service): proveedor, fecha de cheque, agrupación, estados y archivos."""
+import os
 from datetime import datetime, timedelta
 from decimal import Decimal
 
@@ -377,6 +378,37 @@ class TestArchivos:
         assert es._mover_a_carpeta(str(nuevo), str(carpeta), "FAC-1.pdf") == "FAC-1 (1).pdf"
         assert not nuevo.exists()
 
+    INFORME = "Canella_informe de revisión de cumplimiento ISR Rentas del Trabajo_mes noviembre 2026.pdf"
+
+    def carpeta_de(self, tmp_path, largo):
+        carpeta = tmp_path / ("c" * (largo - len(str(tmp_path)) - 1))
+        carpeta.mkdir()
+        return carpeta
+
+    def test_nombre_que_no_cabe_en_la_ruta_de_windows_se_acorta(self, tmp_path):
+        """El informe de TEZO (OC 37001423, 29/12/2026) quedaba en una ruta de 261 caracteres: Windows no la abre, el
+        correo fallaba y se reintentaba cada minuto sin registrarse."""
+        carpeta = self.carpeta_de(tmp_path, 200)
+        nuevo = tmp_path / "nuevo.pdf"
+        nuevo.write_bytes(b"%PDF informe")
+        final = es._mover_a_carpeta(str(nuevo), str(carpeta), self.INFORME)
+        assert final.endswith(".pdf") and self.INFORME.startswith(final[:-4]) and len(final) < len(self.INFORME)
+        assert len(os.path.join(str(carpeta), final)) <= 259 and (carpeta / final).read_bytes() == b"%PDF informe"
+
+    def test_el_numerado_tambien_cabe(self, tmp_path):
+        carpeta = self.carpeta_de(tmp_path, 200)
+        for contenido in (b"%PDF uno", b"%PDF dos"):
+            nuevo = tmp_path / "nuevo.pdf"
+            nuevo.write_bytes(contenido)
+            final = es._mover_a_carpeta(str(nuevo), str(carpeta), self.INFORME)
+        assert final.endswith(" (1).pdf") and len(os.path.join(str(carpeta), final)) <= 259
+
+    def test_el_nombre_que_cabe_no_cambia(self, tmp_path):
+        carpeta = self.carpeta_de(tmp_path, 150)
+        nuevo = tmp_path / "nuevo.pdf"
+        nuevo.write_bytes(b"%PDF informe")
+        assert es._mover_a_carpeta(str(nuevo), str(carpeta), self.INFORME) == self.INFORME
+
     def test_imagenes_no_se_procesan(self):
         assert es.es_imagen("firma.PNG") and not es.es_imagen("factura.pdf")
 
@@ -590,6 +622,56 @@ class TestOcsYaConContrasena:
         assert r["estado"] == "Aceptada" and r["ocs"] == ["1", "2"]
 
 
+class TestReenvioDeLoYaProcesado:
+    """Rechazadas N.º 176 y 177 del 30/12/2026: respuestas al correo de NEXSOFTWARE ya aceptado como N.º 169 (A-96843),
+    con la misma factura 634734298 y la misma OC 20005150. Eran rechazos sin nada que revisar y confundían en el panel.
+    Si la factura había entrado con otra OC puede ser un cobro doble, y ese rechazo sí se muestra."""
+    METADATA = {"NIT": "4626768-9", "OrdenCompra": "1", "FacturaReferencia": "F1", "Empresa": "CANELLA",
+                "Autorizador": "GERENTE", "OCTotales": {"1": 100.0}}
+    F1 = {"referencia": "F1", "total": "100.00", "orden_compra": "1", "nit_emisor": "COINCIDE"}
+
+    def en_stod(self, oc, ref="F1"):
+        return {"Contrasena": 9, "Serie": "A", "Numero": 96843, "Proveedor": "4626768-9", "Referencia": ref,
+                "Total": 100.0, "OrdenCompra": oc, "Fecha": datetime(2026, 12, 30, 17, 6)}
+
+    def evaluar(self, stod):
+        return es._evaluar_registros(dict(self.METADATA), [dict(self.F1)], stod, datetime(2026, 12, 30, 23, 15))
+
+    def registrar_antes(self, oc):
+        es._conciliar_una_oc(dict(self.METADATA, OCTotales={oc: 100.0}), oc, [dict(self.F1, orden_compra=oc)], 100.0,
+                             "PROV", "Q", simular=False)
+
+    def test_la_misma_factura_con_la_misma_oc_que_acepto_el_robot_es_un_reenvio(self, bd, stod_falso):
+        self.registrar_antes("1")
+        [r] = self.evaluar(stod_falso())
+        assert (r["estado"], r["estado_final"]) == ("Rechazada", "DUPLICADO") and es._es_reenvio(r)
+
+    def test_la_misma_factura_con_otra_oc_no_es_un_reenvio(self, bd, stod_falso):
+        self.registrar_antes("2")
+        [r] = self.evaluar(stod_falso())
+        assert r["estado_final"] == "DUPLICADO" and not es._es_reenvio(r)
+
+    def test_la_misma_factura_con_la_misma_oc_en_stod_es_un_reenvio(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(duplicados=[self.en_stod(1)]))
+        assert r["estado_final"] == "DUPLICADO" and es._es_reenvio(r)
+
+    def test_en_stod_con_serie_tambien_cuenta(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(duplicados=[self.en_stod(1, ref="FACE-F1")]))
+        assert es._es_reenvio(r)
+
+    def test_en_stod_con_otra_oc_no_es_un_reenvio(self, bd, stod_falso):
+        [r] = self.evaluar(stod_falso(duplicados=[self.en_stod(2)]))
+        assert r["estado_final"] == "DUPLICADO" and not es._es_reenvio(r)
+
+    def test_si_una_de_sus_oc_tiene_factura_nueva_no_es_un_reenvio(self, bd, stod_falso):
+        # La OC con la factura nueva sigue su trámite; la repetida se omite
+        self.registrar_antes("1")
+        md = dict(self.METADATA, OCTotales={"1": 100.0, "2": 50.0})
+        f2 = {"referencia": "F2", "total": "50.00", "orden_compra": "2", "nit_emisor": "COINCIDE"}
+        [r] = es._evaluar_registros(md, [dict(self.F1), f2], stod_falso(), datetime(2026, 12, 30, 23, 15))
+        assert r["estado"] == "Aceptada" and not es._es_reenvio(r)
+
+
 class TestContrasenaCreadaMientrasEsperaba:
     """Rechazadas N.º 76 a 81 y 85 del 18/12/2026: el robot estuvo detenido y Tesorería creó a mano en STOD las
     contraseñas de esos correos (A-96768 a A-96776); al procesarlos después, el robot los rechazó como duplicados."""
@@ -669,6 +751,17 @@ class TestOcYaConContrasenaPorSuTotal:
                            metadata, [])
         assert r["estado_final"] == "DUPLICADO" and "(A-96749, A-96750)" in r["missing_str"]
         assert not r["ilegibles"]
+
+    def test_sin_factura_nueva_es_un_reenvio(self, bd, stod_falso):
+        # El correo de TEZO del 29/12/2026: la OC 37001423 y un informe, sin factura; la OC ya tenía la A-96840
+        metadata = dict(self.METADATA, FacturaReferencia="FACTURA_DESCONOCIDA")
+        [r] = self.evaluar(stod_falso(duplicados=[self.en_stod()]), metadata, [])
+        assert r["estado_final"] == "DUPLICADO" and es._es_reenvio(r)
+
+    def test_una_factura_nueva_en_una_oc_ya_cubierta_no_es_un_reenvio(self, bd, stod_falso):
+        # Puede ser un cobro doble: el rechazo se muestra
+        [r] = self.evaluar(stod_falso(duplicados=[self.en_stod()]))
+        assert r["estado_final"] == "DUPLICADO" and not es._es_reenvio(r)
 
     def test_si_la_contrasena_no_cubre_el_total_sigue_su_motivo(self, bd, stod_falso):
         [r] = self.evaluar(stod_falso(duplicados=[self.en_stod(1000.0)]))
